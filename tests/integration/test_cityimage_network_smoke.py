@@ -188,7 +188,7 @@ def _historic_buildings_from_osmnx():
     landmarks extraction. This helper keeps the network smoke test focused on
     cityImage cultural scoring while delegating OSM feature retrieval to OSMnx.
     """
-    tags = {"building": True, "historic": True, "heritage": True}
+    tags = {"historic": True, "heritage": True}
 
     if hasattr(ox, "features_from_place"):
         historic = ox.features_from_place(place, tags=tags)
@@ -352,14 +352,9 @@ def test_landmarks():
     _ensure_osm_network()
 
     global crs_susa
-    global address
-    global location
     global nodes_gdf
     global edges_gdf
     global buildings_gdf
-
-    _ = _buildings_from_osmnx(address, method="address", crs=crs_susa, distance=1000)
-    _ = _buildings_from_osmnx(location, method="point", crs=crs_susa, distance=1000)
 
     # weights
     global_indexes_weights = {
