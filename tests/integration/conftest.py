@@ -5,11 +5,16 @@ The public Overpass endpoint (overpass-api.de) often refuses connections from CI
 answers that it is at capacity (502, 429...): the test would fail although cityImage never ran.
 A test that cannot reach OSM runs again on another endpoint, while one answers, then is skipped with
 the reason; any other error still fails.
+
+OSMnx retries a request answered 429 or 504 without limit, and waits as long as the endpoint's
+/status asks: a throttled endpoint would hold a test until the CI job times out. Here a request is
+retried at most ``MAX_RETRIES`` times, and each wait lasts at most ``MAX_PAUSE`` seconds.
 """
 
 from __future__ import annotations
 
 import re
+from functools import wraps
 from urllib.parse import urlsplit
 
 import pytest
@@ -27,6 +32,14 @@ UNREACHABLE = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
 # An endpoint that answers with one of these statuses is busy or throttling, not broken.
 BUSY_STATUSES = (429, 502, 503, 504)
 ResponseStatusCodeError = getattr(getattr(ox, "_errors", None), "ResponseStatusCodeError", ())
+MAX_RETRIES = 2  # retries of a request answered 429 or 504, after the first attempt
+MAX_PAUSE = 60  # seconds to wait, at most, for a slot on the endpoint
+_overpass = getattr(ox, "_overpass", None)
+
+
+class OverpassBusyError(Exception):
+    """An endpoint kept answering 429 or 504 to a request, after ``MAX_RETRIES`` retries."""
+
 
 # Why each endpoint was found unusable, in the order tried; reported when a test is skipped.
 _failures: dict[str, str] = {}
@@ -79,14 +92,69 @@ def _use(endpoint: str) -> None:
     ox.settings.overpass_rate_limit = endpoint == OVERPASS_ENDPOINTS[0]
 
 
+def _limited_request(request):
+    """OSMnx's Overpass request, with its retries of a 429 or 504 answer limited.
+
+    OSMnx retries by calling ``_overpass_request`` again from inside it, through the module, so
+    every retry passes through this wrapper: the depth of the calls counts the retries.
+    """
+    depth = 0
+
+    @wraps(request)
+    def wrapper(*args, **kwargs):
+        nonlocal depth
+        if depth > MAX_RETRIES:
+            raise OverpassBusyError(
+                f"{_host(ox.settings.overpass_url)} answered 429 or 504 "
+                f"{MAX_RETRIES + 1} times in a row"
+            )
+        depth += 1
+        try:
+            return request(*args, **kwargs)
+        finally:
+            depth -= 1
+
+    return wrapper
+
+
+def _limited_pause(get_pause):
+    """OSMnx's wait for an Overpass slot, at most ``MAX_PAUSE`` seconds and without waiting again
+    for a running query more than ``MAX_RETRIES`` times."""
+    depth = 0
+
+    @wraps(get_pause)
+    def wrapper(*args, **kwargs):
+        nonlocal depth
+        if depth > MAX_RETRIES:
+            return 0
+        depth += 1
+        try:
+            return min(get_pause(*args, **kwargs), MAX_PAUSE)
+        finally:
+            depth -= 1
+
+    return wrapper
+
+
 @pytest.fixture(scope="session", autouse=True)
 def overpass_endpoint():
-    """Point OSMnx at the first endpoint that answers, with a shorter request timeout."""
+    """Point OSMnx at the first endpoint that answers, with a shorter request timeout and limited
+    retries and waits."""
     ox.settings.requests_timeout = REQUESTS_TIMEOUT
-    endpoint = _first_reachable()
-    if endpoint is not None:
-        _use(endpoint)
-    return endpoint  # None: every test that needs OSM is skipped by pytest_runtest_call below
+    with pytest.MonkeyPatch.context() as patch:
+        if hasattr(_overpass, "_overpass_request"):
+            patch.setattr(
+                _overpass, "_overpass_request", _limited_request(_overpass._overpass_request)
+            )
+        if hasattr(_overpass, "_get_overpass_pause"):
+            patch.setattr(
+                _overpass, "_get_overpass_pause", _limited_pause(_overpass._get_overpass_pause)
+            )
+        endpoint = _first_reachable()
+        if endpoint is not None:
+            _use(endpoint)
+        # None: every test that needs OSM is skipped by pytest_runtest_call below
+        yield endpoint
 
 
 def _busy_status(error: Exception) -> int | None:
@@ -100,7 +168,7 @@ def _busy_status(error: Exception) -> int | None:
 
 def _is_unreachable(error: Exception) -> bool:
     """Whether ``error`` says the endpoint could not serve the request, not that cityImage failed."""
-    return isinstance(error, UNREACHABLE) or _busy_status(error) is not None
+    return isinstance(error, UNREACHABLE + (OverpassBusyError,)) or _busy_status(error) is not None
 
 
 def _describe(error: Exception) -> str:
