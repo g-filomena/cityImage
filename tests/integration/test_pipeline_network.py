@@ -23,7 +23,7 @@ def test_image_of_the_city_on_susa():
             crs="EPSG:32632",
         )
 
-    assert img.metadata["district_network"] == "OSM (drive)"
+    assert img.metadata["district_network"] == "OSM (drive), study area + 1000 m"
     assert img.metadata["crs"] == "EPSG:32632"
     for name in ("paths", "nodes", "landmarks"):
         layer = getattr(img, name)
