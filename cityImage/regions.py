@@ -64,6 +64,20 @@ def _best_partition(
     return {node: number for number, community in enumerate(communities) for node in community}
 
 
+def _is_true(value: Any) -> bool:
+    """Whether a barrier flag is set: True, 1 or "true"/"yes"/"1" (as read back from a file)."""
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "yes", "1"}
+    return bool(value) if value is not None and not pd.isna(value) else False
+
+
+def _flagged(gdf: gpd.GeoDataFrame, column: str) -> pd.Series:
+    """The rows of ``gdf`` where the boolean ``column`` is set."""
+    if column not in gdf.columns:
+        raise KeyError(f"edges_gdf has no {column!r} column to leave barrier crossings out by")
+    return gdf[column].map(_is_true).astype(bool)
+
+
 def _graph_from_gdfs(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -143,6 +157,7 @@ def identify_regions(
     weight: str | None = None,
     random_state: int | None = 0,
     resolution: float = 1.0,
+    barrier_field: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Identify edge-based regions: the Louvain partition of the dual graph (NetworkX).
 
@@ -151,12 +166,26 @@ def identify_regions(
     of the regions: below 1 fewer and larger, above 1 more and smaller. Modularity cannot tell
     apart communities below a size that grows with the network, so the same ``resolution`` gives
     larger regions on a larger network.
+
+    ``barrier_field`` names a boolean column of ``edges_gdf`` (e.g. ``sep_barr``, from
+    ``assign_structuring_barriers``): the streets where it is true, those crossing a barrier
+    such as bridges, are left out of the partition and get no region. A region then never
+    reaches across a barrier through them: a river crossed only by bridges separates the
+    regions on its two banks, as Lynch's edges bound his districts.
     """
     if weight is None:
         weight = "topo"
 
+    graph = dual_graph
+    if barrier_field is not None:
+        crossing = set(edges_gdf.loc[_flagged(edges_gdf, barrier_field), "edgeID"])
+        graph = dual_graph.subgraph(
+            node
+            for node, data in dual_graph.nodes(data=True)
+            if data.get("edgeID", node) not in crossing
+        )
     partition = _best_partition(
-        dual_graph, weight=weight, random_state=random_state, resolution=resolution
+        graph, weight=weight, random_state=random_state, resolution=resolution
     )
     return regions_from_dual_partition(
         partition,
@@ -172,16 +201,28 @@ def identify_regions_primal(
     weight: str | None = None,
     random_state: int | None = 0,
     resolution: float = 1.0,
+    barrier_field: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Identify node-based regions: the Louvain partition of the primal graph (NetworkX).
 
     The partition is fixed by ``random_state``; ``None`` draws a different one on each call.
     ``resolution`` sets the scale of the regions: below 1 fewer and larger, above 1 more and
     smaller.
+
+    ``barrier_field`` names a boolean edge attribute of ``graph`` (e.g. ``sep_barr``): the
+    streets where it is true, those crossing a barrier, are left out of the partition, so that
+    no region reaches across a barrier through them. Their end nodes keep a region.
     """
     if weight is None:
         weight = "topo"
 
+    if barrier_field is not None:
+        edges = (
+            graph.edges(keys=True, data=True) if graph.is_multigraph() else graph.edges(data=True)
+        )
+        crossing = [edge[:-1] for edge in edges if _is_true(edge[-1].get(barrier_field))]
+        graph = graph.copy()
+        graph.remove_edges_from(crossing)
     partition = _best_partition(
         graph, weight=weight, random_state=random_state, resolution=resolution
     )
@@ -333,12 +374,17 @@ def amend_nodes_membership(
     edges_gdf: gpd.GeoDataFrame,
     column: str,
     min_size_district: int = 10,
+    barrier_field: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Amend node membership based on connectivity and minimum district size.
 
     Nodes of districts smaller than ``min_size_district``, or cut off from the rest of their
     district, are reassigned to a neighbouring district, pass after pass, until every node belongs
     to a valid one.
+
+    ``barrier_field`` names a boolean column of ``edges_gdf`` (e.g. ``sep_barr``): the streets
+    crossing a barrier do not hold a district together, and a node joins a district across one
+    only when no other neighbour can take it.
 
     The network must be connected: run ``remove_disconnected_islands`` first. An island can never
     reach a valid district, so amending it could not finish.
@@ -357,14 +403,37 @@ def amend_nodes_membership(
     nodes_gdf.index.name = None
 
     _require_connected(nodes_gdf, edges_gdf)
+    stages = [edges_gdf]
+    if barrier_field is not None:
+        # First within the barriers; what is left joins a district across one.
+        stages.insert(0, edges_gdf[~_flagged(edges_gdf, barrier_field)])
 
-    nodes_gdf = _check_disconnected_districts(nodes_gdf, edges_gdf, column, min_size_district)
+    nodes_gdf = _check_disconnected_districts(nodes_gdf, stages[0], column, min_size_district)
     if (nodes_gdf[column] == INVALID_DISTRICT).all():
         raise ValueError(
             f"No district reaches min_size_district ({min_size_district}) in a network of "
             f"{len(nodes_gdf)} nodes: there is no valid district to amend the nodes into"
         )
+    for number, links in enumerate(stages):
+        last = number == len(stages) - 1
+        nodes_gdf = _amend_in_passes(nodes_gdf, links, column, min_size_district, strict=last)
+    return nodes_gdf
 
+
+def _amend_in_passes(
+    nodes_gdf: gpd.GeoDataFrame,
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+    min_size_district: int,
+    *,
+    strict: bool,
+) -> gpd.GeoDataFrame:
+    """Amend invalid nodes along ``edges_gdf``, pass after pass, until none is left.
+
+    A pass that amends nothing raises when ``strict``; otherwise it stops there, leaving the
+    remaining nodes invalid.
+    """
+    nodes_gdf = _check_disconnected_districts(nodes_gdf, edges_gdf, column, min_size_district)
     # Bounded: a run needing more passes than there are nodes is going round in circles, with
     # nodes trading districts pass after pass.
     max_passes = len(nodes_gdf)
@@ -387,6 +456,8 @@ def amend_nodes_membership(
         nodes_gdf = _check_disconnected_districts(nodes_gdf, edges_gdf, column, min_size_district)
         # Compared by value, so a change of dtype alone does not count as progress.
         if np.array_equal(nodes_gdf[column].to_numpy(), previous):
+            if not strict:
+                break
             raise ValueError(
                 "A pass amended no node; " + _describe_invalid_nodes(nodes_gdf, column)
             )
@@ -422,8 +493,7 @@ def _amend_node_membership(
         return int(nodes_gdf.loc[node_id][column])
 
     tmp_edges = edges_gdf[(edges_gdf.u == node_id) | (edges_gdf.v == node_id)].copy()
-    unique_nodes = list(np.unique(tmp_edges[["u", "v"]].values))
-    unique_nodes.remove(node_id)
+    unique_nodes = [node for node in np.unique(tmp_edges[["u", "v"]].values) if node != node_id]
 
     tmp_nodes = nodes_gdf[
         (nodes_gdf.nodeID.isin(unique_nodes)) & (nodes_gdf[column] != INVALID_DISTRICT)

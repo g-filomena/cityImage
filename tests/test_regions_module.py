@@ -201,3 +201,65 @@ def test_identify_regions_primal_rejects_a_weight_no_edge_has():
 
     with pytest.raises(ValueError, match="'rad'"):
         ci.identify_regions_primal(graph, nodes_gdf, weight="rad")
+
+
+def _city_across_a_river():
+    """A 12 x 6 grid of 100 m blocks, cut by a river at x = 250 that a bridge crosses on every
+    row: the river is no bottleneck, so the street pattern alone does not stop a region at it."""
+    lines = []
+    for row in range(6):
+        for col in range(12):
+            x, y = col * 100, row * 100
+            if col < 11:
+                lines.append(LineString([(x, y), (x + 100, y)]))
+            if row < 5:
+                lines.append(LineString([(x, y), (x, y + 100)]))
+    nodes, edges = ci.network_from_lines(gpd.GeoDataFrame(geometry=lines, crs=CRS), CRS)
+    river = gpd.GeoDataFrame(
+        {"barrier_type": ["water"], "barrierID": [0]},
+        geometry=[LineString([(250, -100), (250, 600)])],
+        crs=CRS,
+    )
+    edges = ci.assign_structuring_barriers(edges, river)
+    return nodes, edges
+
+
+def _banks(regions, column):
+    """For each region, the banks of the river its streets (bridges aside) lie on."""
+    streets = regions[~regions["sep_barr"]]
+    bank = streets.geometry.centroid.x.gt(250).map({False: "west", True: "east"})
+    return bank.groupby(streets[column]).agg(set)
+
+
+def test_identify_regions_does_not_reach_across_barriers():
+    nodes, edges = _city_across_a_river()
+    assert edges["sep_barr"].sum() == 6
+    nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
+    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+
+    # at a coarse resolution the river does not stop a region...
+    spanning = ci.identify_regions(dual, edges, resolution=0.05)
+    assert (_banks(spanning, "p_topo").map(len) == 2).any()
+
+    # ...unless the bridges are left out of the partition
+    bounded = ci.identify_regions(dual, edges, resolution=0.05, barrier_field="sep_barr")
+    assert (_banks(bounded, "p_topo").map(len) == 1).all()
+    assert bounded.loc[bounded["sep_barr"], "p_topo"].isna().all()
+    assert bounded.loc[~bounded["sep_barr"], "p_topo"].notna().all()
+
+
+def test_identify_regions_primal_does_not_reach_across_barriers():
+    nodes, edges = _city_across_a_river()
+    graph = ci.graph_fromGDF(nodes, edges)
+    regions = ci.identify_regions_primal(graph, nodes, resolution=0.05, barrier_field="sep_barr")
+    bank = regions.geometry.x.gt(250)
+    assert regions.groupby("p_topo").apply(lambda g: bank[g.index].nunique()).eq(1).all()
+    assert regions["p_topo"].notna().all()
+
+
+def test_identify_regions_needs_the_barrier_column():
+    nodes, edges = _city_across_a_river()
+    nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
+    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    with pytest.raises(KeyError, match="no 'crossing' column"):
+        ci.identify_regions(dual, edges.drop(columns="sep_barr"), barrier_field="crossing")

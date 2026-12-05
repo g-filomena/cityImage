@@ -37,6 +37,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
+from shapely.geometry import LineString
 
 from .barriers import assign_structuring_barriers
 from .buildings import known_heights
@@ -127,6 +128,12 @@ class CityImageConfig:
         them out can split the network (in Boston, East Boston is reached by the motorway
         tunnels only): each part is then partitioned on its own. ``trunk`` roads are kept, as in
         many countries they are ordinary main streets.
+    district_barriers
+        If True, the streets crossing a structuring barrier (bridges, level crossings: the
+        ``sep_barr`` of ``assign_structuring_barriers``) are left out of the network the
+        districts partition, so that a district never reaches across a river, a railway or a
+        major road through them. It needs the barriers: they are downloaded (or given) even
+        when ``"edges"`` is not requested. Off by default, as in the 2019 paper.
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
     include_primary_barriers, include_secondary_barriers, parks_min_area
@@ -155,6 +162,7 @@ class CityImageConfig:
     district_margin: float = 1000.0
     district_resolution: float = 1.0
     district_excluded_highways: tuple[str, ...] = ("motorway", "motorway_link")
+    district_barriers: bool = False
     random_state: int | None = 0
     include_primary_barriers: bool = True
     include_secondary_barriers: bool = False
@@ -352,7 +360,8 @@ def image_of_the_city(
         edges = _rank(edges, "Ab", config.lynch_bins)
 
     result_edges = None
-    if "edges" in requested:
+    barriers_for_districts = "districts" in requested and config.district_barriers
+    if "edges" in requested or barriers_for_districts:
         if barriers is None and place is not None:
             from .osm import barriers_from_osm
 
@@ -366,10 +375,21 @@ def image_of_the_city(
                 parks_min_area=config.parks_min_area,
             )
         if barriers is None or barriers.empty:
-            _warn("edges", "no barriers were found or given")
+            if "edges" in requested:
+                _warn("edges", "no barriers were found or given")
+            if barriers_for_districts:
+                warnings.warn(
+                    "districts: no barriers were found or given, so they are not used to bound "
+                    "the districts",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            barriers = None
         else:
-            result_edges = _barriers_within(barriers.to_crs(crs), edges)
-            edges = assign_structuring_barriers(edges, result_edges)
+            barriers = barriers.to_crs(crs)
+            if "edges" in requested:
+                result_edges = _barriers_within(barriers, edges)
+                edges = assign_structuring_barriers(edges, result_edges)
 
     districts = None
     if "districts" in requested:
@@ -390,7 +410,10 @@ def image_of_the_city(
                 nodes, edges, crs, config, dual_graph=dual_graph
             )
             metadata["district_network"] = "paths network"
-        nodes, districts = _districts(nodes, edges, district_edges, district_graph, config)
+        district_barriers = barriers if barriers_for_districts else None
+        nodes, districts = _districts(
+            nodes, edges, district_edges, district_graph, config, barriers=district_barriers
+        )
 
     landmarks = None
     if "landmarks" in requested:
@@ -550,16 +573,29 @@ def _districts(
     district_edges: gpd.GeoDataFrame,
     district_graph: Any,
     config: CityImageConfig,
+    barriers: gpd.GeoDataFrame | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame | None]:
-    """Partition ``district_edges``, polygonise the partitions and assign them to ``nodes``."""
+    """Partition ``district_edges``, polygonise the partitions and assign them to ``nodes``.
+
+    With ``barriers``, the streets of ``district_edges`` crossing a structuring barrier are left
+    out of the partition. The barriers are not clipped to the study area, so that they also
+    bound the districts in the wider district network.
+    """
     weight = config.district_weight
     column = f"p_{weight or 'topo'}"
+    barrier_field = None
+    if barriers is not None:
+        if "barrierID" not in barriers.columns:
+            barriers = barriers.assign(barrierID=np.arange(len(barriers)))
+        district_edges = assign_structuring_barriers(district_edges, barriers)
+        barrier_field = "sep_barr"
     partitioned = identify_regions(
         district_graph,
         district_edges,
         weight=weight,
         random_state=config.random_state,
         resolution=config.district_resolution,
+        barrier_field=barrier_field,
     )
     sizes = partitioned[column].value_counts()
     kept = partitioned[
@@ -571,9 +607,22 @@ def _districts(
         return nodes, None
 
     polygons = polygonise_partitions(kept, column, convex_hull=False, blocks=True)
+    if barriers is not None:
+        polygons = _cut_along_barriers(polygons, kept, column, barriers)
     assigned = district_to_nodes_from_polygons(nodes, polygons, column)
+    if barriers is not None:
+        assigned = _keep_nodes_on_their_side(assigned, polygons, column, barriers)
     try:
-        assigned = amend_nodes_membership(assigned, edges, column, config.min_district_size)
+        if barriers is None:
+            assigned = amend_nodes_membership(assigned, edges, column, config.min_district_size)
+        else:
+            assigned = amend_nodes_membership(
+                assigned,
+                assign_structuring_barriers(edges, barriers),
+                column,
+                config.min_district_size,
+                barrier_field="sep_barr",
+            )
     except ValueError as error:
         # The nodes cannot all join a district (e.g. part of the network is cut off): the other
         # elements are kept, without districts.
@@ -586,6 +635,70 @@ def _districts(
     # Districts whose nodes all joined a neighbour (too small, or cut off) are left out.
     polygons = polygons[polygons["district"].isin(nodes["district"])]
     return nodes, polygons.reset_index(drop=True)
+
+
+def _cut_along_barriers(
+    polygons: gpd.GeoDataFrame,
+    partitioned: gpd.GeoDataFrame,
+    column: str,
+    barriers: gpd.GeoDataFrame,
+) -> gpd.GeoDataFrame:
+    """Cut the district polygons along the barriers, keeping the pieces with streets of the district.
+
+    The polygons are the district's streets and blocks, widened and closed: across a river or a
+    railway that runs between streets less than that apart, they would reach the other side and
+    take its nodes. Cutting them where the barriers run keeps each district on its own side.
+    """
+    cut = barriers.geometry.union_all().buffer(1.0)
+    streets = partitioned.groupby(column).geometry.agg(lambda geometries: geometries.union_all())
+    polygons = polygons.copy()
+
+    def kept(row: Any) -> Any:
+        pieces = row.geometry.difference(cut)
+        pieces = list(getattr(pieces, "geoms", [pieces]))
+        district_streets = streets.get(row[column])
+        with_streets = [
+            piece
+            for piece in pieces
+            if district_streets is not None and piece.intersects(district_streets)
+        ]
+        return shapely.union_all(with_streets) if with_streets else row.geometry
+
+    polygons["geometry"] = polygons.apply(kept, axis=1)
+    return polygons
+
+
+def _keep_nodes_on_their_side(
+    nodes: gpd.GeoDataFrame,
+    polygons: gpd.GeoDataFrame,
+    column: str,
+    barriers: gpd.GeoDataFrame,
+) -> gpd.GeoDataFrame:
+    """Reassign the nodes whose nearest district lies across a barrier.
+
+    A node outside every district polygon joins the nearest one; when the way to it crosses a
+    barrier, it joins instead the nearest district it reaches without crossing one, if any.
+    """
+    from shapely.ops import nearest_points
+
+    walls = barriers.geometry.union_all()
+    by_district = polygons.set_index(column).geometry
+    nodes = nodes.copy()
+
+    def crosses(point: Any, polygon: Any) -> bool:
+        if polygon.covers(point):
+            return False
+        return LineString([point, nearest_points(polygon, point)[0]]).intersects(walls)
+
+    for index, node in nodes.iterrows():
+        point = node.geometry
+        if not crosses(point, by_district.loc[node[column]]):
+            continue
+        for district, polygon in by_district.iloc[by_district.distance(point).argsort()].items():
+            if not crosses(point, polygon):
+                nodes.at[index, column] = int(district)
+                break
+    return nodes
 
 
 def _landmarks(

@@ -374,3 +374,35 @@ def test_centralities_are_computed_only_for_the_elements_asked(monkeypatch):
 
     ci.image_of_the_city(nodes=nodes, edges=edges, elements=("paths",), config=CONFIG)
     assert measured == [("betweenness", "rad")]
+
+
+def test_district_barriers_keep_each_district_on_one_bank():
+    nodes, edges, _, barriers = _layers()
+    (x0, y0), (x1, y1) = barriers.geometry.iloc[0].coords
+
+    def minority_per_district(config):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            image = ci.image_of_the_city(
+                nodes=nodes,
+                edges=edges,
+                barriers=barriers,
+                elements=("nodes", "districts"),
+                config=config,
+            )
+        assert image.edges is None  # the barriers bound the districts; Edges not requested
+        bank = image.nodes.geometry.map(
+            lambda p: (x1 - x0) * (p.y - y0) - (y1 - y0) * (p.x - x0) > 0
+        )
+        # nodes of each district on the other bank from most of the district
+        return bank.groupby(image.nodes["district"]).agg(
+            lambda side: min(side.sum(), (~side).sum())
+        )
+
+    plain = minority_per_district(CONFIG)
+    bounded = minority_per_district(ci.CityImageConfig(min_district_size=3, district_barriers=True))
+    assert plain.max() > 2
+    # only nodes whose every street crosses the river (dead ends on a bridge) join a district
+    # on the other bank
+    assert bounded.max() <= 2
+    assert (bounded > 0).sum() < (plain > 0).sum()

@@ -8,6 +8,17 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Added
+
+- `CityImageConfig(district_barriers=True)`: the districts stop at the structuring barriers
+  (rivers, railways, major roads). The streets crossing a barrier are left out of the partition,
+  the district polygons are cut along the barriers, and a node joins a district across a barrier
+  only when every street it has crosses one. The barriers are downloaded (or taken from
+  `barriers=`) even when `"edges"` is not requested. Off by default.
+- `identify_regions`, `identify_regions_primal` and `amend_nodes_membership` take
+  `barrier_field` (e.g. `"sep_barr"`): the streets where it is true do not join regions. Without
+  it they behave as before.
+
 ## [3.0.0] — 2026-11-23
 
 The first release on PyPI since 2.1.1. The changes are listed by kind, then by subject from
