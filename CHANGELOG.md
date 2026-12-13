@@ -8,6 +8,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+## [3.1.0] — 2026-12-13
+
 ### Added
 
 - `CityImageConfig(district_barriers=True)`: the districts stop at the structuring barriers
@@ -510,7 +512,8 @@ below records what the repository shows.
 | 0.12 | 2020-06 | Travis CI, requirement fixes. |
 | 0.1 – 0.11 | 2019-11 | Initial releases, following Filomena, Verstegen & Manley (2019), *A computational approach to The Image of the City*, Cities 89. |
 
-[Unreleased]: https://github.com/g-filomena/cityImage/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/g-filomena/cityImage/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/g-filomena/cityImage/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/g-filomena/cityImage/compare/v2.1.1...v3.0.0
 [2.1.1]: https://github.com/g-filomena/cityImage/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/g-filomena/cityImage/compare/v2.0.1...v2.1.0
