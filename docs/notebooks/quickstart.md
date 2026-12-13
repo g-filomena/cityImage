@@ -9,7 +9,8 @@ edges, districts, landmarks) in one call, following Filomena, Verstegen & Manley
 pip install "cityImage[plot,interactive]"
 ```
 
-`plot` adds the static map (matplotlib), `interactive` the web map (folium).
+`plot` adds the static map (matplotlib), `interactive` the web map (folium). With conda,
+`conda install -c conda-forge cityimage` includes both.
 
 ## One call
 

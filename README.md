@@ -1,5 +1,6 @@
 [![Actions Status](https://github.com/g-filomena/cityImage/actions/workflows/tests.yml/badge.svg)](https://github.com/g-filomena/cityImage/actions)
 [![PyPI version](https://badge.fury.io/py/cityImage.svg)](https://badge.fury.io/py/cityImage)
+[![conda-forge](https://img.shields.io/conda/vn/conda-forge/cityimage?label=conda-forge)](https://anaconda.org/conda-forge/cityimage)
 [![Documentation Status](https://img.shields.io/readthedocs/cityimage/latest?label=docs)](https://cityimage.readthedocs.io/en/latest/?badge=latest)
 [![codecov](https://codecov.io/gh/g-filomena/cityImage/branch/master/graph/badge.svg)](https://codecov.io/gh/g-filomena/cityImage)
 
@@ -78,6 +79,13 @@ pip install "cityImage[height]"       # DEM/DTM height helpers
 pip install "cityImage[visibility3d]" # 3D sight-line workflow (adds dask + psutil)
 pip install "cityImage[interactive]"  # interactive web maps (folium)
 pip install "cityImage[all]"          # all optional runtime dependencies
+```
+
+With conda, from conda-forge (Python >= 3.11):
+
+```bash
+conda install -c conda-forge cityimage       # everything, as cityImage[all]
+conda install -c conda-forge cityimage-base  # the core install alone
 ```
 
 For development:

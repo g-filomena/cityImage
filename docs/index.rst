@@ -46,6 +46,13 @@ Install with all optional extras:
 
    pip install "cityImage[all]"
 
+With conda, from conda-forge (Python >= 3.11):
+
+.. code-block:: bash
+
+   conda install -c conda-forge cityimage       # everything, as cityImage[all]
+   conda install -c conda-forge cityimage-base  # the core install alone
+
 Main API areas
 --------------
 
