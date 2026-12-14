@@ -150,6 +150,94 @@ def test_barriers_from_osm_with_no_features_returns_empty(monkeypatch):
     assert barriers.empty
 
 
+def _osm_barrier_features():
+    """Every kind of barrier feature, plus a footway no barrier query asks for and a pond mapped
+    inside a park (tagged both ``leisure=park`` and ``natural=water``)."""
+    square = lambda x, y, side: Polygon(  # noqa: E731
+        [(x, y), (x + side, y), (x + side, y + side), (x, y + side)]
+    )
+    rows = [
+        ({"highway": "motorway"}, LineString([(0, 0), (2000, 0)])),
+        ({"highway": "primary", "tunnel": "yes"}, LineString([(0, 50), (2000, 50)])),
+        ({"highway": "footway"}, LineString([(0, 80), (2000, 80)])),
+        ({"waterway": "river"}, LineString([(0, 500), (2000, 500)])),
+        ({"natural": "water", "water": "lake"}, square(100, 1000, 300)),
+        ({"natural": "coastline"}, LineString([(0, 3000), (2000, 3000)])),
+        ({"railway": "rail"}, LineString([(1000, -500), (1000, 2500)])),
+        ({"leisure": "park", "natural": "water"}, square(1200, 1000, 500)),
+    ]
+    return gpd.GeoDataFrame(
+        pd.DataFrame([tags for tags, _ in rows]), geometry=[g for _, g in rows], crs=UTM
+    )
+
+
+def _as_osmnx_returns(features, tags):
+    """What an OSMnx query with ``tags`` returns from ``features``: OSMnx's own filter (rows
+    matching any tag, then the columns left all empty dropped)."""
+    keep = pd.Series(False, index=features.index)
+    for key in set(features.columns) & tags.keys():
+        value = tags[key]
+        if value is True:
+            keep |= features[key].notna()
+        elif isinstance(value, str):
+            keep |= features[key] == value
+        else:
+            keep |= features[key].isin(set(value))
+    return features[keep].dropna(axis="columns", how="all")
+
+
+def test_combined_tags_ask_for_every_feature_of_each_query():
+    tags = osm.barrier_osm_feature_tags(include_primary=True)
+    assert osm._combined_tags(tags) == {
+        "highway": ["motorway", "primary", "trunk"],
+        "waterway": ["canal", "river"],
+        "natural": ["coastline", "water"],
+        "railway": ["rail"],
+        "leisure": ["park"],
+    }
+    assert osm._combined_tags({"a": {"k": "x"}, "b": {"k": True}}) == {"k": True}
+
+
+def test_features_by_tags_split_as_separate_queries_would_return():
+    features = _osm_barrier_features()
+    tags_by_name = {**osm.barrier_osm_feature_tags(), "none_gdf": {"amenity": "bench"}}
+    split = osm._features_by_tags(features, tags_by_name)
+
+    for name, tags in osm.barrier_osm_feature_tags().items():
+        expected = _as_osmnx_returns(features, tags)
+        assert list(split[name].index) == list(expected.index), name
+        assert list(split[name].columns) == list(expected.columns), name
+    # the pond in the park is both water and park, as two queries would return it twice
+    assert len(split["water_gdf"]) == 2 and len(split["parks_gdf"]) == 1
+    assert "tunnel" not in split["water_gdf"].columns
+    assert split["none_gdf"].empty and "amenity" in split["none_gdf"].columns
+
+
+def test_barriers_from_osm_downloads_every_barrier_in_one_query(monkeypatch):
+    features = _osm_barrier_features()
+    queries = []
+
+    def fake_features(tags):
+        queries.append(tags)
+        return _as_osmnx_returns(features, tags)
+
+    monkeypatch.setattr(osm, "ox", _fake_ox(fake_features))
+    barriers = barriers_from_osm("Place", crs=UTM, parks_min_area=1000)
+
+    assert len(queries) == 1
+    separately = osm.barriers_from_osm_features(
+        **{
+            name: _as_osmnx_returns(features, tags)
+            for name, tags in osm.barrier_osm_feature_tags().items()
+        },
+        crs=UTM,
+        parks_min_area=1000,
+    )
+    assert barriers["barrier_type"].tolist() == separately["barrier_type"].tolist()
+    assert barriers.geometry.geom_equals(separately.geometry).all()
+    assert set(barriers["barrier_type"]) == {"road", "water", "railway", "park"}
+
+
 def test_network_from_osm_returns_empty_on_insufficient_response(monkeypatch):
     def _raise(*a, **k):
         raise InsufficientResponseError("no data")

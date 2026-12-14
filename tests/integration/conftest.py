@@ -8,11 +8,17 @@ the reason; any other error still fails.
 
 OSMnx retries a request answered 429 or 504 without limit, and waits as long as the endpoint's
 /status asks: a throttled endpoint would hold a test until the CI job times out. Here a request is
-retried at most ``MAX_RETRIES`` times, and each wait lasts at most ``MAX_PAUSE`` seconds.
+retried at most ``MAX_RETRIES`` times, and a wait longer than ``MAX_PAUSE`` seconds is not cut
+short: the request is not sent and the test is skipped. A query is never sent before the endpoint
+says a slot is free.
+
+``CITYIMAGE_OVERPASS_URL`` (e.g. ``http://localhost:12346/api``) points the tests at that endpoint
+alone, such as an Overpass instance of one's own, and never at the public ones.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from functools import wraps
 from urllib.parse import urlsplit
@@ -22,10 +28,18 @@ import pytest
 requests = pytest.importorskip("requests")
 ox = pytest.importorskip("osmnx")
 
-OVERPASS_ENDPOINTS = (
+PUBLIC_OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api",
     "https://overpass.kumi.systems/api",
 )
+OVERPASS_ENDPOINTS = (
+    (os.environ["CITYIMAGE_OVERPASS_URL"].rstrip("/"),)
+    if os.environ.get("CITYIMAGE_OVERPASS_URL")
+    else PUBLIC_OVERPASS_ENDPOINTS
+)
+# Mirrors whose /status answers with an error page: OSMnx would then wait its default minute
+# before every request, so their slot check is off (the tests send their queries one at a time).
+NO_STATUS_ENDPOINTS = {"https://overpass.kumi.systems/api"}
 PROBE_TIMEOUT = 20  # seconds to wait for an endpoint to answer the probe
 REQUESTS_TIMEOUT = 60  # seconds for each OSM request (OSMnx's default is 180)
 UNREACHABLE = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
@@ -38,7 +52,8 @@ _overpass = getattr(ox, "_overpass", None)
 
 
 class OverpassBusyError(Exception):
-    """An endpoint kept answering 429 or 504 to a request, after ``MAX_RETRIES`` retries."""
+    """An endpoint kept answering 429 or 504 to a request after ``MAX_RETRIES`` retries, or
+    asked to wait longer than the tests do."""
 
 
 # Why each endpoint was found unusable, in the order tried; reported when a test is skipped.
@@ -87,9 +102,7 @@ def _first_reachable(skip=()) -> str | None:
 
 def _use(endpoint: str) -> None:
     ox.settings.overpass_url = endpoint
-    # A mirror answers OSMnx's /status slot check with an error page; the check then sleeps
-    # before every request, so it is only kept for the main endpoint.
-    ox.settings.overpass_rate_limit = endpoint == OVERPASS_ENDPOINTS[0]
+    ox.settings.overpass_rate_limit = endpoint not in NO_STATUS_ENDPOINTS
 
 
 def _limited_request(request):
@@ -118,20 +131,28 @@ def _limited_request(request):
 
 
 def _limited_pause(get_pause):
-    """OSMnx's wait for an Overpass slot, at most ``MAX_PAUSE`` seconds and without waiting again
-    for a running query more than ``MAX_RETRIES`` times."""
+    """OSMnx's wait for an Overpass slot, or OverpassBusyError when the endpoint asks for more
+    than ``MAX_PAUSE`` seconds or still runs a query after ``MAX_RETRIES`` checks.
+
+    The wait the endpoint asks for is never shortened: a query sent before a slot is free is
+    answered 429, and an endpoint bans a client that keeps doing it.
+    """
     depth = 0
 
     @wraps(get_pause)
     def wrapper(*args, **kwargs):
         nonlocal depth
+        host = _host(ox.settings.overpass_url)
         if depth > MAX_RETRIES:
-            return 0
+            raise OverpassBusyError(f"{host} was still running a query after {depth} checks")
         depth += 1
         try:
-            return min(get_pause(*args, **kwargs), MAX_PAUSE)
+            pause = get_pause(*args, **kwargs)
         finally:
             depth -= 1
+        if pause > MAX_PAUSE:
+            raise OverpassBusyError(f"{host} asked to wait {pause:.0f} s for a slot")
+        return pause
 
     return wrapper
 

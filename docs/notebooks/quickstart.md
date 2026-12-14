@@ -37,7 +37,8 @@ img = ci.image_of_the_city(
 | Landmarks | `img.landmarks` (buildings) | global landmark score | `gScore`, `gScore_sc`, `lynch_class`, its components |
 
 A city of 2 km around its centre takes 10–30 minutes, most of it spent waiting for
-OpenStreetMap's Overpass servers.
+OpenStreetMap's Overpass servers; [Downloading from OpenStreetMap](../osm_downloads.md) says what a
+run asks of them and how to keep it light.
 
 ## Lynch classes
 

@@ -170,6 +170,56 @@ def features_from_osm(
     return features
 
 
+def _tag_values(value: Any) -> list[str] | bool:
+    """A tag query's value as OSMnx reads it: ``True`` (any value) or a list of values."""
+    if value is True:
+        return True
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _combined_tags(tags_by_name: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """One tags query asking for every feature any of ``tags_by_name`` asks for."""
+    combined: dict[str, Any] = {}
+    for tags in tags_by_name.values():
+        for key, value in tags.items():
+            values = _tag_values(value)
+            current = combined.get(key, [])
+            if isinstance(values, bool) or current is True:
+                combined[key] = True
+            else:
+                combined[key] = sorted({*current, *values})
+    return combined
+
+
+def _matches_tags(features: gpd.GeoDataFrame, tags: Mapping[str, Any]) -> pd.Series:
+    """The rows carrying at least one of ``tags``, matched as OSMnx matches a tags query."""
+    matches = pd.Series(False, index=features.index)
+    for key, value in tags.items():
+        if key not in features.columns:
+            continue
+        values = _tag_values(value)
+        column = features[key]
+        matches |= column.notna() if values is True else column.isin(values)
+    return matches
+
+
+def _features_by_tags(
+    features: gpd.GeoDataFrame, tags_by_name: Mapping[str, Mapping[str, Any]]
+) -> dict[str, gpd.GeoDataFrame]:
+    """Split one download made with :func:`_combined_tags` into a frame per query, as each
+    query alone would have returned it: the rows it matches, the columns those rows fill."""
+    split: dict[str, gpd.GeoDataFrame] = {}
+    geometry = features.geometry.name
+    for name, tags in tags_by_name.items():
+        rows = features[_matches_tags(features, tags)]
+        if rows.empty:
+            split[name] = _empty_osm_features(tags, crs=features.crs)
+            continue
+        filled = [c for c in rows.columns if c == geometry or rows[c].notna().any()]
+        split[name] = rows[filled].copy()
+    return split
+
+
 def _network_from_osmnx_graph(
     graph: Any,
     ox: Any,
@@ -396,23 +446,22 @@ def barriers_from_osm(
 ) -> gpd.GeoDataFrame:
     """Download OSM features and build the combined cityImage barrier layer.
 
-    OSMnx downloads roads, railways, water, coastline, and parks. cityImage then
-    applies its barrier extraction semantics and returns a single barrier
-    GeoDataFrame.
+    OSMnx downloads roads, railways, water, coastline, and parks, in one Overpass query; the
+    features are then split by kind as separate queries would have returned them. cityImage
+    applies its barrier extraction semantics and returns a single barrier GeoDataFrame.
     """
     crs = _normalise_crs(crs)
-    feature_inputs = {
-        name: features_from_osm(
-            query,
-            tags,
-            download_method=download_method,
-            distance=distance,
-            crs=crs,
-        )
-        for name, tags in barrier_osm_feature_tags(
-            include_primary=include_primary, include_secondary=include_secondary
-        ).items()
-    }
+    tags_by_name = barrier_osm_feature_tags(
+        include_primary=include_primary, include_secondary=include_secondary
+    )
+    features = features_from_osm(
+        query,
+        _combined_tags(tags_by_name),
+        download_method=download_method,
+        distance=distance,
+        crs=crs,
+    )
+    feature_inputs = _features_by_tags(features, tags_by_name)
 
     return barriers_from_osm_features(
         **feature_inputs,

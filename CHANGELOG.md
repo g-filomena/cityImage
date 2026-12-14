@@ -8,6 +8,19 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Changed
+
+- `barriers_from_osm`, and so `image_of_the_city`, download every barrier feature (roads, water,
+  coastline, railways, parks) in one Overpass query instead of six. The features are split by
+  kind as the separate queries returned them, so the barriers are the same. A full
+  `image_of_the_city` run sends five queries instead of ten.
+
+### Documentation
+
+- *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public
+  Overpass servers without being banned, and how to point cityImage at an Overpass instance of
+  one's own.
+
 ## [3.1.0] — 2026-12-13
 
 ### Added

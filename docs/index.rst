@@ -130,6 +130,7 @@ Documentation content
    Home <self>
    About <about>
    User Guide <notebooks/userGuide.rst>
+   Downloading from OpenStreetMap <osm_downloads>
    Gallery <gallery>
    Network cleaning <network_topology>
    API reference <api>

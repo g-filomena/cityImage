@@ -13,6 +13,9 @@ features = {
 barriers = ci.barriers_from_osm_features(**features, crs=target_crs)
 ```
 
+That sends one Overpass query per kind of feature; ``ci.barriers_from_osm(place)`` downloads them
+all in one.
+
 The old live OSM-loading functions were intentionally removed from the core API.
 """
 
