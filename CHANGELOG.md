@@ -55,6 +55,12 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public
   Overpass servers without being banned, and how to point cityImage at an Overpass instance of
   one's own.
+- The notebooks compute the edge betweenness and the angular betweenness of the dual graph with
+  igraph (`edge_betweenness_centrality`, `calculate_centrality`) instead of NetworkX: 20 minutes
+  less on the Boston networks. The angular betweenness changes a little: igraph counts as equal
+  two routes whose angles add up to the same total in a different order, NetworkX keeps one of
+  them by the last bit of the sum. On Boston's dual graph, against exact (integer) arithmetic,
+  igraph moves 0.13% of the total betweenness, NetworkX 0.73%.
 
 ## [3.1.0] — 2026-12-13
 
