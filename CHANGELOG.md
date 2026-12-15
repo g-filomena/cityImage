@@ -26,6 +26,11 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   a time against every barrier. The results are the same. `barriers_along` no longer uses its
   `edges_gdf_sindex` argument. On the Paris network of the *Barriers* notebook (154,068
   segments) the four take about 10 s instead of about 20 minutes.
+- `compute_3d_sight_lines` looks for the buildings that may block a sight line with pieces of the
+  line, at most 200 m long, instead of the whole line's bounding box, which for a long diagonal
+  line holds thousands of buildings it never meets. The candidates, and so the sight lines, are
+  the same; the 2D step is three to four times faster.
+
 - `barriers_from_osm`, and so `image_of_the_city`, download every barrier feature (roads, water,
   coastline, railways, parks) in one Overpass query instead of six. The features are split by
   kind as the separate queries returned them, so the barriers are the same. A full

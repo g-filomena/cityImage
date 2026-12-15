@@ -936,7 +936,9 @@ def _define_batches(
         yield potential_sight_lines.iloc[start : start + rows_per_batch]
 
 
-def _obstruction_candidates_slice(endpoint_xyz, obstructions_sindex, bounds, tops, poly_ids):
+def _obstruction_candidates_slice(
+    endpoint_xyz, obstructions_sindex, bounds, tops, poly_ids, piece_length=200.0
+):
     """Candidate obstruction building IDs per sight line, for one slice of lines.
 
     A fully vectorised bounding-box broad phase: for each line we keep the buildings whose
@@ -959,6 +961,9 @@ def _obstruction_candidates_slice(endpoint_xyz, obstructions_sindex, bounds, top
         ``height + base`` per obstruction (cached).
     poly_ids : numpy.ndarray
         ``buildingID`` per obstruction (positional order of the index).
+    piece_length : float, default 200
+        Longest piece of a line whose bounding box queries the index. It changes the time,
+        not the candidates.
 
     Returns
     -------
@@ -971,11 +976,31 @@ def _obstruction_candidates_slice(endpoint_xyz, obstructions_sindex, bounds, top
     xy0, xy1 = endpoint_xyz[:, 0, :2], endpoint_xyz[:, 1, :2]
     z0, z1 = endpoint_xyz[:, 0, 2], endpoint_xyz[:, 1, 2]
 
-    lines = shapely.linestrings(endpoint_xyz[:, :, :2])
+    # The index is queried with pieces of each line, at most piece_length long: a long diagonal
+    # line's bounding box holds thousands of buildings its pieces' boxes never meet. Piece k of
+    # n covers t in [k/n, (k+1)/n] of its line; the pieces' boxes, 1 mm wider, only gather
+    # candidates, and the tests below run on the whole line's parameters, clipped to the piece.
+    lengths = np.hypot(*(xy1 - xy0).T)
+    n_pieces = np.maximum(1, np.ceil(lengths / piece_length)).astype(np.int64)
+    piece_line = np.repeat(np.arange(n_lines), n_pieces)
+    first_piece = np.repeat(np.cumsum(n_pieces) - n_pieces, n_pieces)
+    k = np.arange(piece_line.size) - first_piece
+    t_from = k / n_pieces[piece_line]
+    t_to = (k + 1) / n_pieces[piece_line]
+    line_delta = xy1 - xy0
+    a = xy0[piece_line] + t_from[:, None] * line_delta[piece_line]
+    b = xy0[piece_line] + t_to[:, None] * line_delta[piece_line]
+    piece_boxes = shapely.box(
+        np.minimum(a[:, 0], b[:, 0]) - 1e-3,
+        np.minimum(a[:, 1], b[:, 1]) - 1e-3,
+        np.maximum(a[:, 0], b[:, 0]) + 1e-3,
+        np.maximum(a[:, 1], b[:, 1]) + 1e-3,
+    )
     # Bounding-box broad phase only (no exact predicate): fast tree traversal.
-    line_pos, tree_pos = obstructions_sindex.query(lines, predicate=None)
-    if len(line_pos) == 0:
+    piece_pos, tree_pos = obstructions_sindex.query(piece_boxes, predicate=None)
+    if len(piece_pos) == 0:
         return [[] for _ in range(n_lines)]
+    line_pos = piece_line[piece_pos]
 
     p0 = xy0[line_pos]
     delta = xy1[line_pos] - p0
@@ -987,24 +1012,30 @@ def _obstruction_candidates_slice(endpoint_xyz, obstructions_sindex, bounds, top
     # Axis-parallel segments produce NaN slabs; make them non-restrictive (no constraint).
     t_min = np.where(np.isnan(t_min), -np.inf, t_min)
     t_max = np.where(np.isnan(t_max), np.inf, t_max)
-    t_enter = np.maximum(t_min.max(axis=1), 0.0)
-    t_exit = np.minimum(t_max.min(axis=1), 1.0)
+    # The whole line enters a box over [max(t_min, 0), min(t_max, 1)]; the pieces cover [0, 1],
+    # so it does exactly when one piece's share of that interval is not empty.
+    t_enter = np.maximum(t_min.max(axis=1), t_from[piece_pos])
+    t_exit = np.minimum(t_max.min(axis=1), t_to[piece_pos])
 
     # Keep bbox-entering pairs that could block (top above the line's lowest z over the
-    # entry interval). Missing/degenerate z (NaN) conservatively keeps the pair.
+    # entry interval). Missing/degenerate z (NaN) conservatively keeps the pair. z is linear
+    # along the line, so its lowest point over the whole interval is the lowest of the pieces'.
     enters_box = t_enter <= t_exit
     pair_z0 = z0[line_pos]
     pair_dz = z1[line_pos] - pair_z0
     z_lowest = np.minimum(pair_z0 + t_enter * pair_dz, pair_z0 + t_exit * pair_dz)
     can_block = ~(np.isfinite(z_lowest) & (z_lowest > tops[tree_pos] + 1e-6))
     keep = enters_box & can_block
-    line_pos = line_pos[keep]
-    tree_pos = tree_pos[keep]
 
-    obstruction_dict = {}
-    for line_idx, poly_idx in zip(line_pos, tree_pos, strict=False):
-        obstruction_dict.setdefault(line_idx, []).append(int(poly_ids[poly_idx]))
-    return [obstruction_dict.get(i, []) for i in range(n_lines)]
+    # One (line, building) pair however many pieces kept it, in building order per line.
+    n_tree = len(poly_ids)
+    pair_keys = np.unique(line_pos[keep].astype(np.int64) * n_tree + tree_pos[keep])
+    pair_lines, pair_trees = np.divmod(pair_keys, n_tree)
+    per_line = np.bincount(pair_lines, minlength=n_lines)
+    return [
+        ids.tolist()
+        for ids in np.split(poly_ids[pair_trees].astype(np.int64), np.cumsum(per_line)[:-1])
+    ]
 
 
 def _find_obstructions_2d(sub_chunk, obstructions_gdf, obstructions_sindex, slice_size=750):

@@ -85,3 +85,49 @@ def test_merge_gpkg_chunks_to_gdf(tmp_path):
     merged = ci.merge_gpkg_chunks_to_gdf([str(fa), str(fb)], potential_obstructions_column="obs")
     assert len(merged) == 3
     assert sorted(merged["v"]) == [1, 2, 3]
+
+
+def test_obstruction_candidates_do_not_depend_on_the_query_pieces():
+    # The broad phase queries the index with pieces of each line; the candidates must be those
+    # of the whole line in one piece (np.inf), and include every building the line crosses
+    # under its roof.
+    import numpy as np
+
+    from cityImage.visibility3d import _obstruction_candidates_slice
+
+    rng = np.random.default_rng(4)
+    corners = rng.uniform(0, 2000, size=(400, 2))
+    sizes = rng.uniform(5, 40, size=(400, 2))
+    footprints = shapely.box(*corners.T, *(corners + sizes).T)
+    tops = rng.uniform(5, 60, size=400)
+    obstructions = gpd.GeoDataFrame({"buildingID": np.arange(400) + 1000}, geometry=footprints)
+    ends = rng.uniform(0, 2000, size=(300, 2, 2))
+    heights = rng.uniform(1, 50, size=(300, 2, 1))
+    endpoint_xyz = np.concatenate([ends, heights], axis=2)
+    endpoint_xyz[0, 1, :2] = endpoint_xyz[0, 0, :2] + [0.0, 500.0]  # axis-parallel line
+
+    def candidates(piece_length):
+        return _obstruction_candidates_slice(
+            endpoint_xyz,
+            obstructions.sindex,
+            obstructions.bounds.to_numpy(),
+            tops,
+            obstructions["buildingID"].to_numpy(),
+            piece_length=piece_length,
+        )
+
+    whole = candidates(np.inf)
+    for piece_length in (7.0, 50.0, 200.0):
+        assert candidates(piece_length) == whole
+    assert all(type(i) is int for ids in whole for i in ids)
+
+    for n, (start, end) in enumerate(endpoint_xyz):
+        line = LineString([start[:2], end[:2]])
+        for b, footprint in enumerate(footprints):
+            crossing = line.intersection(footprint)
+            if crossing.length <= 0:
+                continue
+            t = [line.project(Point(xy)) / line.length for xy in crossing.coords]
+            z_low = min(start[2] + ti * (end[2] - start[2]) for ti in t)
+            if z_low <= tops[b]:
+                assert 1000 + b in whole[n]
