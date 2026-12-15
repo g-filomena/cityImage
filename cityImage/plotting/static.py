@@ -729,7 +729,6 @@ def _plot_on_ax(
         "column": column,
         "classification_kwds": c_k,
         "scheme": scheme,
-        "norm": norm,
         "cmap": cmap,
         "categorical": categorical,
         "color": color,
@@ -737,6 +736,10 @@ def _plot_on_ax(
         "legend": legend,
         "zorder": zorder,
     }
+    # geopandas checks whether "norm" was passed, not its value: a norm of None would hand the
+    # colour map to scatter plots that have no values to map (a matplotlib warning per class).
+    if norm is not None:
+        parameters["norm"] = norm
 
     geometry_type = gdf.iloc[0].geometry.geom_type
     if geometry_type == "Point":

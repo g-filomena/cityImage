@@ -23,6 +23,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   values (rasterstats dropped the mask), so a footprint touching a nodata cell of -9999 got a
   base far below the ground and a height far above it. A building over invalid cells only has a
   NaN `base` (and `height`).
+- Point maps drawn with a classification `scheme` or by category no longer emit matplotlib's
+  "No data for colormapping provided via 'c'" warning once per class (geopandas >= 1.2).
 
 ### Documentation
 

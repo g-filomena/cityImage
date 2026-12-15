@@ -182,6 +182,26 @@ def test_plot_grid_gdf_columns_classified_points_share_one_legend():
     assert len(fig.legends) == 1
 
 
+def test_classified_and_categorical_points_draw_without_colormap_warnings(recwarn):
+    # geopandas >= 1.2 draws each class with its own colour; a norm of None passed along would
+    # hand the colour map to scatter too, and matplotlib warns once per class.
+    points = _points().assign(other=[2.0, 4.0, 8.0])
+    plot_grid_gdf_columns(
+        points,
+        columns=["value", "other"],
+        ncols=2,
+        nrows=1,
+        scheme="quantiles",
+        classes=2,
+        cmap="magma",
+        legend=True,
+        geometry_size_factor=3.0,
+    )
+    plot_gdf(_points(), column="kind", cmap="viridis", legend=True)
+    messages = [str(w.message) for w in recwarn]
+    assert not [m for m in messages if "No data for colormapping" in m]
+
+
 def test_plot_grid_gdfs_column_point_legend_and_line_legend():
     # Point and LineString categorical legends exercise the marker/Line2D handle branches.
     point_fig = plot_grid_gdfs_column(
