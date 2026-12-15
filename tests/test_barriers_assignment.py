@@ -6,6 +6,8 @@ Complements ``test_barriers_module.py`` by covering the park-assignment path,
 
 from __future__ import annotations
 
+import math
+
 import geopandas as gpd
 from shapely.geometry import (
     GeometryCollection,
@@ -145,3 +147,74 @@ def test_assign_structuring_barriers_excludes_parks_and_secondary_roads():
     assigned = ci.assign_structuring_barriers(edges, barriers)
     # Both crossing barriers are of excluded types -> no structuring separation.
     assert assigned["sep_barr"].tolist() == [False]
+
+
+def _street_grid():
+    """Three parallel streets under a river: the middle one between the others and the water."""
+    edges = gpd.GeoDataFrame(
+        {"edgeID": [1, 2, 3, 4]},
+        geometry=[
+            LineString([(0, 0), (100, 0)]),  # far street, behind street 2
+            LineString([(0, 50), (100, 50)]),  # along the river, nothing in between
+            LineString([(200, 0), (300, 0)]),  # along the river, nothing in between
+            LineString([(400, 0), (400, 200)]),  # crosses the river: a bridge
+        ],
+        crs=CRS,
+    ).set_index("edgeID", drop=False)
+    edges.index.name = None
+    barriers = gpd.GeoDataFrame(
+        {"barrierID": [5, 6], "barrier_type": ["water", "railway"]},
+        geometry=[LineString([(-50, 100), (450, 100)]), LineString([(2000, 0), (2100, 0)])],
+        crs=CRS,
+    )
+    return edges, barriers
+
+
+def test_barriers_along_edges_is_barriers_along_for_every_edge():
+    edges, barriers = _street_grid()
+    whole = ci.barriers_along_edges(edges, barriers, offset=120)
+    one_by_one = [ci.barriers_along(i, edges, barriers, offset=120) for i in edges.index]
+    assert whole.tolist() == one_by_one
+    assert whole.index.tolist() == edges.index.tolist()
+    # street 1 sees the river only across street 2; street 4 touches no barrier but crosses it
+    assert whole.tolist() == [[], [5], [5], [5]]
+
+
+def test_along_water_marks_bridges_and_streets_along_the_river():
+    edges, barriers = _street_grid()
+    out = ci.along_water(edges, barriers)
+    assert out["bridge"].tolist() == [False, False, False, True]
+    assert out["a_rivers"].tolist() == [[], [5], [5], []]
+
+
+def test_a_barrier_only_touching_a_street_neither_crosses_it_nor_runs_along_it():
+    edges = gpd.GeoDataFrame(
+        {"edgeID": [1]}, geometry=[LineString([(0, 0), (0, 100)])], crs=CRS
+    ).set_index("edgeID", drop=False)
+    barriers = gpd.GeoDataFrame(
+        {"barrierID": [9], "barrier_type": ["road"]},
+        geometry=[LineString([(0, 100), (100, 100)])],  # starts at the street's end
+        crs=CRS,
+    )
+    assert ci.assign_structuring_barriers(edges, barriers)["sep_barr"].tolist() == [False]
+    assert ci.barriers_along_edges(edges, barriers, offset=50).tolist() == [[]]
+
+
+def test_barrier_ids_are_python_ints_and_the_offset_reaches_round_the_ends():
+    # A short barrier 24.95 m from the street's end, square to the direction 5.625 degrees off
+    # the street's axis: halfway between two vertices of a buffer drawn with 8 segments per
+    # quarter circle, which leaves it out, and on a vertex of one drawn with 16.
+    edges = gpd.GeoDataFrame(
+        {"edgeID": [1]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS
+    ).set_index("edgeID", drop=False)
+    angle = math.radians(5.625)
+    cx, cy = 10 + 24.95 * math.cos(angle), 24.95 * math.sin(angle)
+    tx, ty = -3 * math.sin(angle), 3 * math.cos(angle)
+    barriers = gpd.GeoDataFrame(
+        {"barrierID": [4], "barrier_type": ["road"]},
+        geometry=[LineString([(cx - tx, cy - ty), (cx + tx, cy + ty)])],
+        crs=CRS,
+    )
+    along = ci.barriers_along_edges(edges, barriers, offset=25).iloc[0]
+    assert along == [4]
+    assert type(along[0]) is int  # written as "[4]" when the lists are exported as text

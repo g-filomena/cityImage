@@ -76,6 +76,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "assign_structuring_barriers": "barriers",
     "attach_sparse_land_uses": "landuse",
     "barriers_along": "barriers",
+    "barriers_along_edges": "barriers",
     "barrier_osm_feature_tags": "barriers",
     "barriers_from_osm_features": "barriers",
     "park_barriers_from_osm_features": "barriers",

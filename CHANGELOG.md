@@ -16,9 +16,16 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   Its values differ from NetworkX's only where shortest paths tie under rounding (see
   *Documentation*).
 
+- `barriers_along_edges`: the barriers along every street segment at once, as a Series; the rule
+  is that of `barriers_along`, which does one segment.
 
 ### Changed
 
+- `along_water`, `along_within_parks`, `assign_structuring_barriers` and `barriers_along` test
+  every street against the barriers at once, through the spatial index, instead of one street at
+  a time against every barrier. The results are the same. `barriers_along` no longer uses its
+  `edges_gdf_sindex` argument. On the Paris network of the *Barriers* notebook (154,068
+  segments) the four take about 10 s instead of about 20 minutes.
 - `barriers_from_osm`, and so `image_of_the_city`, download every barrier feature (roads, water,
   coastline, railways, parks) in one Overpass query instead of six. The features are split by
   kind as the separate queries returned them, so the barriers are the same. A full
