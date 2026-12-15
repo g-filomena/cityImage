@@ -8,6 +8,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Added
+
+- `edge_betweenness_centrality`: the betweenness of the edges of a NetworkX graph, computed with
+  igraph, with the values and keys of `networkx.edge_betweenness_centrality` (so it goes straight
+  to `append_edges_metrics`). On the docs' Boston network it takes 2 s instead of over a minute.
+  Its values differ from NetworkX's only where shortest paths tie under rounding (see
+  *Documentation*).
+
+
 ### Changed
 
 - `barriers_from_osm`, and so `image_of_the_city`, download every barrier feature (roads, water,
@@ -23,6 +32,9 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   values (rasterstats dropped the mask), so a footprint touching a nodata cell of -9999 got a
   base far below the ground and a height far above it. A building over invalid cells only has a
   NaN `base` (and `height`).
+- `calculate_centrality(measure="betweenness")` on a graph with an edge weight of 0 (two
+  collinear segments in the dual graph, weighted by angle) computes with NetworkX, which gives
+  the same values, instead of failing in igraph ("Edge weights must be positive").
 - Point maps drawn with a classification `scheme` or by category no longer emit matplotlib's
   "No data for colormapping provided via 'c'" warning once per class (geopandas >= 1.2).
 

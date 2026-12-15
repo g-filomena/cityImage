@@ -121,6 +121,7 @@ centrality algorithms to graph libraries.
    :toctree: api/
 
    calculate_centrality
+   edge_betweenness_centrality
    reach_centrality
    straightness_centrality
    weight_nodes

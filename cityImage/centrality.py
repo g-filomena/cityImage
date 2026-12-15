@@ -52,8 +52,11 @@ def _euclidean_distance(xs: float, ys: float, xt: float, yt: float) -> float:
     return sqrt((xs - xt) ** 2 + (ys - yt) ** 2)
 
 
-def _nx_to_igraph(nx_graph: Any, weight: str) -> tuple[Any, list[Any]]:
-    """Convert a NetworkX graph to igraph and preserve node attributes."""
+def _nx_to_igraph(nx_graph: Any, weight: str | None) -> tuple[Any, list[Any]]:
+    """Convert a NetworkX graph to igraph and preserve node attributes.
+
+    The edges carry ``weight`` as igraph's ``"weight"``; with ``weight=None`` they carry none.
+    """
     ig = _import_igraph()
 
     original_ids = list(nx_graph.nodes)
@@ -68,7 +71,8 @@ def _nx_to_igraph(nx_graph: Any, weight: str) -> tuple[Any, list[Any]]:
         weights.append(value)
 
     ig_graph = ig.Graph(edges=edges, directed=nx_graph.is_directed())
-    ig_graph.es["weight"] = weights
+    if weight is not None:
+        ig_graph.es["weight"] = weights
     _assign_attributes_from_nx_to_igraph(nx_graph, ig_graph)
 
     return ig_graph, original_ids
@@ -130,13 +134,23 @@ def calculate_centrality(
         ``"igraph"`` preserves historical cityImage behaviour. ``"networkx"``
         delegates standard betweenness/closeness directly to NetworkX. Reach and
         straightness always use the igraph-distance implementation because they
-        are cityImage-specific helpers.
+        are cityImage-specific helpers. The two backends give the same betweenness
+        except where shortest paths tie: igraph counts as equal two path lengths that
+        differ only by rounding (two routes with the same angles summed in another
+        order), NetworkX does not and keeps one of them. With float weights such as
+        the dual graph's angles, igraph is the closer to exact arithmetic.
 
     Returns
     -------
     dict
         Mapping from original NetworkX node IDs to centrality values.
     """
+    # igraph refuses edge weights of 0 in betweenness; NetworkX, which gives the same values but
+    # for ties under rounding, takes them (two collinear segments of the dual graph have an
+    # angle of 0).
+    if measure == "betweenness" and _has_zero_weight(nx_graph, weight):
+        backend = "networkx"
+
     if measure in {"betweenness", "closeness"} and backend == "networkx":
         return _networkx_centrality(
             nx_graph,
@@ -175,6 +189,97 @@ def calculate_centrality(
         raise ValueError(f"Unsupported centrality type: {measure}")
 
     return {original_ids[i]: centrality_values[i] for i in range(len(original_ids))}
+
+
+def _has_zero_weight(nx_graph: Any, weight: str | None) -> bool:
+    """Whether any edge of ``nx_graph`` has a ``weight`` of 0."""
+    if weight is None:
+        return False
+    return any(value == 0 for _, _, value in nx_graph.edges(data=weight))
+
+
+def edge_betweenness_centrality(
+    nx_graph: Any,
+    weight: str | None = "weight",
+    normalized: bool = False,
+) -> dict[tuple[Any, ...], float]:
+    """Edge betweenness of a NetworkX graph, computed with igraph.
+
+    The keys are those of ``networkx.edge_betweenness_centrality``: ``(u, v)`` for a ``Graph``
+    or ``DiGraph``, ``(u, v, key)`` for a ``MultiGraph``, so the result goes straight to
+    :func:`append_edges_metrics`. So are the values, except where shortest paths tie: igraph
+    counts as equal two path lengths that differ only by rounding, NetworkX keeps one of the
+    paths (see :func:`calculate_centrality`). igraph's shortest paths run in C, many times faster
+    than NetworkX's on a city network. A graph with an edge ``weight`` of 0, which igraph's
+    betweenness refuses, is computed with NetworkX.
+
+    Parameters
+    ----------
+    nx_graph
+        Input NetworkX graph: a ``Graph``, ``DiGraph`` or ``MultiGraph``. A directed graph gives
+        directed betweenness. In a ``MultiGraph``, as in NetworkX, parallel edges are one step
+        between their two nodes, as long as the shortest of them; its value is split evenly
+        among the parallel edges of that length, and the longer ones get 0.
+    weight
+        Edge attribute used as distance; ``None`` counts every edge as 1.
+    normalized
+        As in NetworkX: divide by ``n(n-1)`` for a directed graph and by ``n(n-1)/2`` for an
+        undirected one, ``n`` being the number of nodes.
+
+    Returns
+    -------
+    dict
+        Mapping from the graph's edges to their betweenness.
+    """
+    if _has_zero_weight(nx_graph, weight):
+        import networkx as nx
+
+        return nx.edge_betweenness_centrality(nx_graph, weight=weight, normalized=normalized)
+
+    scale = 1.0
+    n_nodes = nx_graph.number_of_nodes()
+    if normalized and n_nodes > 1:
+        scale = 1.0 / (n_nodes * (n_nodes - 1))
+        if not nx_graph.is_directed():
+            scale *= 2.0
+
+    if not nx_graph.is_multigraph():
+        values = _igraph_edge_betweenness(nx_graph, weight)
+        return {edge: value * scale for edge, value in zip(nx_graph.edges(), values, strict=True)}
+
+    # One edge per pair of nodes, as long as the shortest parallel edge, as NetworkX counts paths.
+    import networkx as nx
+
+    simple = nx.DiGraph() if nx_graph.is_directed() else nx.Graph()
+    simple.add_nodes_from(nx_graph.nodes)
+    for u, v, value in nx_graph.edges(data=weight, default=1.0):
+        value = 1.0 if weight is None else value
+        if not simple.has_edge(u, v) or value < simple[u][v]["w"]:
+            simple.add_edge(u, v, w=value)
+    pair_values = _igraph_edge_betweenness(simple, "w")
+    for (u, v), value in zip(simple.edges(), pair_values, strict=True):
+        simple[u][v]["bc"] = value
+
+    result = {}
+    for u, v, key, value in nx_graph.edges(keys=True, data=weight, default=1.0):
+        value = 1.0 if weight is None else value
+        pair = simple[u][v]
+        if value == pair["w"]:
+            shortest = sum(
+                1
+                for data in nx_graph[u][v].values()
+                if (1.0 if weight is None else data.get(weight)) == pair["w"]
+            )
+            result[(u, v, key)] = pair["bc"] / shortest * scale
+        else:
+            result[(u, v, key)] = 0.0
+    return result
+
+
+def _igraph_edge_betweenness(nx_graph: Any, weight: str | None) -> list[float]:
+    """igraph's edge betweenness of a graph without parallel edges, in its edge order."""
+    ig_graph, _ = _nx_to_igraph(nx_graph, weight=weight)
+    return ig_graph.edge_betweenness(weights="weight" if weight is not None else None)
 
 
 def reach_centrality(

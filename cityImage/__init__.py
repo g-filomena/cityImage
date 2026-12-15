@@ -97,6 +97,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "clean_same_vertexes_edges": "network_topology",
     "columnError": "centrality",
     "compute_3d_sight_lines": "visibility3d",
+    "edge_betweenness_centrality": "centrality",
     "compute_global_scores": "landmarks",
     "compute_local_scores": "landmarks",
     "consolidate_edges": "network_topology",
