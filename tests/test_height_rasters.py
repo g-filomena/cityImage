@@ -93,6 +93,36 @@ def test_assign_elevations_from_rasters_with_and_without_surface(rasters):
     assert base_only["base"].tolist() == pytest.approx([10.0, 10.0])
 
 
+def _write_with_invalid_cells(path, value):
+    """A flat raster whose two top-left cells are nodata (-9999) and below the default
+    ``min_valid_elev`` (-100): both inside building 1's footprint."""
+    path = _write_raster(path, value)
+    with rasterio.open(path, "r+") as dst:
+        data = dst.read(1)
+        data[19 - 3, 1] = -9999.0  # row of y in [3, 4], column of x in [1, 2]
+        data[19 - 3, 2] = -100.0
+        dst.write(data, 1)
+    return path
+
+
+def test_invalid_raster_cells_are_left_out_of_bases_and_heights(tmp_path):
+    dtm = _write_with_invalid_cells(tmp_path / "dtm.tif", 10.0)
+    dsm = _write_with_invalid_cells(tmp_path / "dsm.tif", 25.0)
+
+    out = ci.buildings_height_from_dem_dtm(_buildings(), dsm, dtm).sort_values("buildingID")
+    assert out["base"].tolist() == pytest.approx([10.0, 10.0])
+    assert out["height"].tolist() == pytest.approx([15.0, 15.0])
+
+    base = ci.buildings_base_from_dtm(_buildings(), dtm).sort_values("buildingID")
+    assert base["base"].tolist() == pytest.approx([10.0, 10.0])
+
+
+def test_building_over_invalid_cells_only_has_no_base(tmp_path):
+    dtm = _write_raster(tmp_path / "dtm.tif", -9999.0)
+    base = ci.buildings_base_from_dtm(_buildings(), dtm)
+    assert base["base"].isna().all()
+
+
 def test_assign_height_from_dtm_rejects_non_point_geometries(rasters):
     dtm, _ = rasters
     with pytest.raises(ValueError, match="must be Points"):

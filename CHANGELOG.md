@@ -15,6 +15,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   kind as the separate queries returned them, so the barriers are the same. A full
   `image_of_the_city` run sends five queries instead of ten.
 
+### Fixed
+
+- **⚠ behaviour** `buildings_height_from_dem_dtm`, `buildings_base_from_dtm` and
+  `assign_elevations_from_rasters` leave the raster's nodata cells, and cells below
+  `min_valid_elev`, out of a building's `base` and `height`. They used to count with their raw
+  values (rasterstats dropped the mask), so a footprint touching a nodata cell of -9999 got a
+  base far below the ground and a height far above it. A building over invalid cells only has a
+  NaN `base` (and `height`).
+
 ### Documentation
 
 - *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public

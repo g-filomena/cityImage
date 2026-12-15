@@ -41,6 +41,19 @@ def _require_raster_deps():
     return rasterio, zonal_stats
 
 
+def _valid_band(src, min_valid_elev):
+    """Band 1 of an open raster as floats, NaN where it has nodata or values below
+    ``min_valid_elev``.
+
+    rasterstats copies an array into a plain one before masking, so the mask of a masked array
+    is lost there and its cells would count with their raw values (a nodata of -9999 in a
+    building's mean). NaN cells it does skip.
+    """
+    data = src.read(1, masked=True)
+    data = data.astype(np.result_type(data.dtype, np.float32))
+    return np.ma.masked_less(data, min_valid_elev).filled(np.nan)
+
+
 def assign_building_heights_from_other_gdf(
     buildings_gdf,
     detailed_buildings_gdf,
@@ -226,8 +239,8 @@ def buildings_height_from_dem_dtm(
         if buildings_with_data.empty:
             raise ValueError("No buildings intersect the DEM/DTM extent.")
 
-        dem_data = np.ma.masked_less(dem_src.read(1, masked=True), min_valid_elev)
-        dtm_data = np.ma.masked_less(dtm_src.read(1, masked=True), min_valid_elev)
+        dem_data = _valid_band(dem_src, min_valid_elev)
+        dtm_data = _valid_band(dtm_src, min_valid_elev)
 
         dem_transform = dem_src.transform
         dtm_transform = dtm_src.transform
@@ -241,7 +254,7 @@ def buildings_height_from_dem_dtm(
         stats=[top_stat],
         all_touched=all_touched,
         geojson_out=False,
-        nodata=None,
+        nodata=np.nan,
     )
     dem_df = pd.DataFrame(dem_stats)
     dem_col = f"dem_{top_stat}"
@@ -254,7 +267,7 @@ def buildings_height_from_dem_dtm(
         stats=[base_stat],
         all_touched=all_touched,
         geojson_out=False,
-        nodata=None,
+        nodata=np.nan,
     )
     dtm_df = pd.DataFrame(dtm_stats)
     dtm_col = f"dtm_{base_stat}"
@@ -359,7 +372,7 @@ def buildings_base_from_dtm(
         if inside.empty:
             raise ValueError("No buildings intersect the DTM extent.")
 
-        dtm_data = np.ma.masked_less(dtm_src.read(1, masked=True), min_valid_elev)
+        dtm_data = _valid_band(dtm_src, min_valid_elev)
         dtm_transform = dtm_src.transform
 
     stats = zonal_stats(
@@ -369,7 +382,7 @@ def buildings_base_from_dtm(
         stats=[base_stat],
         all_touched=all_touched,
         geojson_out=False,
-        nodata=None,
+        nodata=np.nan,
     )
     base_values = pd.Series(
         [record[base_stat] for record in stats], index=inside.index, dtype=float
