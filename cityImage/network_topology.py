@@ -32,8 +32,6 @@ from .data_utils import convert_numeric_columns
 from .geometry import center_line
 from .graph import _is_missing_scalar, _oneway_flags, graph_fromGDF, nodes_degree
 
-pd.set_option("display.precision", 3)
-
 
 # -----------------------------------------------------------------------------
 # Topology fixing
@@ -499,7 +497,7 @@ def _prepare_dataframes(nodes_gdf, edges_gdf):
 
     nodes_gdf.index.name, edges_gdf.index.name = None, None
     nodes_gdf["x"], nodes_gdf["y"] = nodes_gdf.geometry.x, nodes_gdf.geometry.y
-    edges_gdf.sort_index(inplace=True)
+    edges_gdf = edges_gdf.sort_index()
 
     if "highway" in edges_gdf.columns:
         edges_gdf = edges_gdf[edges_gdf["highway"] != "elevator"]
@@ -526,19 +524,17 @@ def _finalize_dataframes(nodes_gdf, edges_gdf, crs):
         The cleaned junctions and street segments GeoDataFrames.
     """
 
-    nodes_gdf.drop(["wkt"], axis=1, inplace=True, errors="ignore")  # remove temporary columns
-    edges_gdf.drop(
-        ["coords", "tmp", "code", "wkt"], axis=1, inplace=True, errors="ignore"
-    )  # remove temporary columns
+    nodes_gdf = nodes_gdf.drop(["wkt"], axis=1, errors="ignore")  # remove temporary columns
+    edges_gdf = edges_gdf.drop(["coords", "tmp", "code", "wkt"], axis=1, errors="ignore")
     edges_gdf["length"] = edges_gdf["geometry"].length
-    edges_gdf.set_index("edgeID", drop=False, inplace=True, append=False)
-    nodes_gdf.set_index("nodeID", drop=False, inplace=True, append=False)
+    edges_gdf = edges_gdf.set_index("edgeID", drop=False)
+    nodes_gdf = nodes_gdf.set_index("nodeID", drop=False)
     nodes_gdf.index.name = None
     edges_gdf.index.name = None
     nodes_gdf = convert_numeric_columns(nodes_gdf)
     edges_gdf = convert_numeric_columns(edges_gdf)
-    nodes_gdf.set_crs(crs, inplace=True)
-    edges_gdf.set_crs(crs, inplace=True)
+    nodes_gdf = nodes_gdf.set_crs(crs)
+    edges_gdf = edges_gdf.set_crs(crs)
     return nodes_gdf, edges_gdf
 
 
@@ -641,8 +637,9 @@ def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     """
     Removes duplicate nodes in a network based on coincident geometry, updating both nodes and edges GeoDataFrames.
 
-    Nodes with exactly matching geometries are considered duplicates and merged into a single node.
-    All references to duplicate node IDs in the edges GeoDataFrame are updated to the retained node ID.
+    Nodes with exactly matching geometries (and the same ``z``, where there is one) are considered
+    duplicates and merged into the first of them. All references to duplicate node IDs in the edges
+    GeoDataFrame are updated to the retained node ID. Neither input is modified.
 
     Parameters
     ----------
@@ -662,29 +659,21 @@ def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     nodes_gdf = nodes_gdf.copy().set_index("nodeID", drop=False)
     nodes_gdf.index.name = None
 
-    # detecting duplicate geometries
-    nodes_gdf["wkt"] = nodes_gdf["geometry"].apply(lambda geom: geom.wkt)
-    # Detect duplicates
-    subset_cols = ["wkt", "z"] if "z" in nodes_gdf.columns else ["wkt"]
-    new_nodes = nodes_gdf.drop_duplicates(subset=subset_cols).copy()
+    # Duplicates share their geometry (as WKT) and, where nodes have one, their z.
+    keys = [nodes_gdf["geometry"].to_wkt()]
+    if "z" in nodes_gdf.columns:
+        keys.append(nodes_gdf["z"])
+    keep = nodes_gdf.index.to_series().groupby(keys, sort=False, dropna=False).transform("first")
+    node_mapping = keep[keep.index != keep].to_dict()
 
-    # assign univocal nodeID to edges which have 'u' or 'v' referring to duplicate nodes
-    # Identify duplicate nodes
-    to_edit = set(nodes_gdf.index) - set(new_nodes.index)
+    if not node_mapping:
+        return nodes_gdf, edges_gdf  # No changes needed
 
-    if not to_edit:
-        return nodes_gdf.drop(columns="wkt"), edges_gdf  # No changes needed
-
-    # Map duplicates to their new nodeIDs
-    node_mapping = {
-        old_node: new_nodes[new_nodes["geometry"] == nodes_gdf.loc[old_node, "geometry"]].index[0]
-        for old_node in to_edit
-    }
-
-    # readjusting edges' nodes too, accordingly
+    new_nodes = nodes_gdf[keep.index == keep]
+    edges_gdf = edges_gdf.copy()
     edges_gdf[["u", "v"]] = edges_gdf[["u", "v"]].replace(node_mapping)
 
-    return new_nodes.drop(columns="wkt"), edges_gdf
+    return new_nodes, edges_gdf
 
 
 def simplify_graph(
@@ -1116,7 +1105,7 @@ def clean_duplicate_edges(
         )
 
     edges_gdf["tmp"] = edges_gdf["coords"].apply(tuple)
-    edges_gdf.drop_duplicates(["tmp"], keep="first", inplace=True)
+    edges_gdf = edges_gdf.drop_duplicates(["tmp"], keep="first")
 
     return _drop_unused_nodes(nodes_gdf, edges_gdf), edges_gdf
 
@@ -1236,7 +1225,7 @@ def consolidate_nodes(
     -------
     consolidated_nodes_gdf : GeoDataFrame
         GeoDataFrame of consolidated nodes. Columns include:
-            - 'old_nodeIDs': list of merged node IDs
+            - 'old_nodeID': list of the merged node IDs
             - 'x', 'y': centroid coordinates
             - 'z' (optional): averaged elevation for the cluster
             - 'nodeID': new node ID
@@ -1250,7 +1239,7 @@ def consolidate_nodes(
 
     nodes_gdf = nodes_gdf.copy().set_index("nodeID", drop=False)
     nodes_gdf.index.name = None
-    nodes_gdf.drop(columns=["x", "y"], inplace=True, errors="ignore")
+    nodes_gdf = nodes_gdf.drop(columns=["x", "y"], errors="ignore")
     graph = graph_fromGDF(nodes_gdf, edges_gdf)
 
     # Steps 1-2: Cluster nodes so that every pair in a cluster lies within tolerance
@@ -1277,7 +1266,7 @@ def consolidate_nodes(
             if len(wccs) > 1:
                 for wcc in wccs:
                     idx = list(wcc)
-                    subcluster_centroid = nodes_gdf.loc[idx].geometry.unary_union.centroid
+                    subcluster_centroid = nodes_gdf.loc[idx].geometry.union_all().centroid
                     gdf.loc[idx, ["x", "y"]] = subcluster_centroid.x, subcluster_centroid.y
                     gdf.loc[idx, new_column] = new_nodeID
                     new_nodeID += 1
@@ -1332,12 +1321,12 @@ def consolidate_edges(edges_gdf, consolidated_nodes_gdf):
 
     Parameters
     ----------
-    nodes_gdf : geopandas.GeoDataFrame
-        cityImage node table.
     edges_gdf : geopandas.GeoDataFrame
-        cityImage edge table.
-    consolidation_map : dict
-        Mapping from original node IDs to consolidated node IDs.
+        cityImage edge table, whose ``u`` and ``v`` are the original node IDs.
+    consolidated_nodes_gdf : geopandas.GeoDataFrame
+        The consolidated nodes, as ``consolidate_nodes`` returns them: each with its new
+        ``nodeID``, its ``geometry`` and, in ``old_nodeID``, the list of the original node IDs
+        it replaces.
 
     Returns
     -------
@@ -1351,7 +1340,7 @@ def consolidate_edges(edges_gdf, consolidated_nodes_gdf):
     """
 
     oldIDs_column = "old_nodeID"
-    # Create a mapping from old_nodeIDs to their corresponding nodeID and geometry
+    # Create a mapping from the original node IDs to their new nodeID and geometry
     nodes_mapping = consolidated_nodes_gdf.explode(oldIDs_column)[
         [oldIDs_column, "geometry", "nodeID"]
     ].set_index(oldIDs_column)

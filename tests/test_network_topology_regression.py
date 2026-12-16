@@ -1376,3 +1376,26 @@ def test_clean_network_ends_when_an_edge_refers_to_a_node_missing_from_the_nodes
     assert 9 not in set(edges_out["u"]) | set(edges_out["v"])
     # What simplify_graph leaves is what the loop check calls simplified: the loop can end.
     assert nt._are_nodes_simplified(nodes_out, edges_out, [0])
+
+
+def test_clean_duplicate_nodes_merges_only_nodes_at_the_same_height():
+    from cityImage.network_topology import clean_duplicate_nodes
+
+    # Nodes 1 and 3 coincide; node 2 sits on the same point on a bridge above them.
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": [1, 2, 3, 4], "z": [0.0, 5.0, 0.0, 5.0]},
+        geometry=[Point(0, 0), Point(0, 0), Point(0, 0), Point(10, 10)],
+        crs="EPSG:3857",
+    )
+    edges = gpd.GeoDataFrame(
+        {"edgeID": [1, 2], "u": [3, 2], "v": [4, 4]},
+        geometry=[LineString([(0, 0), (10, 10)])] * 2,
+        crs="EPSG:3857",
+    )
+    original = edges.copy()
+
+    cleaned_nodes, cleaned_edges = clean_duplicate_nodes(nodes, edges)
+
+    assert cleaned_nodes["nodeID"].tolist() == [1, 2, 4]
+    assert cleaned_edges["u"].tolist() == [1, 2]  # 3 becomes 1; the bridge node stays
+    pd.testing.assert_frame_equal(edges, original)  # the input is not modified
