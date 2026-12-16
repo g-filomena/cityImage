@@ -14,14 +14,30 @@ from cityImage.plotting.colors import (
 )
 
 
-def test_random_colors_list_returns_hsv_triples():
+def test_random_colors_list_returns_triples():
     np.random.seed(0)
     colors = random_colors_list(5)
     assert len(colors) == 5
     assert all(len(c) == 3 for c in colors)
 
-    # hsv=True exercises the RGB-conversion branch (return value stays HSV list).
     assert len(random_colors_list(3, hsv=True)) == 3
+
+
+def test_random_colors_list_gives_rgb_unless_hsv_is_asked():
+    import colorsys
+
+    np.random.seed(2)
+    hsv = random_colors_list(4, hsv=True)
+    np.random.seed(2)
+    rgb = random_colors_list(4)
+    assert rgb == [colorsys.hsv_to_rgb(*colour) for colour in hsv]
+
+
+def test_rand_cmap_with_a_seed_is_reproducible_and_leaves_the_global_state():
+    state = np.random.get_state()[1].copy()
+    first, second = rand_cmap(5, seed=3), rand_cmap(5, seed=3)
+    assert [first(i / 4) for i in range(5)] == [second(i / 4) for i in range(5)]
+    assert (np.random.get_state()[1] == state).all()
 
 
 def test_rand_cmap_bright_soft_and_invalid_type():

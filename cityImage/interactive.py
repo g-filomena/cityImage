@@ -22,6 +22,7 @@ Edges and districts are not ranked.
 
 from __future__ import annotations
 
+import html
 import json
 from typing import Any
 
@@ -156,6 +157,13 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
         fields = [f for f in (tooltip or []) if f in gdf.columns]
         columns = [*fields, *(c for c in extra if c not in fields), "geometry"]
         data = json.loads(gdf[columns].to_crs(4326).to_json(drop_id=True))
+        # folium writes tooltip values into the page as HTML: text such as an OSM name is
+        # escaped, so that it shows as written.
+        for feature in data["features"]:
+            properties = feature["properties"]
+            for field in fields:
+                if isinstance(properties.get(field), str):
+                    properties[field] = html.escape(properties[field])
         return folium.GeoJson(
             data,
             style_function=style,

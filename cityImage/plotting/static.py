@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 import matplotlib.cm as cm
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
@@ -10,7 +12,18 @@ from matplotlib.lines import Line2D
 from ..data_utils import scaling_columnDF
 from .colors import kindlmann, rand_cmap
 
-pd.set_option("display.precision", 3)
+_SERIF_FAMILIES = ("Times New Roman", "Liberation Serif", "DejaVu Serif")
+
+
+@lru_cache(maxsize=1)
+def _serif() -> str:
+    """The serif font of the figures: the first of ``_SERIF_FAMILIES`` that is installed, else
+    matplotlib's ``serif``. Asked for by name, a font that is not installed makes matplotlib warn
+    on every text it draws, even with others listed after it."""
+    from matplotlib import font_manager
+
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    return next((family for family in _SERIF_FAMILIES if family in installed), "serif")
 
 
 class Plot:
@@ -60,7 +73,7 @@ class Plot:
                 title,
                 color=self.text_color,
                 fontsize=self.font_size_primary,
-                fontfamily="Times New Roman",
+                fontfamily=_serif(),
             )
 
 
@@ -106,7 +119,8 @@ class MultiPlot:
             The title of the figure. If None, no title is displayed.
         """
         self.ncols = ncols
-        self.fig, self.grid = plt.subplots(nrows=nrows, ncols=ncols, figsize=figsize)
+        # Always a 2D array of axes, a 1 x 1 grid too.
+        self.fig, self.grid = plt.subplots(nrows=nrows, ncols=ncols, figsize=figsize, squeeze=False)
         self.black_background = black_background
         self.text_color = "white" if black_background else "black"
         rect = self.fig.patch
@@ -119,7 +133,7 @@ class MultiPlot:
                 title,
                 color=self.text_color,
                 fontsize=self.font_size_primary,
-                fontfamily="Times New Roman",
+                fontfamily=_serif(),
                 ha="center",
                 va="center",
             )
@@ -450,6 +464,7 @@ def plot_grid_gdfs_column(
             "geometry_size_factor": geometry_size_factor,
             "unique_categories": unique_categories,
             "category_colors": category_colors,
+            "legend_panel": min(1, len(gdfs) - 1),
         }
         _subplot(**parameters)
 
@@ -619,6 +634,7 @@ def plot_grid_gdf_columns(
             "geometry_size": geometry_size,
             "geometry_size_columns": geometry_size_columns,
             "geometry_size_factor": geometry_size_factor,
+            "legend_panel": min(1, len(columns) - 1),
         }
         _subplot(**parameters)
 
@@ -715,7 +731,7 @@ def _plot_on_ax(
             gdf[column] = gdf[column].astype(float)
 
     elif (column is not None) & (cmap is None):
-        cmap = rand_cmap(len(gdf[column].unique()))
+        cmap = rand_cmap(len(gdf[column].unique()), seed=0)
         if len(gdf[column].unique()) == 1:
             legend = False
             cmap = None
@@ -742,7 +758,7 @@ def _plot_on_ax(
         parameters["norm"] = norm
 
     geometry_type = gdf.iloc[0].geometry.geom_type
-    if geometry_type == "Point":
+    if geometry_type in ("Point", "MultiPoint"):
         if geometry_size_factor is not None:
             if "_sc" not in value_column:
                 gdf[value_column + "_sc"] = scaling_columnDF(gdf[value_column])
@@ -759,7 +775,7 @@ def _plot_on_ax(
                 base_marker_size,
             )
         parameters["markersize"] = geometry_size
-    elif geometry_type == "LineString":
+    elif geometry_type in ("LineString", "MultiLineString"):
         if geometry_size_factor is not None:
             geometry_size = [
                 (abs(value) * geometry_size_factor)
@@ -797,6 +813,7 @@ def _subplot(
     axes_frame,
     unique_categories=None,
     category_colors=None,
+    legend_panel=1,
 ):
     """
     Create a _subplot with a map plot on the given axes.
@@ -843,6 +860,8 @@ def _subplot(
         The categories of a categorical column across all the subplots, for the figure legend.
     category_colors: dict, optional
         The colour of each of those categories, shared by all the subplots.
+    legend_panel: int, optional
+        The panel that carries the legend shared by the figure.
     """
 
     if unique_categories is None:
@@ -854,7 +873,7 @@ def _subplot(
         ax.set_title(
             titles[n],
             loc="center",
-            fontfamily="Times New Roman",
+            fontfamily=_serif(),
             fontsize=multiPlot.font_size_primary,
             color=multiPlot.text_color,
             pad=15,
@@ -867,14 +886,19 @@ def _subplot(
     legend_ax = False
     legend_fig = False
 
-    if legend and scheme is not None:
-        legend_ax = (n == 1 and scheme == "User_Defined") or (scheme != "User_Defined")
-        legend_fig = n == 1 and scheme == "User_Defined"
+    # The one legend of the figure goes with the second panel, or the only one.
+    legend_here = n == legend_panel
+    user_defined = scheme == "User_Defined" or bins is not None
+    if legend and user_defined:
+        legend_ax = legend_here
+        legend_fig = legend_here
+    elif legend and scheme is not None:
+        legend_ax = True
     elif legend and category_colors is not None:  # one figure legend, from the shared colours
         legend_fig = n == 0
     elif legend:  # categorical legend
-        legend_ax = n == 1
-        legend_fig = n == 1
+        legend_ax = legend_here
+        legend_fig = legend_here
 
     _plot_on_ax(
         ax,
@@ -928,7 +952,7 @@ def _plot_base_map(gdf=None, ax=None, color=None, geometry_size=None, alpha=0.5,
         gdf.iloc[0].geometry.geom_type == "MultiLineString"
     ):
         gdf.plot(ax=ax, color=color, linewidth=geometry_size, alpha=alpha, zorder=zorder)
-    if gdf.iloc[0].geometry.geom_type == "Point":
+    if gdf.iloc[0].geometry.geom_type in ("Point", "MultiPoint"):
         gdf.plot(ax=ax, color=color, markersize=geometry_size, alpha=alpha, zorder=zorder)
     if (gdf.iloc[0].geometry.geom_type == "Polygon") or (
         gdf.iloc[0].geometry.geom_type == "MultiPolygon"
@@ -955,7 +979,7 @@ def _category_colors(categories, cmap=None):
         The categories, in the order in which they take the colours of the colormap.
     cmap: str or matplotlib.colors.Colormap, optional
         The colormap the colours are sampled from, evenly; a random categorical colormap
-        (see rand_cmap) when not given.
+        (see rand_cmap, seeded) when not given.
 
     Returns
     -------
@@ -965,7 +989,7 @@ def _category_colors(categories, cmap=None):
     if len(categories) == 0:
         return {}
     if cmap is None:
-        cmap = rand_cmap(len(categories))
+        cmap = rand_cmap(len(categories), seed=0)
     colormap = plt.get_cmap(cmap)
     positions = np.linspace(0.0, 1.0, len(categories)) if len(categories) > 1 else [0.5]
     return {
@@ -1019,7 +1043,7 @@ def _generate_legend_fig(ax, plot, gdf, unique_categories=None, cmap=None, categ
                 patch = mpatches.Patch(color=color, label=str(cat))
             elif geometry_type in ["LineString", "MultiLineString"]:
                 patch = Line2D([0], [0], color=color, lw=4, label=str(cat))
-            elif geometry_type == "Point":
+            elif geometry_type in ("Point", "MultiPoint"):
                 patch = Line2D(
                     [0],
                     [0],
@@ -1037,7 +1061,7 @@ def _generate_legend_fig(ax, plot, gdf, unique_categories=None, cmap=None, categ
         leg.remove()
     plt.setp(
         fig_leg.texts,
-        family="Times New Roman",
+        family=_serif(),
         fontsize=plot.font_size_secondary,
         color=plot.text_color,
         va="center",
@@ -1084,7 +1108,7 @@ def _generate_legend_ax(ax, plot):
     leg = ax.get_legend()
     plt.setp(
         leg.texts,
-        family="Times New Roman",
+        family=_serif(),
         fontsize=plot.font_size_secondary,
         color=plot.text_color,
         va="center",
@@ -1146,27 +1170,47 @@ def _generate_colorbar(
     cb.update_ticks()
     cb.outline.set_visible(False)
 
-    ticks = list(cb.get_ticks())
-    for t in ticks:
-        if (t == ticks[-1]) & (t != norm.vmax):
-            ticks[-1] = norm.vmax
-
     if cbar_min_max:
         ticks = [norm.vmin, norm.vmax]
+    else:
+        ticks = _colorbar_ticks(cb.get_ticks(), norm.vmin, norm.vmax)
 
     cb.set_ticks(ticks)
-    cb.ax.set_yticklabels([round(t, 1) for t in ticks])
+    labels = _tick_labels(ticks)
     if cbar_max_symbol:
-        cb.ax.set_yticklabels(
-            [round(t, 1) if t < norm.vmax else "> " + str(round(t, 1)) for t in cb.ax.get_yticks()]
-        )
+        labels[-1] = "> " + labels[-1]
+    cb.ax.set_yticklabels(labels)
 
     plt.setp(
         plt.getp(cb.ax, "yticklabels"),
         color=plot.text_color,
-        fontfamily="Times New Roman",
+        fontfamily=_serif(),
         fontsize=plot.font_size_secondary,
     )
+
+
+def _colorbar_ticks(ticks, vmin: float, vmax: float) -> list[float]:
+    """The ticks of a colorbar: the locator's within the range, the last one at ``vmax``. A tick
+    within 5% of the range from ``vmax`` gives way to it, so the two labels do not overlap."""
+    gap = 0.05 * (vmax - vmin)
+    inside = [float(t) for t in ticks if vmin <= t < vmax - gap]
+    return inside + [float(vmax)]
+
+
+def _tick_labels(ticks: list[float]) -> list[str]:
+    """The labels of a colorbar's ticks, all with the same number of decimals: as many as the
+    tick that needs the most to show three significant figures (none from 100 up), so small
+    values do not all read 0.0 and large ones are written out in full."""
+
+    def decimals(value: float) -> int:
+        if value == 0 or not np.isfinite(value):
+            return 0
+        digits = max(0, 2 - int(np.floor(np.log10(abs(value)))))
+        text = f"{value:.{digits}f}".rstrip("0").rstrip(".")
+        return len(text.split(".")[1]) if "." in text else 0
+
+    places = max((decimals(t) for t in ticks), default=0)
+    return [f"{t:.{places}f}" for t in ticks]
 
 
 def _set_axes_frame(axes_frame=False, ax=None, black_background=False, text_color="black"):
@@ -1228,7 +1272,7 @@ def plot_city_image(
 
     if city_image.districts is not None and not city_image.districts.empty:
         districts = city_image.districts
-        cmap = rand_cmap(nlabels=max(len(districts), 2), type_color="soft")
+        cmap = rand_cmap(nlabels=max(len(districts), 2), type_color="soft", seed=0)
         districts.plot(
             ax=ax,
             column="district",

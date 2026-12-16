@@ -579,7 +579,7 @@ def test_plot():
         **cbar_dict,
     )
 
-    barriers_gdf.sort_values(by="barrier_type", ascending=False, inplace=True)
+    barriers_gdf = barriers_gdf.sort_values(by="barrier_type", ascending=False)
     colors = ["green", "red", "gray", "blue"]
     if "secondary_road" in list(barriers_gdf["barrier_type"].unique()):
         colors.append("gold")

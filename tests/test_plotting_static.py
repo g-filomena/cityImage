@@ -222,3 +222,90 @@ def test_plot_grid_gdfs_column_with_colorbar():
     # The two subplot axes come first and both draw their GeoDataFrame; the colorbar adds a 3rd axes.
     assert all(len(ax.collections) > 0 for ax in fig.axes[:2])
     assert len(fig.axes) == 3
+
+
+def test_plot_grid_of_one_panel():
+    fig = plot_grid_gdfs_column([_lines()], column="flow", nrows=1, ncols=1)
+    assert len(_data_axes(fig)) == 1
+
+
+def test_multilines_are_drawn_as_lines_are():
+    from shapely.geometry import MultiLineString
+
+    def drawn(gdf):
+        fig = plot_gdf(gdf, column="flow", scheme="quantiles", classes=2, geometry_size=3)
+        collection = _data_axes(fig)[0].collections[0]
+        fig.canvas.draw()
+        pixels = np.asarray(fig.canvas.buffer_rgba())[..., :3].reshape(-1, 3)
+        return list(collection.get_linewidths()), len({tuple(p) for p in pixels})
+
+    lines = _lines()
+    multi = lines.copy()
+    multi["geometry"] = [MultiLineString([line]) for line in lines.geometry]
+    assert drawn(multi) == drawn(lines)
+
+
+@pytest.mark.parametrize("options", [{"bins": [4.0, 8.0]}, {"scheme": "quantiles", "classes": 2}])
+def test_a_grid_of_one_panel_has_its_legend(options):
+    fig = plot_grid_gdfs_column([_lines()], column="flow", nrows=1, ncols=1, legend=True, **options)
+    assert sum(ax.get_legend() is not None for ax in fig.axes) + len(fig.legends) == 1
+
+
+@pytest.mark.parametrize(
+    "vmax, labels",
+    [
+        (0.83, ["0.00", "0.20", "0.40", "0.60", "0.83"]),
+        (0.042, ["0.000", "0.010", "0.020", "0.030", "0.042"]),
+        (1.02, ["0.00", "0.25", "0.50", "0.75", "1.02"]),
+        (125000.0, ["0", "25000", "50000", "75000", "100000", "125000"]),
+    ],
+)
+def test_colorbar_labels_read_the_values_and_end_at_the_maximum(vmax, labels):
+    gdf = _polygons()
+    gdf["score"] = np.linspace(0, vmax, len(gdf))
+
+    fig = plot_gdf(gdf, column="score", cbar=True, cbar_ticks=5)
+
+    colorbar_ax = fig.axes[-1]
+    assert [label.get_text() for label in colorbar_ax.get_yticklabels()] == labels
+    plt.close(fig)
+
+
+def test_colorbar_marks_the_maximum_with_the_max_symbol():
+    gdf = _polygons()
+    fig = plot_gdf(gdf, column="score", cbar=True, cbar_max_symbol=True)
+
+    last = fig.axes[-1].get_yticklabels()[-1].get_text()
+    assert last == "> 0.9"  # scores 0.1, 0.5, 0.9: ticks 0.0 ... 0.9, one decimal
+    plt.close(fig)
+
+
+def test_figures_use_an_installed_serif_font(caplog):
+    from matplotlib import font_manager
+
+    from cityImage.plotting.static import _serif
+
+    family = _serif()
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    assert family in installed or family == "serif"
+
+    with caplog.at_level("WARNING", logger="matplotlib.font_manager"):
+        fig = plot_gdf(_polygons(), column="score", cbar=True, title="t")
+        fig.canvas.draw()
+    assert not [r for r in caplog.records if "not found" in r.getMessage()]
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("vmax, last", [(0.8, "> 0.8"), (0.75, "> 0.75")])
+def test_colorbar_ends_at_a_maximum_set_below_an_outlier(vmax, last):
+    from matplotlib.colors import Normalize
+
+    gdf = _polygons()
+    gdf["score"] = [0.1, 0.5, 3.5]  # 3.5 is an outlier, drawn in the colour of vmax
+
+    fig = plot_gdf(gdf, column="score", cbar=True, norm=Normalize(0, vmax), cbar_max_symbol=True)
+
+    labels = [label.get_text() for label in fig.axes[-1].get_yticklabels()]
+    assert labels[-1] == last
+    assert all(float(label) < vmax for label in labels[:-1])
+    plt.close(fig)

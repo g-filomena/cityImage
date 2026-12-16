@@ -27,7 +27,6 @@ def random_colors_list(nlabels, vmin=0.8, vmax=1.0, hsv=False):
     colors : list
         A list of random HSV colors or RGB colors, depending on the value of `hsv`.
     """
-    randRGBcolors = []
     randHSVcolors = [
         (
             np.random.uniform(low=0.0, high=0.95),
@@ -37,16 +36,13 @@ def random_colors_list(nlabels, vmin=0.8, vmax=1.0, hsv=False):
         for i in range(nlabels)
     ]
 
-    # Convert HSV list to RGB
     if hsv:
-        randRGBcolors = []
-        for HSVcolor in randHSVcolors:
-            randRGBcolors.append(colorsys.hsv_to_rgb(HSVcolor[0], HSVcolor[1], HSVcolor[2]))
-    return randHSVcolors
+        return randHSVcolors
+    return [colorsys.hsv_to_rgb(*HSVcolor) for HSVcolor in randHSVcolors]
 
 
 # Generate random colormap
-def rand_cmap(nlabels, type_color="soft"):
+def rand_cmap(nlabels, type_color="soft", seed=None):
     """
     It generates a categorical random color map, given the number of classes
 
@@ -56,6 +52,9 @@ def rand_cmap(nlabels, type_color="soft"):
         The number of categories to be coloured.
     type_color: str {"soft", "bright"}
         It defines whether using bright or soft pastel colors, by limiting the RGB spectrum.
+    seed: int, optional
+        Seed of the colours: the same seed gives the same colours, and leaves NumPy's global
+        random state alone. Without it the colours come from NumPy's global random state.
 
     Returns
     -------
@@ -64,14 +63,15 @@ def rand_cmap(nlabels, type_color="soft"):
     """
     if type_color not in ("bright", "soft"):
         type_color = "bright"
+    rng = np.random if seed is None else np.random.default_rng(seed)
 
     # Generate color map for bright colors, based on hsv
     if type_color == "bright":
         randHSVcolors = [
             (
-                np.random.uniform(low=0.0, high=0.8),
-                np.random.uniform(low=0.2, high=0.8),
-                np.random.uniform(low=0.9, high=1.0),
+                rng.uniform(low=0.0, high=0.8),
+                rng.uniform(low=0.2, high=0.8),
+                rng.uniform(low=0.9, high=1.0),
             )
             for i in range(nlabels)
         ]
@@ -89,9 +89,9 @@ def rand_cmap(nlabels, type_color="soft"):
         high = 0.95
         randRGBcolors = [
             (
-                np.random.uniform(low=low, high=high),
-                np.random.uniform(low=low, high=high),
-                np.random.uniform(low=low, high=high),
+                rng.uniform(low=low, high=high),
+                rng.uniform(low=low, high=high),
+                rng.uniform(low=low, high=high),
             )
             for i in range(nlabels)
         ]

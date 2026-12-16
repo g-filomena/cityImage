@@ -39,3 +39,28 @@ def test_polygons_takes_every_polygon_of_nested_collections():
 
     assert [p.bounds for p in interactive._polygons(nested)] == [a.bounds, b.bounds, c.bounds]
     assert interactive._polygons(Polygon()) == []
+
+
+def test_tooltip_text_is_escaped():
+    import json
+    import re
+    import warnings
+
+    import pytest
+
+    pytest.importorskip("folium")
+    import cityImage as ci
+    from tests.fixtures.cityimage_minimal import york_raw_network
+
+    nodes, edges = york_raw_network()
+    config = ci.CityImageConfig(min_district_size=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        image = ci.image_of_the_city(nodes=nodes, edges=edges, elements=("paths",), config=config)
+    image.paths["name"] = "<img src=x onerror=alert(1)> Fish & Chips Lane"
+
+    page = ci.explore_city_image(image).get_root().render()
+
+    # The names, as the page's JSON gives them to the tooltip's innerHTML.
+    names = {json.loads(f'"{raw}"') for raw in re.findall(r'"name": "([^"]*)"', page)}
+    assert names == {"&lt;img src=x onerror=alert(1)&gt; Fish &amp; Chips Lane"}
