@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "cityImage-docs-data.zip"
         print(f"Downloading {DATA_URL}")
-        with urllib.request.urlopen(DATA_URL) as response, archive.open("wb") as file:
+        with urllib.request.urlopen(DATA_URL, timeout=120) as response, archive.open("wb") as file:
             shutil.copyfileobj(response, file)
         digest = _sha256(archive)
         if digest != DATA_SHA256:

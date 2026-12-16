@@ -117,11 +117,24 @@ def _query_layer(layer_url: str, circle_wgs) -> tuple[gpd.GeoDataFrame, int]:
     while True:
         url = layer_url + "/query?" + urllib.parse.urlencode({**query, "resultOffset": offset})
         with urllib.request.urlopen(url, timeout=300) as response:
-            features = json.load(response).get("features", [])
+            answer = json.load(response)
+        # ArcGIS reports a failed query with HTTP 200 and an "error" object instead of features.
+        if "error" in answer:
+            raise RuntimeError(
+                f"The ArcGIS server refused the query of {layer_url} (offset {offset}): "
+                f"{answer['error']}"
+            )
+        features = answer.get("features", [])
         if not features:
             break
         pages.append(gpd.GeoDataFrame.from_features(features, crs="EPSG:4326"))
         offset += len(features)
+    if not pages:
+        raise RuntimeError(
+            f"The ArcGIS layer {layer_url} returned no features within the bounding box "
+            f"{tuple(round(v, 5) for v in circle_wgs.bounds)} (lon/lat): check that the layer "
+            "still exists at that address and covers the area."
+        )
     gdf = pd.concat(pages, ignore_index=True)
     return gpd.GeoDataFrame(gdf, geometry="geometry", crs="EPSG:4326").to_crs(CRS), offset
 
