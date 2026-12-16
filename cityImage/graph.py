@@ -23,9 +23,8 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString
 
+from .angles import _round_coord as _coord_key
 from .angles import angle_line_geometries
-
-pd.set_option("display.precision", 3)
 
 
 def _is_missing_scalar(value: Any) -> bool:
@@ -216,6 +215,33 @@ def _dual_neighbours(
     return neighbours
 
 
+def _ways_out(line: LineString) -> list[LineString]:
+    """How a street leaves a junction, for the angle of a turn into it: the whole street, from
+    end to end, or, for a loop street (both ends at the same junction, so its ends give no
+    direction), its first and its last segment, each from the junction outward."""
+    coords = list(line.coords)
+    if _coord_key(coords[0]) != _coord_key(coords[-1]):
+        return [line]
+    return [LineString(coords[:2]), LineString(coords[::-1][:2])]
+
+
+def _dual_angle(line_a: LineString, line_b: LineString) -> float:
+    """The deflection, in radians, between two segments sharing a junction.
+
+    Each segment is taken from end to end (``angle_line_geometries``, ``"deflection"``). A loop
+    street is taken along its segment at the junction, once at each end, and the turn is the mean
+    of the two: its two ends meet, so from end to end it would have no direction, and every turn
+    through it would cost nothing. A route through the loop goes in at one end and out at the
+    other, so the least of the two would let it go in and out at the same end.
+    """
+    angles = [
+        angle_line_geometries(a, b, degree=False, calculation_type="deflection")
+        for a in _ways_out(line_a)
+        for b in _ways_out(line_b)
+    ]
+    return sum(angles) / len(angles)
+
+
 def dual_gdf(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -230,6 +256,8 @@ def dual_gdf(
     segment lengths, and the deflection between the two segments is written in
     degrees (``deg``) and in radians (``rad``), so a dual graph can be weighted by
     either. ``angle`` is accepted for compatibility; both columns are always written.
+    Segments are taken from end to end; a loop street (both ends at one junction) along its
+    segment at the junction, as the mean of the turns at its two ends.
 
     Each pair of adjacent segments is one dual edge, one row with one geometry, and its
     ``oneway`` column says which moves it allows: 0 when segment ``v`` can be entered from ``u``
@@ -307,9 +335,7 @@ def dual_gdf(
     geometries = edges.geometry.to_dict()
     edges_dual["rad"] = pd.Series(
         [
-            angle_line_geometries(
-                geometries[u], geometries[v], degree=False, calculation_type="deflection"
-            )
+            _dual_angle(geometries[u], geometries[v])
             for u, v in zip(edges_dual["u"], edges_dual["v"], strict=True)
         ],
         index=edges_dual.index,

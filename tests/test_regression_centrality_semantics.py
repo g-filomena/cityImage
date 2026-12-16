@@ -58,3 +58,23 @@ def test_straightness_centrality_preserves_path_symmetry_when_centrality_extra_i
     assert straightness[1] == pytest.approx(1.0)
     assert straightness[2] == pytest.approx(1.0)
     assert straightness[3] == pytest.approx(1.0)
+
+
+def test_weight_nodes_counts_the_services_within_the_radius_of_each_node():
+    import geopandas as gpd
+    import networkx as nx
+    from shapely.geometry import Point
+
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": [10, 20]}, geometry=[Point(0, 0), Point(1000, 0)], crs="EPSG:3857"
+    )
+    services = gpd.GeoDataFrame(
+        geometry=[Point(100, 0), Point(0, 399), Point(0, 401), Point(1000, 50)], crs="EPSG:3857"
+    )
+    graph = nx.Graph()
+    graph.add_nodes_from([10, 20])
+
+    ci.weight_nodes(nodes, services, graph, field_name="n", radius=400)
+
+    assert nodes["n"].tolist() == [2, 1]  # the service 401 m away is out
+    assert graph.nodes[10]["n"] == 2 and graph.nodes[20]["n"] == 1

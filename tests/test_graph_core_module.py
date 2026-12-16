@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import networkx as nx
 import pandas as pd
 import pytest
@@ -162,3 +164,38 @@ def test_dual_gdf_writes_the_deflection_in_degrees_and_radians(angle):
 
     assert edges_dual["deg"].tolist() == pytest.approx([90.0])
     assert edges_dual["rad"].tolist() == pytest.approx([math.pi / 2])
+
+
+def test_dual_angles_of_a_loop_street_are_taken_at_the_junction():
+    import geopandas as gpd
+
+    points = {0: (0, 0), 1: (-100, 0), 2: (100, 0), 3: (0, 100), 4: (0, -100)}
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": list(points), "x": [p[0] for p in points.values()]},
+        geometry=[Point(p) for p in points.values()],
+        crs=CRS,
+    )
+    nodes["y"] = [p[1] for p in points.values()]
+    streets = [LineString([points[u], points[v]]) for u, v in [(1, 0), (0, 2), (3, 0), (0, 4)]]
+    # leaves the junction to the north-east and comes back from the north-north-east
+    loop = LineString([(0, 0), (30, 30), (60, 30), (30, 60), (0, 0)])
+    edges = gpd.GeoDataFrame(
+        {"edgeID": range(5), "u": [1, 0, 3, 0, 0], "v": [0, 2, 0, 4, 0]},
+        geometry=streets + [loop],
+        crs=CRS,
+    )
+    edges["length"] = edges.length
+
+    _, edges_dual = ci.dual_gdf(nodes, edges, CRS)
+    deg = edges_dual.set_index(["u", "v"])["deg"]
+
+    # A turn into the loop (4) is the mean of the turns at its two ends: a route goes in at one
+    # end and out at the other. Its north-east end leaves at 45 degrees, its north-north-east
+    # end at atan2(2, 1), about 63. Heading east from the west street (0) the turns are 45 and
+    # 63; heading south from the north street (2), 135 and 153; from the south street (3),
+    # 45 and 27. No turn into the loop is free.
+    nne = math.degrees(math.atan2(2, 1))
+    assert deg[(0, 4)] == pytest.approx((45.0 + nne) / 2)
+    assert deg[(2, 4)] == pytest.approx((135.0 + 90.0 + nne) / 2)
+    assert deg[(3, 4)] == pytest.approx((45.0 + 90.0 - nne) / 2)
+    assert edges_dual.loc[edges_dual["v"] == 4, "rad"].min() > 0.4
