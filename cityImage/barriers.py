@@ -37,9 +37,6 @@ from shapely.geometry import (
 )
 from shapely.ops import polygonize_full, unary_union
 
-pd.set_option("display.precision", 3)
-
-
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
 PRIMARY_ROAD_BARRIER_HIGHWAYS = {"primary"}
 SECONDARY_ROAD_BARRIER_HIGHWAYS = {"secondary"}
@@ -201,24 +198,33 @@ def road_barriers_from_osm_features(
     include_primary: bool = False,
     include_secondary: bool = False,
 ) -> gpd.GeoDataFrame:
-    """Build road barrier features from already-downloaded OSM highway features."""
+    """Build road barrier features from already-downloaded OSM highway features.
+
+    Motorways and trunk roads, and primary roads with ``include_primary``, are ``"road"``
+    barriers. Secondary roads, with ``include_secondary``, are ``"secondary_road"`` barriers:
+    edges of the image, but not structuring ones (see :func:`assign_structuring_barriers`).
+    """
     crs = _resolve_crs(crs, roads_gdf)
     roads = _as_projected(roads_gdf, crs)
     if roads.empty:
         return _empty_barriers(crs=crs, barrier_type="road")
 
-    roads = _ensure_column(roads, "highway")
-    to_keep = set(ROAD_BARRIER_HIGHWAYS)
+    roads = _drop_tunnels(_ensure_column(roads, "highway"))
+    major = set(ROAD_BARRIER_HIGHWAYS)
     if include_primary:
-        to_keep |= PRIMARY_ROAD_BARRIER_HIGHWAYS
+        major |= PRIMARY_ROAD_BARRIER_HIGHWAYS
+    kinds = [(major, "road")]
     if include_secondary:
-        to_keep |= SECONDARY_ROAD_BARRIER_HIGHWAYS
+        kinds.append((SECONDARY_ROAD_BARRIER_HIGHWAYS, "secondary_road"))
 
-    roads = roads[roads["highway"].isin(to_keep)].copy()
-
-    roads = _drop_tunnels(roads)
-
-    return _geometries_to_lines(roads, barrier_type="road", crs=crs)
+    parts = [
+        _geometries_to_lines(roads[roads["highway"].isin(values)], barrier_type=kind, crs=crs)
+        for values, kind in kinds
+    ]
+    parts = [part for part in parts if not part.empty]
+    if not parts:
+        return _empty_barriers(crs=crs, barrier_type="road")
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
 
 
 def water_barriers_from_osm_features(
@@ -521,15 +527,23 @@ def _ids_per_line(
     return result
 
 
+_NON_STRUCTURING_BARRIER_TYPES = ("secondary_road", "park")
+
+
+def _structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """The structuring barriers: those that separate the parts of a city (water, railways, major
+    roads), without parks and secondary roads, which bound places without dividing the city."""
+    return barriers_gdf[~barriers_gdf["barrier_type"].isin(_NON_STRUCTURING_BARRIER_TYPES)]
+
+
 def assign_structuring_barriers(
     edges_gdf: gpd.GeoDataFrame,
     barriers_gdf: gpd.GeoDataFrame,
 ) -> gpd.GeoDataFrame:
-    """Add boolean ``sep_barr`` indicating crossing with structuring barriers."""
+    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water, railway,
+    major road; not a park or a secondary road)."""
     edges_gdf = edges_gdf.copy()
-    exclude = ["secondary_road", "park"]
-    tmp = barriers_gdf[~barriers_gdf["barrier_type"].isin(exclude)]
-    crossing = _crossing_barriers_all(edges_gdf.geometry, tmp)
+    crossing = _crossing_barriers_all(edges_gdf.geometry, _structuring_barriers(barriers_gdf))
     edges_gdf["sep_barr"] = [len(ids) > 0 for ids in crossing]
     return edges_gdf
 

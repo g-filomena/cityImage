@@ -110,14 +110,15 @@ def test_amend_nodes_membership_stops_when_nodes_trade_districts(monkeypatch):
     first, second = nodes["nodeID"].iloc[0], nodes["nodeID"].iloc[1]
     nodes["d"] = np.where(nodes["nodeID"] == first, regions.INVALID_DISTRICT, 0)
 
-    def trade(node_id, nodes_gdf, edges_gdf, column):
+    def trade(nodes_gdf, edges_gdf, column):
         # The two nodes swap between a valid district and none, out of phase, on every pass.
-        value = nodes_gdf.loc[node_id, column]
-        if node_id in (first, second):
-            return 0 if value == regions.INVALID_DISTRICT else regions.INVALID_DISTRICT
-        return value
+        values = nodes_gdf[column].copy()
+        for node_id in (first, second):
+            invalid = values[node_id] == regions.INVALID_DISTRICT
+            values[node_id] = 0 if invalid else regions.INVALID_DISTRICT
+        return values
 
-    monkeypatch.setattr(regions, "_amend_node_membership", trade)
+    monkeypatch.setattr(regions, "_amend_pass", trade)
     monkeypatch.setattr(regions, "_check_disconnected_districts", lambda nodes, *args: nodes)
 
     with pytest.raises(ValueError, match="did not settle within 36 passes"):
@@ -813,6 +814,28 @@ def test_3d_targets_are_the_buildings_at_least_min_target_height_tall():
 
     assert targets() == [1, 2]  # the 5 m default, inclusive
     assert targets(min_target_height=10.0) == [2]
+
+
+def test_3d_obstructions_may_be_multipolygons_and_lose_their_courtyards():
+    from shapely.geometry import MultiPolygon
+
+    from cityImage import visibility3d
+
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": [0], "x": [0.0], "y": [-400.0]}, geometry=[Point(0, -400)], crs=CRS
+    )
+    courtyard = box(0, 0, 40, 40).difference(box(10, 10, 30, 30))
+    buildings = gpd.GeoDataFrame(
+        {"buildingID": [0, 1], "height": [10.0, 12.0]},
+        geometry=[courtyard, MultiPolygon([box(100, 0, 110, 10), box(120, 0, 130, 10)])],
+        crs=CRS,
+    )
+
+    _, _, obstructions = visibility3d._prepare_3d_sight_lines(nodes, buildings, buildings)
+
+    by_id = obstructions.set_index("buildingID").geometry
+    assert by_id[0].equals(box(0, 0, 40, 40))  # a sight line into a courtyard is blocked
+    assert by_id[1].geom_type == "MultiPolygon" and len(by_id[1].geoms) == 2
 
 
 def _observer_nodes(z):

@@ -263,3 +263,34 @@ def test_identify_regions_needs_the_barrier_column():
     dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
     with pytest.raises(KeyError, match="no 'crossing' column"):
         ci.identify_regions(dual, edges.drop(columns="sep_barr"), barrier_field="crossing")
+
+
+def test_disconnected_district_keeps_its_largest_part():
+    from cityImage import regions
+
+    # District 1: nodes 0-1-2 joined by its own streets, 3-4 joined, 5 alone; 6-7 of district 2
+    # join 2 and 3 but are not streets of district 1. District 3 has two parts of two nodes:
+    # the one whose first node comes first (8-9) stays. District 4 is too small.
+    ids = list(range(13))
+    district = [1, 1, 1, 1, 1, 1, 2, 2, 3, 3, 3, 3, 4]
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": ids, "d": district},
+        geometry=[Point(10 * i, 0) for i in ids],
+        crs=CRS,
+    ).set_index("nodeID", drop=False)
+    nodes.index.name = None
+    pairs = [(0, 1), (1, 2), (3, 4), (2, 6), (6, 7), (7, 3), (11, 10), (8, 9), (12, 5)]
+    edges = gpd.GeoDataFrame(
+        {"edgeID": range(len(pairs)), "u": [u for u, _ in pairs], "v": [v for _, v in pairs]},
+        geometry=[LineString([(10 * u, 0), (10 * v, 0)]) for u, v in pairs],
+        crs=CRS,
+    )
+
+    checked = regions._check_disconnected_districts(nodes, edges, "d", min_size=2)
+
+    invalid = regions.INVALID_DISTRICT
+    assert checked["d"].tolist() == [1, 1, 1, invalid, invalid, invalid, 2, 2, 3, 3] + [
+        invalid,
+        invalid,
+        invalid,
+    ]

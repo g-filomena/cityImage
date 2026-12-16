@@ -56,7 +56,7 @@ def test_tunnel_no_is_not_a_tunnel():
     railways = roads.rename(columns={"highway": "railway"}).assign(railway="rail")
 
     assert len(ci.road_barriers_from_osm_features(roads, crs=CRS)) == 2
-    railway = ci.railway_barriers_from_osm_features(railways, crs=CRS).geometry.unary_union
+    railway = ci.railway_barriers_from_osm_features(railways, crs=CRS).geometry.union_all()
     assert railway.distance(LineString([(0, 100), (1, 100)])) < 11
     assert railway.distance(LineString([(0, 200), (1, 200)])) > 11
 

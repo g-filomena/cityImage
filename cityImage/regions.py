@@ -24,8 +24,6 @@ import numpy as np
 import pandas as pd
 from shapely.ops import polygonize_full, unary_union
 
-pd.set_option("display.precision", 3)
-
 INVALID_DISTRICT = 999999
 
 
@@ -445,14 +443,8 @@ def _amend_in_passes(
                 f"Amending did not settle within {max_passes} passes; "
                 + _describe_invalid_nodes(nodes_gdf, column)
             )
-        current_nodes_gdf = nodes_gdf
         previous = nodes_gdf[column].to_numpy(copy=True)
-        nodes_gdf[column] = nodes_gdf.apply(
-            lambda row, current_nodes_gdf=current_nodes_gdf: _amend_node_membership(
-                row["nodeID"], current_nodes_gdf, edges_gdf, column
-            ),
-            axis=1,
-        )
+        nodes_gdf[column] = _amend_pass(nodes_gdf, edges_gdf, column)
         nodes_gdf = _check_disconnected_districts(nodes_gdf, edges_gdf, column, min_size_district)
         # Compared by value, so a change of dtype alone does not count as progress.
         if np.array_equal(nodes_gdf[column].to_numpy(), previous):
@@ -482,22 +474,42 @@ def _require_connected(nodes_gdf: gpd.GeoDataFrame, edges_gdf: gpd.GeoDataFrame)
         )
 
 
-def _amend_node_membership(
-    node_id: Any,
+def _amend_pass(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
+) -> pd.Series:
+    """One pass of amending: every invalid node joins its most plausible neighbouring district.
+
+    The districts are read as they stand at the start of the pass; ``nodes_gdf`` is indexed by
+    ``nodeID``.
+    """
+    amended = nodes_gdf[column].astype(int)
+    invalid = nodes_gdf.index[nodes_gdf[column] == INVALID_DISTRICT]
+    if invalid.empty:
+        return amended
+    u, v = edges_gdf["u"].to_numpy(), edges_gdf["v"].to_numpy()
+    ends = pd.DataFrame({"node": np.concatenate([u, v]), "other": np.concatenate([v, u])})
+    ends = ends[ends["node"].isin(invalid) & (ends["node"] != ends["other"])]
+    neighbours = ends.groupby("node", sort=False)["other"].agg(list)
+    for node_id in invalid:
+        amended[node_id] = _amend_node_membership(
+            node_id, neighbours.get(node_id, []), nodes_gdf, column
+        )
+    return amended
+
+
+def _amend_node_membership(
+    node_id: Any,
+    neighbours: list[Any],
+    nodes_gdf: gpd.GeoDataFrame,
+    column: str,
 ) -> int:
-    """Amend one invalid node to the most plausible neighbouring district."""
-    if nodes_gdf.loc[node_id][column] != INVALID_DISTRICT:
-        return int(nodes_gdf.loc[node_id][column])
-
-    tmp_edges = edges_gdf[(edges_gdf.u == node_id) | (edges_gdf.v == node_id)].copy()
-    unique_nodes = [node for node in np.unique(tmp_edges[["u", "v"]].values) if node != node_id]
-
-    tmp_nodes = nodes_gdf[
-        (nodes_gdf.nodeID.isin(unique_nodes)) & (nodes_gdf[column] != INVALID_DISTRICT)
-    ].copy()
+    """The district an invalid node joins: the one most of its neighbours belong to, the nearest
+    of the two when two tie, ``INVALID_DISTRICT`` when no neighbour has a valid one."""
+    positions = nodes_gdf.index.get_indexer(pd.unique(np.asarray(neighbours)))
+    tmp_nodes = nodes_gdf.iloc[np.sort(positions[positions >= 0])]
+    tmp_nodes = tmp_nodes[tmp_nodes[column] != INVALID_DISTRICT]
 
     if tmp_nodes.empty:
         return INVALID_DISTRICT
@@ -521,37 +533,54 @@ def _check_disconnected_districts(
     column: str,
     min_size: int = 10,
 ) -> gpd.GeoDataFrame:
-    """Mark too-small/disconnected districts as invalid."""
+    """Mark too-small/disconnected districts as invalid.
+
+    A district of fewer than ``min_size`` nodes is invalid. Otherwise only its largest part
+    connected by its own streets (both ends in the district) keeps it; the other nodes are
+    invalid. Of two largest parts, the one whose first node comes first in ``nodes_gdf`` stays.
+    One graph holds the streets inside every district, so its connected components are the
+    districts' parts.
+    """
     try:
         import networkx as nx
     except ImportError as exc:
         raise ImportError("amend_nodes_membership requires networkx") from exc
 
     nodes_gdf = nodes_gdf.copy()
+    districts = nodes_gdf[column]
+    valid = districts.notna() & (districts != INVALID_DISTRICT)
 
-    for district in nodes_gdf[column].unique():
-        if district == INVALID_DISTRICT:
-            continue
+    sizes = districts[valid].value_counts()
+    too_small = valid & districts.map(sizes).lt(min_size)
+    nodes_gdf.loc[too_small, column] = INVALID_DISTRICT
+    valid &= ~too_small
 
-        tmp_nodes = nodes_gdf[nodes_gdf[column] == district].copy()
-        tmp_edges = edges_gdf[
-            edges_gdf.u.isin(tmp_nodes.nodeID) & edges_gdf.v.isin(tmp_nodes.nodeID)
-        ].copy()
+    node_ids = nodes_gdf["nodeID"].to_numpy()
+    district_of = pd.Series(districts[valid].to_numpy(), index=node_ids[valid.to_numpy()])
+    district_of = district_of[~district_of.index.duplicated()]
+    u, v = edges_gdf["u"].to_numpy(), edges_gdf["v"].to_numpy()
+    du, dv = district_of.reindex(u).to_numpy(), district_of.reindex(v).to_numpy()
+    inside = pd.notna(du) & pd.notna(dv) & (du == dv)
 
-        if len(tmp_nodes) < min_size:
-            nodes_gdf.loc[nodes_gdf.nodeID.isin(tmp_nodes.nodeID), column] = INVALID_DISTRICT
-            continue
+    graph = nx.Graph()
+    graph.add_nodes_from(district_of.index)
+    graph.add_edges_from(zip(u[inside], v[inside], strict=True))
 
-        tmp_graph = _graph_from_gdfs(tmp_nodes, tmp_edges)
+    # Components come in the order of their first node, so the first largest of a district is
+    # the one whose first node comes first.
+    best: dict[Any, tuple[int, int]] = {}
+    component_of: dict[Any, int] = {}
+    for number, component in enumerate(nx.connected_components(graph)):
+        district = district_of[next(iter(component))]
+        for node in component:
+            component_of[node] = number
+        if district not in best or len(component) > best[district][1]:
+            best[district] = (number, len(component))
 
-        if not nx.is_connected(tmp_graph):
-            largest_component = max(nx.connected_components(tmp_graph), key=len)
-            component_graph = tmp_graph.subgraph(largest_component)
-            to_check = [
-                node for node in list(tmp_nodes.nodeID) if node not in list(component_graph.nodes())
-            ]
-            nodes_gdf.loc[nodes_gdf.nodeID.isin(to_check), column] = INVALID_DISTRICT
-
+    keep = {number for number, _ in best.values()}
+    component = pd.Series(node_ids).map(component_of)
+    cut_off = valid.to_numpy() & ~component.isin(keep).to_numpy()
+    nodes_gdf.loc[cut_off, column] = INVALID_DISTRICT
     return nodes_gdf
 
 
@@ -560,27 +589,18 @@ def find_gateways(
     edges_gdf: gpd.GeoDataFrame,
     column: str,
 ) -> gpd.GeoDataFrame:
-    """Identify nodes lying on a district boundary."""
+    """Identify nodes lying on a district boundary.
+
+    ``gateway`` is 1 for a node joined by a street to a node of another district (``column``),
+    otherwise 0. A missing district counts as a district of its own; the ends of a street that
+    are not in ``nodes_gdf`` are ignored.
+    """
     nodes_gdf = nodes_gdf.copy()
-    nodes_gdf["gateway"] = nodes_gdf.apply(
-        lambda row: _gateway(row["nodeID"], nodes_gdf, edges_gdf, column),
-        axis=1,
-    )
+    district = pd.Series(pd.factorize(nodes_gdf[column])[0], index=nodes_gdf["nodeID"].to_numpy())
+    district = district[~district.index.duplicated()]
+    u, v = edges_gdf["u"].to_numpy(), edges_gdf["v"].to_numpy()
+    ends = pd.DataFrame({"node": np.concatenate([u, v]), "other": np.concatenate([v, u])})
+    ends = ends[ends["node"].isin(district.index) & ends["other"].isin(district.index)]
+    differ = district.reindex(ends["node"]).to_numpy() != district.reindex(ends["other"]).to_numpy()
+    nodes_gdf["gateway"] = nodes_gdf["nodeID"].isin(ends["node"][differ]).astype("int64")
     return nodes_gdf
-
-
-def _gateway(
-    node_id: Any,
-    nodes_gdf: gpd.GeoDataFrame,
-    edges_gdf: gpd.GeoDataFrame,
-    column: str,
-) -> int:
-    """Return 1 if a node connects to another district, otherwise 0."""
-    connected_edges = edges_gdf[(edges_gdf.u == node_id) | (edges_gdf.v == node_id)].copy()
-    connected_nodes = nodes_gdf[
-        nodes_gdf.nodeID.isin(connected_edges.u) | nodes_gdf.nodeID.isin(connected_edges.v)
-    ].copy()
-
-    if len(connected_nodes[column].unique()) > 1:
-        return 1
-    return 0

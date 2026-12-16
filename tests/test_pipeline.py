@@ -229,6 +229,51 @@ def test_place_downloads_the_drive_network_for_districts(monkeypatch):
     assert set(img.layers()) == {"paths", "nodes", "edges", "districts", "landmarks"}
 
 
+@pytest.mark.parametrize("district_barriers", [False, True])
+def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, district_barriers):
+    nodes, edges, _, barriers = _layers()
+    study, district = (43.77, -79.50), (43.70, -79.40)
+    downloaded = []
+
+    def fake_network(place, **kwargs):
+        return nodes.copy(), edges.copy()
+
+    def fake_barriers(place, **kwargs):
+        downloaded.append((place, kwargs["download_method"], kwargs["distance"]))
+        # a barrier far beyond the study area, as over a wider district area
+        far = barriers.copy()
+        far["geometry"] = far.geometry.translate(50_000, 0)
+        return pd.concat([barriers, far], ignore_index=True)
+
+    monkeypatch.setattr(osm, "network_from_osm", fake_network)
+    monkeypatch.setattr(osm, "barriers_from_osm", fake_barriers)
+    config = ci.CityImageConfig(
+        min_district_size=3,
+        district_place=district,
+        district_download_method="distance_from_point",
+        district_distance=8000,
+        district_barriers=district_barriers,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        img = ci.image_of_the_city(
+            study,
+            download_method="distance_from_point",
+            distance=1500,
+            elements=("edges", "districts"),
+            config=config,
+        )
+
+    if district_barriers:
+        # the districts partition 8 km around the district place: the barriers bound them there
+        assert downloaded == [(district, "distance_from_point", 8000)]
+    else:
+        assert downloaded == [(study, "distance_from_point", 1500)]
+    # either way, the edges are the barriers' stretch within the study area only
+    area = edges.union_all().convex_hull.buffer(100)
+    assert len(img.edges) and img.edges.geometry.within(area).all()
+
+
 def test_district_area_is_the_study_area_and_a_margin():
     point = (43.77, -79.50)
     config = ci.CityImageConfig()
@@ -406,3 +451,94 @@ def test_district_barriers_keep_each_district_on_one_bank():
     # on the other bank
     assert bounded.max() <= 2
     assert (bounded > 0).sum() < (plain > 0).sum()
+
+
+def _park_barriers(edges, side=300.0):
+    """A square park of ``side`` metres in the middle of the network, as park barriers are: its
+    outline, with a pond (a ring inside it) that is a hole of the park."""
+    from shapely.geometry import Polygon
+
+    minx, miny, maxx, maxy = edges.total_bounds
+    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
+    park = box(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
+    pond = Polygon(box(cx - 20, cy - 20, cx + 20, cy + 20).exterior.coords)
+    return gpd.GeoDataFrame(
+        {"barrier_type": ["park", "park"], "barrierID": [100, 101]},
+        geometry=[park.exterior, pond.exterior],
+        crs=edges.crs,
+    )
+
+
+def test_open_spaces_are_the_large_parks_with_their_holes():
+    from cityImage.pipeline import _open_spaces
+
+    _, edges = york_raw_network()
+    parks = _park_barriers(edges)
+
+    spaces = _open_spaces(parks, min_area=50_000)
+    assert len(spaces) == 1
+    assert spaces.iloc[0].area == pytest.approx(300 * 300 - 40 * 40)
+    assert _open_spaces(parks, min_area=100_000).empty
+
+
+def test_open_space_districts_add_the_parks_as_districts():
+    nodes, edges, _, water = _layers()
+    barriers = pd.concat([water, _park_barriers(edges)], ignore_index=True)
+
+    def image(open_space):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            return ci.image_of_the_city(
+                nodes=nodes,
+                edges=edges,
+                barriers=barriers,
+                elements=("nodes", "districts"),
+                config=ci.CityImageConfig(
+                    min_district_size=3, open_space_districts=open_space, parks_min_area=50_000
+                ),
+            )
+
+    plain, with_parks = image(False), image(True)
+    districts = with_parks.districts
+
+    assert "open_space" not in plain.districts.columns
+    spaces = districts[districts["open_space"]]
+    assert len(spaces) == 1
+    park = spaces.geometry.iloc[0]
+    # the districts of streets are cut along the park
+    streets = districts[~districts["open_space"]]
+    assert streets.geometry.intersection(park).area.max() < 1.0
+    # the nodes within the park take its district, the others keep theirs
+    inside = with_parks.nodes.geometry.within(park)
+    assert inside.any()
+    assert (with_parks.nodes.loc[inside, "district"] == spaces["district"].iloc[0]).all()
+    assert not (with_parks.nodes.loc[~inside, "district"] == spaces["district"].iloc[0]).any()
+
+
+def test_district_barriers_are_only_the_structuring_ones():
+    nodes, edges, _, barriers = _layers()
+    minx, miny, maxx, maxy = edges.total_bounds
+    cy = (miny + maxy) / 2
+    park = gpd.GeoDataFrame(
+        {"barrier_type": ["park"]},
+        geometry=[LineString([(minx - 50, cy), (maxx + 50, cy + 20)])],
+        crs=edges.crs,
+    )
+    config = ci.CityImageConfig(min_district_size=3, district_barriers=True)
+
+    def districts(barrier_layer):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            return ci.image_of_the_city(
+                nodes=nodes,
+                edges=edges,
+                barriers=barrier_layer,
+                elements=("nodes", "districts"),
+                config=config,
+            )
+
+    river = districts(barriers)
+    with_park = districts(pd.concat([barriers, park], ignore_index=True))
+    # A park across the city neither cuts the district polygons nor keeps nodes out of them.
+    assert with_park.nodes["district"].tolist() == river.nodes["district"].tolist()
+    assert with_park.districts.geometry.geom_equals(river.districts.geometry).all()
