@@ -26,10 +26,8 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
-from .buildings import known_heights
+from .buildings import known_bases, known_heights
 from .network_topology import consolidate_nodes
-
-pd.set_option("display.precision", 3)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -189,6 +187,13 @@ def compute_3d_sight_lines(
     targets and occluders; node ``z`` must be on the same vertical datum as ``base``.
     Heights are read through ``known_heights``: a building without one is neither a
     target nor an obstruction.
+
+    The run time grows with the candidate lines, observers times target points: on the centre
+    of Boston the exact 3D test takes about 50 s per chunk of half a million lines, in each
+    worker. ``max_observer_target_distance`` and a longer ``distance_along`` shorten it, but
+    change the result: the first drops the long views, which are those of the tallest
+    buildings, the landmarks seen from afar; the second drops target points, and with them the
+    buildings seen from one side only. The defaults keep every view.
 
     Parameters
     ----------
@@ -356,7 +361,7 @@ def compute_3d_sight_lines(
         if out_files:
             with progress.step(" -- Merging chunk files"):
                 tmp_sight_lines = merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
-                tmp_sight_lines.drop(["visible"], axis=1, errors="ignore", inplace=True)
+                tmp_sight_lines = tmp_sight_lines.drop(["visible"], axis=1, errors="ignore")
         else:
             LOGGER.info("No visible sight-lines")
             progress.total()
@@ -433,10 +438,9 @@ def _chunk_sight_lines(chunk, context):
 
     if not visibles:
         return None, n_lines, t_2d, t_3d
-    for df in visibles:
-        df.drop(
-            columns=[c for c in ("visible", "z") if c in df.columns], inplace=True, errors="ignore"
-        )
+    visibles = [
+        df.drop(columns=[c for c in ("visible", "z") if c in df.columns]) for df in visibles
+    ]
     sight_lines = _finalize_sight_lines(
         pd.concat(visibles, ignore_index=True),
         context["nodes_gdf"],
@@ -570,7 +574,7 @@ def _prepare_3d_sight_lines(
     _warn_on_elevation_mismatch(nodes_gdf["z"], obstructions_gdf["base"])
     target_buildings_gdf = target_buildings_gdf[target_buildings_gdf["height"] >= min_target_height]
     target_points = _prepare_targets(target_buildings_gdf, distance_along)
-    target_points.drop("geometry", axis=1, inplace=True)
+    target_points = target_points.drop("geometry", axis=1)
 
     if consolidate:
         observer_points_gdf = consolidate_nodes(
@@ -579,15 +583,22 @@ def _prepare_3d_sight_lines(
     else:
         observer_points_gdf = nodes_gdf.copy()
 
-    target_points.set_geometry("target_geo", inplace=True, crs=nodes_gdf.crs)
+    target_points = target_points.set_geometry("target_geo", crs=nodes_gdf.crs)
     observer_points_gdf["observer_geo"] = observer_points_gdf["geometry"]
     observer_points_gdf = observer_points_gdf.drop(["x", "y", "z"], axis=1)
 
-    # The analytic 3D test works directly on footprint rings + roof elevations, so no 3D
-    # solids are built; reduce each obstruction to its exterior ring here.
-    obstructions_gdf["geometry"] = obstructions_gdf["geometry"].apply(lambda geom: geom.exterior)
+    # The analytic 3D test works directly on footprints + roof elevations, so no 3D solids are
+    # built; each obstruction is its footprint without courtyards (holes), every part of it.
+    obstructions_gdf["geometry"] = obstructions_gdf["geometry"].apply(_filled_footprint)
 
     return observer_points_gdf, target_points, obstructions_gdf
+
+
+def _filled_footprint(geometry):
+    """A Polygon or MultiPolygon footprint without its holes."""
+    if isinstance(geometry, MultiPolygon):
+        return MultiPolygon([Polygon(part.exterior) for part in geometry.geoms])
+    return Polygon(geometry.exterior)
 
 
 def _observer_z(nodes_gdf):
@@ -647,7 +658,7 @@ def _prepare_buildings_gdf(buildings_gdf):
     buildings_gdf = buildings_gdf.copy()
     if "base" not in buildings_gdf.columns:
         buildings_gdf["base"] = 0.0
-    buildings_gdf["base"] = pd.to_numeric(buildings_gdf["base"], errors="coerce").fillna(0.0)
+    buildings_gdf["base"] = known_bases(buildings_gdf["base"])
     # A building without a height (missing, unreadable or not above zero) is never an obstruction.
     heights = known_heights(buildings_gdf["height"]) if "height" in buildings_gdf.columns else None
     if heights is None or heights.isna().all():
@@ -899,7 +910,7 @@ def obstructions_2d(potential_sight_lines, obstructions_gdf, obstructions_sindex
 
 
 def _define_batches(
-    potential_sight_lines, min_size=50, max_size=25_000, mem_fraction=0.1, row_weight_kb=10_000
+    potential_sight_lines, min_size=50, max_size=25_000, mem_fraction=0.1, row_weight_bytes=10_000
 ):
     """
     Splits a GeoDataFrame of sight lines into memory-aware batches for efficient parallel processing.
@@ -918,8 +929,8 @@ def _define_batches(
         2D check into thousands of tiny Dask tasks whose scheduling overhead dominated.
     mem_fraction : float, optional
         Fraction of available system memory to use for each batch (default: 0.1).
-    row_weight_kb : int, optional
-        Estimated memory usage per row, in kilobytes (default: 10,000).
+    row_weight_bytes : int, optional
+        Estimated memory usage per row, in bytes (default: 10,000).
 
     Yields
     ------
@@ -929,7 +940,7 @@ def _define_batches(
 
     psutil = _import_optional_dependency("psutil")
     available_mem = psutil.virtual_memory().available
-    rows_per_batch = int(available_mem * mem_fraction / row_weight_kb)
+    rows_per_batch = int(available_mem * mem_fraction / row_weight_bytes)
     rows_per_batch = max(min_size, min(rows_per_batch, max_size))
     n = len(potential_sight_lines)
     for start in range(0, n, rows_per_batch):
@@ -1140,9 +1151,9 @@ class _AnalyticOccluders:
         for i, geom in enumerate(geoms):
             if geom is None or geom.is_empty:
                 polys[i] = None
-            elif geom.geom_type == "Polygon":
+            elif geom.geom_type in ("Polygon", "MultiPolygon"):
                 polys[i] = geom
-            else:  # exterior ring / linestring (as produced by _prepare_3d_sight_lines)
+            else:  # a ring or closed line
                 polys[i] = shapely.Polygon(geom)
         ids = obstructions_gdf["buildingID"].to_numpy()
         tops = (obstructions_gdf["height"] + obstructions_gdf["base"]).to_numpy(dtype=float)
@@ -1340,7 +1351,7 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
         sight_lines = sight_lines.sort_values(
             ["buildingID", "nodeID", "length"], ascending=[False, False, False]
         ).drop_duplicates(["buildingID", "nodeID"], keep="first")
-        sight_lines.reset_index(inplace=True, drop=True)
+        sight_lines = sight_lines.reset_index(drop=True)
 
     sight_lines["nodeID"] = sight_lines["nodeID"].astype(int)
     sight_lines["buildingID"] = sight_lines["buildingID"].astype(int)

@@ -106,13 +106,14 @@ def derive_land_uses_raw_fromOSM(buildings_gdf, default: str = "residential"):
     ----------
     buildings_gdf : geopandas.GeoDataFrame
         Building table containing OSM-style tag columns.
-    land_uses_raw_column : str
-        Name of the output column containing raw land-use candidates.
+    default : str, default "residential"
+        The land use of a building whose tags give none; an empty string leaves it with none.
 
     Returns
     -------
     geopandas.GeoDataFrame
-        Copy of the building table with derived raw land-use candidates.
+        Copy of the building table with the derived raw land-use candidates in
+        ``land_uses_raw``.
 
     Notes
     -----

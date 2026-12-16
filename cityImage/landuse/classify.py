@@ -314,7 +314,9 @@ def classify_land_use(
     For non-OSM land-use attributes, :func:`classify_sparse_land_uses` is preferable.
 
     `categories[i]` contains raw values and `strings[i]` is the target class.
-    Scalar and list-like cells are supported. Unmatched values are preserved.
+    Scalar and list-like cells are supported: a scalar cell gives a class, a list-like cell a
+    list of classes (de-duplicated, in order), a missing or empty cell None. Unmatched values
+    are preserved.
     """
     if len(categories) != len(strings):
         raise ValueError("categories and strings must have the same length")
@@ -342,7 +344,7 @@ def classify_land_use(
         values = _to_list(value)
         if not values:
             return None
-        if len(values) == 1:
+        if isinstance(value, str) or not pd.api.types.is_list_like(value):
             return _classify_one(values[0])
 
         out = []
@@ -354,7 +356,7 @@ def classify_land_use(
             if classified not in seen:
                 seen.add(classified)
                 out.append(classified)
-        return out
+        return out or None
 
     gdf[new_land_use_column] = gdf[raw_land_use_column].apply(_classify_cell)
     return gdf

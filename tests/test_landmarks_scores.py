@@ -10,6 +10,7 @@ import math
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box
 
@@ -302,3 +303,24 @@ def test_compute_local_scores_equals_the_per_building_computation(seed, radius):
     )
     expected = _reference_local_scores(buildings, local_indexes, LOCAL_COMPONENTS, radius)
     np.testing.assert_array_equal(out["lScore"].to_numpy(), expected)
+
+
+def test_structural_score_of_3d_buildings_keeps_their_courtyards():
+    from shapely import force_3d
+
+    courtyard = box(0, 0, 40, 40).difference(box(10, 10, 30, 30))
+    flat = gpd.GeoDataFrame(
+        {"buildingID": [0, 1]}, geometry=[courtyard, box(15, 15, 25, 25)], crs=CRS
+    )
+    flat["area"] = flat.geometry.area
+    solid = flat.copy()
+    solid["geometry"] = force_3d(solid.geometry.to_numpy(), z=12.0)
+    edges = gpd.GeoDataFrame({"edgeID": [1]}, geometry=[LineString([(-5, -5), (100, -5)])], crs=CRS)
+
+    out_flat = ci.structural_score(flat, obstructions_gdf=None, edges_gdf=edges)
+    out_solid = ci.structural_score(solid, obstructions_gdf=None, edges_gdf=edges)
+
+    # z is dropped, the courtyard is not: the building inside it scores as in 2D.
+    pd.testing.assert_frame_equal(
+        out_solid[["road", "2dvis", "neigh"]], out_flat[["road", "2dvis", "neigh"]]
+    )

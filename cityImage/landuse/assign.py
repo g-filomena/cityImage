@@ -333,10 +333,10 @@ def land_use_from_polygons(
         labels = agg["_label"].tolist()
         raw_overlaps = [float(v) for v in agg["_frac"].to_numpy()]
 
-        # Renormalize so overlaps sum to 1.0 per building (your requested behavior).
+        # Renormalize so overlaps sum to 1.0 per building.
         labels, overlaps = _renormalize_to_one(labels, raw_overlaps, ndigits=3)
 
-        # Re-order by NORMALIZED overlap desc, then label asc (requested semantics).
+        # Re-order by NORMALIZED overlap desc, then label asc.
         if labels:
             tmp = list(zip(labels, overlaps, strict=False))
             tmp.sort(key=lambda x: (-x[1], x[0]))

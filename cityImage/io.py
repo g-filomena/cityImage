@@ -12,7 +12,11 @@ from typing import Any
 import geopandas as gpd
 
 from .adapters import standardize_buildings_gdf
-from .buildings import _drop_buildings_below_height, select_buildings_by_study_area
+from .buildings import (
+    _drop_buildings_below_height,
+    known_bases,
+    select_buildings_by_study_area,
+)
 from .geometry import gdf_multipolygon_to_polygon
 from .network import network_from_lines
 from .schema import LAND_USES_RAW
@@ -86,7 +90,8 @@ def buildings_from_file(
     columns.
 
     Heights come from ``height_field``, or from an existing ``height`` column, read as metres
-    (see ``known_heights``). Buildings whose height is lower than ``min_height`` are dropped; a
+    (see ``known_heights``); bases likewise from ``base_field`` or a ``base`` column, a missing
+    or unreadable base being 0 (see ``known_bases``). Buildings whose height is lower than ``min_height`` are dropped; a
     building without a height (missing, unreadable or not above zero) is kept with a NaN height.
     The landmark scores give such a building no visual score (NaN, adding nothing to the landmark
     score), and leave the visual component out when no building has a height. Heights are the caller's to supply.
@@ -111,8 +116,10 @@ def buildings_from_file(
         buildings = _drop_buildings_below_height(buildings, min_height)
 
     if base_field is not None:
-        buildings["base"] = buildings[base_field]
-    elif "base" not in buildings.columns:
+        buildings["base"] = known_bases(buildings[base_field])
+    elif "base" in buildings.columns:
+        buildings["base"] = known_bases(buildings["base"])
+    else:
         buildings["base"] = 0.0
 
     land_uses_raw_column = land_uses_raw_field

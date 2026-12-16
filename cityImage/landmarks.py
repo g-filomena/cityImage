@@ -20,9 +20,6 @@ from shapely.geometry import Point, Polygon, mapping
 from .buildings import known_heights
 from .data_utils import scaling_columnDF
 
-pd.set_option("display.precision", 3)
-
-
 # Process-pool workers for the 2D advance-visibility isovist. The per-building isovist is
 # CPU-bound and GIL-limited (threads plateau at ~4x), so real speed-up needs processes.
 # Each worker keeps one copy of the obstruction set (shipped once when the pool starts) and
@@ -135,10 +132,12 @@ def structural_score(
         buildings_gdf["neigh"] = pd.Series(dtype=int, index=buildings_gdf.index)
         return buildings_gdf
 
-    # remove z coordinates if they are there already - issue with 2dvis
-    if len(buildings_gdf.geometry.iloc[0].exterior.coords[0]) == 3:
-        buildings_gdf["geometry"] = buildings_gdf["geometry"].apply(
-            lambda g: type(g)([(x, y) for x, y, *_ in g.exterior.coords])
+    # The 2D visibility works in the plane: z is dropped, courtyards (holes) are kept.
+    if buildings_gdf.geometry.has_z.any():
+        buildings_gdf["geometry"] = gpd.GeoSeries(
+            shapely.force_2d(buildings_gdf.geometry.to_numpy()),
+            index=buildings_gdf.index,
+            crs=buildings_gdf.crs,
         )
 
     obstructions_gdf = buildings_gdf if obstructions_gdf is None else obstructions_gdf
@@ -210,7 +209,7 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest"):
 
     stats = sight_lines.groupby("buildingID").agg({"length": ["mean", "max", "count"]})
     stats.columns = stats.columns.droplevel(0)
-    stats.rename(columns={"count": "nr_lines"}, inplace=True)
+    stats = stats.rename(columns={"count": "nr_lines"})
 
     for column in ["max", "mean", "nr_lines"]:
         stats[column] = stats[column].fillna(stats[column].min())

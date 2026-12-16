@@ -64,11 +64,23 @@ def select_buildings_by_study_area(
     return larger_buildings_gdf[larger_buildings_gdf.geometry.within(study_area)].copy()
 
 
+_NUMBER = r"-?\d+(?:\.\d+)?"
+# Feet and inches, as OSM tags carry them: 40', 40 ft, 40'6", 6", in any case, with the prime
+# signs (′ ″), two apostrophes for inches, and a full stop after an abbreviation (40 ft.).
+_FEET_INCHES = re.compile(
+    rf"^\s*(?:(?P<feet>{_NUMBER})\s*(?:'(?!')|\u2032|ft\b\.?|feet\b|foot\b))?\s*"
+    rf"(?:(?P<inches>{_NUMBER})\s*(?P<inch_unit>\"|''|\u2033|in\b\.?|inch(?:es)?\b)?)?\s*$",
+    re.IGNORECASE,
+)
+
+
 def parse_height(value: Any) -> float | None:
     """Read a height in metres: the first number in the value, or None when it holds none.
 
-    Accepts numbers, strings such as ``"12 m"`` or ``"12,5"`` (as OSM tags carry them), and
-    list-like values, of which the first item is read.
+    Accepts numbers, strings such as ``"12 m"`` or ``"12,5"`` (as OSM tags carry them), heights
+    in feet and inches such as ``"40'"``, ``"40 ft"``, ``"40'6\""`` or ``"40′6″"`` (converted to
+    metres),
+    and list-like values, of which the first item is read.
     """
     if isinstance(value, (list, tuple, set)):
         value = next(iter(value), None)
@@ -76,8 +88,19 @@ def parse_height(value: Any) -> float | None:
         return None
     if isinstance(value, (int, float)):
         return float(value)
-    match = re.search(r"-?\d+(\.\d+)?", str(value).replace(",", "."))
+    text = str(value).replace(",", ".")
+    imperial = _FEET_INCHES.match(text)
+    # Inches need their sign, unless they follow feet (12'5 is 12 feet 5 inches; 40 is metres).
+    if imperial and (imperial["feet"] or (imperial["inches"] and imperial["inch_unit"])):
+        return float(imperial["feet"] or 0) * 0.3048 + float(imperial["inches"] or 0) * 0.0254
+    match = re.search(_NUMBER, text)
     return float(match.group()) if match else None
+
+
+def known_bases(values: pd.Series) -> pd.Series:
+    """Base elevations in metres, read as heights are (see ``parse_height``) but kept when zero
+    or negative; a missing or unreadable base is 0."""
+    return values.apply(parse_height).astype(float).fillna(0.0)
 
 
 def known_heights(values: pd.Series) -> pd.Series:

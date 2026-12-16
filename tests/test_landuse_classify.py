@@ -182,3 +182,25 @@ def test_classify_land_use_rejects_length_mismatch():
             categories=[["church"]],
             strings=["religious", "extra"],
         )
+
+
+def test_classify_land_use_keeps_the_shape_of_each_cell():
+    gdf = gpd.GeoDataFrame(
+        {"lu_eng": ["church", ["church"], ["church", "bank"], [None]]},
+        geometry=[Point(i, 0) for i in range(4)],
+        crs=CRS,
+    )
+    out = ci.classify_land_use(
+        gdf,
+        raw_land_use_column="lu_eng",
+        new_land_use_column="land_use",
+        categories=[["church"], ["bank"]],
+        strings=["religious", "business_services"],
+    )
+    # a scalar gives a class, a list (of one too) a list; nothing to classify gives None
+    assert out["land_use"].tolist() == [
+        "religious",
+        ["religious"],
+        ["religious", "business_services"],
+        None,
+    ]

@@ -42,6 +42,13 @@ def test_buildings_from_file_reads_named_fields(tmp_path):
     assert "land_uses_raw" in out.columns
 
 
+def test_buildings_from_file_reads_bases_as_heights_are_read(tmp_path):
+    path = _write_buildings(tmp_path / "b.gpkg", {"b": ["12,5 m", None]})
+    out = ci.buildings_from_file(path, crs=UTM, min_area=100, base_field="b")
+    # a string is read as a number; a missing base is 0
+    assert out.sort_values("buildingID")["base"].tolist() == [12.5, 0.0]
+
+
 @pytest.mark.parametrize("field", ["height_field", "base_field", "land_uses_raw_field"])
 def test_buildings_from_file_missing_field_raises(tmp_path, field):
     path = _write_buildings(tmp_path / "b.gpkg")
