@@ -196,8 +196,8 @@ def test_barriers_along_edges_is_barriers_along_for_every_edge():
     one_by_one = [ci.barriers_along(i, edges, barriers, offset=120) for i in edges.index]
     assert whole.tolist() == one_by_one
     assert whole.index.tolist() == edges.index.tolist()
-    # street 1 sees the river only across street 2; street 4 touches no barrier but crosses it
-    assert whole.tolist() == [[], [5], [5], [5]]
+    # street 1 sees the river only across street 2; street 4 crosses it, so it is not along
+    assert whole.tolist() == [[], [5], [5], []]
 
 
 def test_along_water_marks_bridges_and_streets_along_the_river():

@@ -320,10 +320,10 @@ def park_barriers_from_osm_features(
     if parks.empty:
         return _empty_barriers(crs=crs, barrier_type="park")
 
-    park_union = _union_all(parks.geometry)
-    polygons = polygonize_full(park_union)
-    # A closing: parks less than 20 m apart merge, and the outline stays on the park's edge.
-    park_boundary = unary_union(polygons).buffer(10).buffer(-10).boundary
+    # A closing: parks less than 20 m apart merge, holes narrower than 20 m fill, and the outline
+    # stays on the park's edge. A wider hole (an enclave, a pond) stays: its ring is a park
+    # barrier of its own, and a hole of the park in along_within_parks.
+    park_boundary = _union_all(parks.geometry).buffer(10).buffer(-10).boundary
     return _features_gdf(_simplify_barrier(park_boundary), crs=crs, barrier_type="park")
 
 
@@ -394,43 +394,57 @@ def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> 
     """Assign the water barriers along each street segment.
 
     ``a_rivers`` lists the water barriers within 200 m along a street (see
-    :func:`barriers_along_edges`), empty for a street crossing water; ``bridge`` is true for a
-    street crossing water.
+    :func:`barriers_along_edges`), which leaves out the water the street crosses; ``bridge`` is
+    true for a street crossing water.
     """
     edges_gdf = edges_gdf.set_index("edgeID", drop=False)
     edges_gdf.index.name = None
     water = barriers_gdf[barriers_gdf["barrier_type"].isin(["water"])]
-    along = _barriers_along(edges_gdf, water, offset=200)
     crossing = _crossing_barriers_all(edges_gdf.geometry, water)
     edges_gdf["bridge"] = [len(ids) > 0 for ids in crossing]
-    edges_gdf["a_rivers"] = [
-        ids if not bridge else [] for ids, bridge in zip(along, edges_gdf["bridge"], strict=True)
-    ]
+    edges_gdf["a_rivers"] = _barriers_along(edges_gdf, water, offset=200)
     return edges_gdf
 
 
 def along_within_parks(
     edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
-    """Assign park barrier IDs lying along or containing each street segment."""
+    """Add ``w_parks``: the IDs of the parks whose area each street segment enters (not those it
+    only touches).
+
+    A park's area is rebuilt from all the park rings at once (see `_park_areas`), so a
+    street in a hole of a park (an enclave, a pond) is not within it.
+    """
     edges_gdf = edges_gdf.copy()  # so w_parks is not written into the caller's frame
-    park_polygons = barriers_gdf[barriers_gdf["barrier_type"] == "park"].copy()
-    if park_polygons.empty:
-        edges_gdf["w_parks"] = [[] for _ in range(len(edges_gdf))]
-        return edges_gdf
-
-    park_polygons["geometry"] = park_polygons.apply(
-        lambda row: polygonize_full(row["geometry"])[0],
-        axis=1,
-    )
-    park_polygons = gpd.GeoDataFrame(
-        park_polygons["barrierID"],
-        geometry=park_polygons["geometry"],
-        crs=edges_gdf.crs,
-    )
-
-    edges_gdf["w_parks"] = _crossing_barriers_all(edges_gdf.geometry, park_polygons)
+    edges_gdf["w_parks"] = _crossing_barriers_all(edges_gdf.geometry, _park_areas(barriers_gdf))
     return edges_gdf
+
+
+def _park_areas(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """The parks of a barrier layer as polygons, with the ``barrierID`` of their outline.
+
+    The park barriers are the rings of the parks' outlines. The polygons are built from all the
+    rings at once, so a ring within another is a hole of it (and a ring within that hole a park
+    again). Each polygon takes the ID of the ring that runs along most of its exterior. A ring
+    that is not closed (an outline clipped by a study area) bounds no area.
+    """
+    rings = barriers_gdf[barriers_gdf["barrier_type"] == "park"]
+    columns = {"barrierID": pd.Series(dtype="int64")}
+    if rings.empty:
+        return gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries([], crs=barriers_gdf.crs))
+    built = shapely.build_area(shapely.union_all(rings.geometry.to_numpy()))
+    areas = [area for area in shapely.get_parts(built) if not area.is_empty]
+    ring_geometries = rings.geometry.to_numpy()
+    ring_ids = rings["barrierID"].to_numpy()
+    ids = []
+    for area in areas:
+        candidates = rings.sindex.query(area.exterior, predicate="intersects")
+        overlap = shapely.length(shapely.intersection(ring_geometries[candidates], area.exterior))
+        ids.append(ring_ids[candidates[np.argmax(overlap)]])
+    return gpd.GeoDataFrame(
+        {"barrierID": pd.Series(ids, dtype=ring_ids.dtype)},
+        geometry=gpd.GeoSeries(areas, crs=barriers_gdf.crs),
+    )
 
 
 def barriers_along(
@@ -457,9 +471,11 @@ def barriers_along_edges(
 ) -> pd.Series:
     """The IDs of the barriers along each street segment, as a Series indexed like ``edges_gdf``.
 
-    A barrier is along a street when it comes within ``offset`` of it without touching it, and
-    the straight line from the street's midpoint to the nearest point of the barrier crosses no
-    other street near this one (one whose bounding box meets the street's ``offset`` buffer's).
+    A barrier is along a street when it comes within ``offset`` of it without touching or
+    crossing it, and the straight line from the street's midpoint to the nearest point of the
+    barrier crosses no other street near this one (one whose bounding box meets the street's
+    ``offset`` buffer's). A barrier of several rows (one ``barrierID``) is judged as one: it is
+    left out when any row meets the street, and listed once, where its first row is.
     """
     return pd.Series(
         _barriers_along(edges_gdf, barriers_gdf, offset), index=edges_gdf.index, dtype=object
@@ -486,9 +502,11 @@ def _barriers_along(
     barrier_geometries = barriers_gdf.geometry.to_numpy()
     barrier_ids = barriers_gdf["barrierID"].to_numpy()
 
-    # every (edge, barrier) pair within offset of the edge but not touching it
+    # every (edge, barrier) pair within offset of the edge, without the barrier IDs that touch or
+    # cross it
     line_ix, barrier_ix = barriers_gdf.sindex.query(buffers, predicate="intersects")
-    keep = ~shapely.touches(lines[line_ix], barrier_geometries[barrier_ix])
+    meeting = shapely.intersects(lines[line_ix], barrier_geometries[barrier_ix])
+    keep = _without_ids(line_ix, barrier_ix, meeting, barrier_ids)
     line_ix, barrier_ix = line_ix[keep], barrier_ix[keep]
 
     # the sight line from the edge's midpoint to the barrier's nearest point
@@ -515,15 +533,31 @@ def _barriers_along(
     return _ids_per_line(len(positions), line_ix[~blocked], barrier_ix[~blocked], barrier_ids)
 
 
+def _without_ids(
+    line_ix: np.ndarray, barrier_ix: np.ndarray, flagged: np.ndarray, barrier_ids: np.ndarray
+) -> np.ndarray:
+    """Which (line, barrier row) pairs to keep: not those of a barrier ID with any pair flagged
+    for the line, so a barrier of several rows is judged as one."""
+    flagged_ids = set(zip(line_ix[flagged], barrier_ids[barrier_ix[flagged]], strict=True))
+    return np.array(
+        [
+            (line, barrier_ids[barrier]) not in flagged_ids
+            for line, barrier in zip(line_ix, barrier_ix, strict=True)
+        ],
+        dtype=bool,
+    )
+
+
 def _ids_per_line(
     n_lines: int, line_ix: np.ndarray, barrier_ix: np.ndarray, barrier_ids: np.ndarray
 ) -> list[list[int]]:
-    """Group barrier IDs by line, each list in the barriers' order, as Python ints."""
+    """Group barrier IDs by line, as Python ints: each ID once, in the order of its first row."""
     result: list[list[int]] = [[] for _ in range(n_lines)]
     ids = barrier_ids.tolist()
     order = np.lexsort((barrier_ix, line_ix))
     for line, barrier in zip(line_ix[order], barrier_ix[order], strict=True):
-        result[line].append(ids[barrier])
+        if ids[barrier] not in result[line]:
+            result[line].append(ids[barrier])
     return result
 
 
@@ -571,14 +605,7 @@ def _crossing_barriers_all(lines: gpd.GeoSeries, barriers_gdf: gpd.GeoDataFrame)
 
     line_ix, barrier_ix = barriers_gdf.sindex.query(line_geometries, predicate="intersects")
     touching = shapely.touches(line_geometries[line_ix], barrier_geometries[barrier_ix])
-    touching_ids = set(zip(line_ix[touching], barrier_ids[barrier_ix[touching]], strict=True))
-    keep = np.array(
-        [
-            (line, barrier_ids[barrier]) not in touching_ids
-            for line, barrier in zip(line_ix, barrier_ix, strict=True)
-        ],
-        dtype=bool,
-    )
+    keep = _without_ids(line_ix, barrier_ix, touching, barrier_ids)
     return _ids_per_line(len(line_geometries), line_ix[keep], barrier_ix[keep], barrier_ids)
 
 
