@@ -81,7 +81,7 @@ def rand_cmap(nlabels, type_color="soft", seed=None):
         for HSVcolor in randHSVcolors:
             randRGBcolors.append(colorsys.hsv_to_rgb(HSVcolor[0], HSVcolor[1], HSVcolor[2]))
 
-        random_colormap = LinearSegmentedColormap.from_list("new_map", randRGBcolors, N=nlabels)
+        random_colormap = _from_colors(randRGBcolors)
 
     # Generate soft pastel colors, by limiting the RGB spectrum
     if type_color == "soft":
@@ -96,9 +96,18 @@ def rand_cmap(nlabels, type_color="soft", seed=None):
             for i in range(nlabels)
         ]
 
-        random_colormap = LinearSegmentedColormap.from_list("new_map", randRGBcolors, N=nlabels)
+        random_colormap = _from_colors(randRGBcolors)
 
     return random_colormap
+
+
+def _from_colors(colors):
+    """A colour map through ``colors``, one entry each; one colour (or none) makes a single-colour
+    map, which matplotlib builds only from two stops."""
+    stops = list(colors) or [(0.5, 0.5, 0.5)]
+    if len(stops) == 1:
+        stops = stops * 2
+    return LinearSegmentedColormap.from_list("new_map", stops, N=max(len(colors), 1))
 
 
 def kindlmann():

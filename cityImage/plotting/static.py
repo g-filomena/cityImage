@@ -712,7 +712,16 @@ def _plot_on_ax(
         legend is drawn: the caller builds the legend from the same colours.
     """
 
+    geometry_type = _geometry_type(gdf)
+    if geometry_type is None:  # no geometry to draw
+        return
     gdf = gdf.copy()
+    if column is not None and gdf[column].notna().sum() == 0:
+        # A column without any value has nothing to colour by, scale or classify: the geometries
+        # are drawn in the colour of a missing category.
+        column = None
+        color, scheme, bins, norm, cmap, legend = _NO_CATEGORY_COLOR, None, None, None, None, False
+        geometry_size_factor = None
     value_column = column  # kept for the size scaling below, even when colours are given
 
     categorical = not (norm is not None) | (scheme is not None)
@@ -726,16 +735,19 @@ def _plot_on_ax(
         if norm is not None:
             scheme = None
         if gdf[column].dtype != "O":
-            gdf = gdf.reindex(gdf[column].abs().sort_values(ascending=True).index)
+            # Smaller values first, so the larger are drawn on top; by position, as the index
+            # may repeat a label.
+            gdf = gdf.iloc[np.argsort(gdf[column].abs().to_numpy(), kind="stable")]
         else:
             gdf[column] = gdf[column].astype(float)
 
     elif (column is not None) & (cmap is None):
         cmap = rand_cmap(len(gdf[column].unique()), seed=0)
-        if len(gdf[column].unique()) == 1:
+        if len(gdf[column].unique()) == 1:  # one category: one colour, nothing to tell apart
             legend = False
             cmap = None
             color = "red"
+            column = None
 
     c_k = dict(k=classes) if bins is None else dict(bins=bins, k=len(bins))
     scheme = "User_Defined" if bins is not None else scheme
@@ -757,7 +769,6 @@ def _plot_on_ax(
     if norm is not None:
         parameters["norm"] = norm
 
-    geometry_type = gdf.iloc[0].geometry.geom_type
     if geometry_type in ("Point", "MultiPoint"):
         if geometry_size_factor is not None:
             if "_sc" not in value_column:
@@ -948,16 +959,23 @@ def _plot_base_map(gdf=None, ax=None, color=None, geometry_size=None, alpha=0.5,
         The order of the map elements with respect to other elements in the axis, default value is 0.
 
     """
-    if (gdf.iloc[0].geometry.geom_type == "LineString") or (
-        gdf.iloc[0].geometry.geom_type == "MultiLineString"
-    ):
+    geometry_type = _geometry_type(gdf)
+    if geometry_type in ("LineString", "MultiLineString"):
         gdf.plot(ax=ax, color=color, linewidth=geometry_size, alpha=alpha, zorder=zorder)
-    if gdf.iloc[0].geometry.geom_type in ("Point", "MultiPoint"):
+    elif geometry_type in ("Point", "MultiPoint"):
         gdf.plot(ax=ax, color=color, markersize=geometry_size, alpha=alpha, zorder=zorder)
-    if (gdf.iloc[0].geometry.geom_type == "Polygon") or (
-        gdf.iloc[0].geometry.geom_type == "MultiPolygon"
-    ):
+    elif geometry_type in ("Polygon", "MultiPolygon"):
         gdf.plot(ax=ax, color=color, alpha=alpha, zorder=zorder)
+
+
+def _geometry_type(gdf):
+    """The type of the first geometry of ``gdf`` that is not missing or empty, else None.
+
+    It sets how a layer is drawn (marker size, line width or fill).
+    """
+    geometries = gdf.geometry
+    present = geometries[geometries.notna() & ~geometries.is_empty]
+    return None if present.empty else present.iloc[0].geom_type
 
 
 _NO_CATEGORY_COLOR = to_rgba("#9e9e9e")
@@ -1033,7 +1051,7 @@ def _generate_legend_fig(ax, plot, gdf, unique_categories=None, cmap=None, categ
     else:
         handles = []
         labels = []
-        geometry_type = gdf.iloc[0].geometry.geom_type
+        geometry_type = _geometry_type(gdf)
         for i, cat in enumerate(unique_categories):
             if category_colors is not None:
                 color = category_colors[cat]
@@ -1106,6 +1124,8 @@ def _generate_legend_ax(ax, plot):
         The Plot object.
     """
     leg = ax.get_legend()
+    if leg is None:  # nothing to tell apart: one category, or no value
+        return
     plt.setp(
         leg.texts,
         family=_serif(),
