@@ -303,6 +303,10 @@ def network_from_osm(
     OSMnx owns graph acquisition and projection; cityImage converts the graph to its node/edge
     schema and keeps the selected metadata. ``network_type="walk"`` (or ``"foot"``,
     ``"pedestrian"``) downloads with :data:`WALK_FILTER`, both directions walkable.
+
+    The edges' ``length`` is OSMnx's: metres along the ground, whatever the CRS. Elsewhere in
+    cityImage, ``clean_network`` included, ``length`` is the length of the geometry in the CRS
+    units; the two differ slightly in a UTM CRS, and much in Web Mercator (EPSG:3857).
     """
     crs = _normalise_crs(crs)
     _validate_download_method(download_method)
@@ -407,7 +411,9 @@ def buildings_from_osm(
     if not keep_osm_heights:
         buildings = buildings.drop(columns=["height"], errors="ignore")
 
-    if crs is None:
+    if crs is None and not buildings.empty:
+        # Without buildings there is no place to choose a UTM zone for: the empty frame stays in
+        # lon/lat, as an empty network does.
         buildings = ox.projection.project_gdf(buildings)
 
     buildings = gdf_multipolygon_to_polygon(buildings)
