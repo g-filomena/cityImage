@@ -18,6 +18,7 @@ operations.
 
 from __future__ import annotations
 
+import functools
 from collections import defaultdict
 
 import geopandas as gpd
@@ -36,6 +37,32 @@ from .graph import _is_missing_scalar, _oneway_flags, graph_fromGDF, nodes_degre
 # -----------------------------------------------------------------------------
 # Topology fixing
 # -----------------------------------------------------------------------------
+def _index_like(gdf, original, id_column):
+    """Index ``gdf`` by its ID column (named as ``original``'s index) if ``original`` is indexed by
+    its IDs, else by position."""
+    if original.index.equals(pd.Index(original[id_column])):
+        gdf = gdf.set_index(id_column, drop=False)
+        gdf.index.name = original.index.name
+        return gdf
+    return gdf.reset_index(drop=True)
+
+
+def _index_as_given(step):
+    """Return a step's nodes and edges indexed as the caller's were: by their IDs where the
+    caller's were, else by position (0..n-1), never by a filtered position with gaps."""
+
+    @functools.wraps(step)
+    def wrapper(nodes_gdf, edges_gdf, *args, **kwargs):
+        nodes_out, edges_out = step(nodes_gdf, edges_gdf, *args, **kwargs)
+        return (
+            _index_like(nodes_out, nodes_gdf, "nodeID"),
+            _index_like(edges_out, edges_gdf, "edgeID"),
+        )
+
+    return wrapper
+
+
+@_index_as_given
 def fix_network_topology(nodes_gdf, edges_gdf):
     """
     Node the network at shared, un-noded vertices.
@@ -82,6 +109,7 @@ def fix_network_topology(nodes_gdf, edges_gdf):
     return _split_edges(nodes_gdf, edges_gdf, split_keys)
 
 
+@_index_as_given
 def fix_fake_self_loops(nodes_gdf, edges_gdf):
     """
     Split edges that run through an existing node without being split there.
@@ -289,18 +317,12 @@ def _keep_dtypes(gdf, original):
     return gdf
 
 
-def _index_like(gdf, original, id_column):
-    """Index ``gdf`` by its ID column if ``original`` is indexed by its IDs, else by position."""
-    if original.index.equals(pd.Index(original[id_column])):
-        gdf = gdf.set_index(id_column, drop=False)
-        gdf.index.name = None
-        return gdf
-    return gdf.reset_index(drop=True)
-
-
+@_index_as_given
 def remove_disconnected_islands(nodes_gdf, edges_gdf):
     """
-    Remove disconnected islands from a graph.
+    Remove disconnected islands from a graph: keep the component with the most nodes and, of
+    components with as many, the longest, then the one with the lowest point (smallest x, then y),
+    so that the choice depends on the geometry alone.
 
     Parameters:
     -----------
@@ -318,7 +340,7 @@ def remove_disconnected_islands(nodes_gdf, edges_gdf):
     if Ng.number_of_nodes() == 0:
         return nodes_gdf, edges_gdf  # an empty network has no islands (and NetworkX raises)
     if not nx.is_connected(Ng):
-        largest_component = max(nx.connected_components(Ng), key=len)
+        largest_component = _largest_component(Ng, nodes_gdf, edges_gdf)
         # Create a subgraph of Ng consisting only of this component:
         G = Ng.subgraph(largest_component)
         to_keep = list(G.nodes())
@@ -328,6 +350,27 @@ def remove_disconnected_islands(nodes_gdf, edges_gdf):
         ]
 
     return nodes_gdf, edges_gdf
+
+
+def _largest_component(graph, nodes_gdf, edges_gdf):
+    """The component ``remove_disconnected_islands`` keeps (see there)."""
+    point = {
+        node: _coord_key(p.coords[0])
+        for node, p in zip(nodes_gdf["nodeID"], nodes_gdf.geometry, strict=True)
+    }
+    length = defaultdict(float)
+    component_of = {}
+    components = list(nx.connected_components(graph))
+    for k, component in enumerate(components):
+        for node in component:
+            component_of[node] = k
+    for u, line in zip(edges_gdf["u"], edges_gdf.geometry, strict=True):
+        length[component_of[u]] += line.length
+
+    def rank(k):
+        return (-len(components[k]), -round(length[k], 6), min(point[n] for n in components[k]))
+
+    return components[min(range(len(components)), key=rank)]
 
 
 # -----------------------------------------------------------------------------
@@ -633,13 +676,14 @@ def _are_edges_simplified(edges_gdf, preserve_direction, same_vertexes_tolerance
     return not _same_streets(edges_gdf, same_vertexes_tolerance)
 
 
+@_index_as_given
 def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     """
     Removes duplicate nodes in a network based on coincident geometry, updating both nodes and edges GeoDataFrames.
 
-    Nodes with exactly matching geometries (and the same ``z``, where there is one) are considered
-    duplicates and merged into the first of them. All references to duplicate node IDs in the edges
-    GeoDataFrame are updated to the retained node ID. Neither input is modified.
+    Nodes on the same point (as ``_coord_key`` rounds it, to 1e-10, and at the same ``z``, where
+    there is one) are merged into the first of them. Edges that referred to a merged node refer to
+    the kept one, and their ends are moved onto its point. Neither input is modified.
 
     Parameters
     ----------
@@ -659,11 +703,12 @@ def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     nodes_gdf = nodes_gdf.copy().set_index("nodeID", drop=False)
     nodes_gdf.index.name = None
 
-    # Duplicates share their geometry (as WKT) and, where nodes have one, their z.
-    keys = [nodes_gdf["geometry"].to_wkt()]
+    keys = pd.Series(
+        [_coord_key(point.coords[0]) for point in nodes_gdf.geometry], index=nodes_gdf.index
+    ).astype(str)
     if "z" in nodes_gdf.columns:
-        keys.append(nodes_gdf["z"])
-    keep = nodes_gdf.index.to_series().groupby(keys, sort=False, dropna=False).transform("first")
+        keys = keys + "|" + nodes_gdf["z"].astype(float).round(10).astype(str)
+    keep = nodes_gdf.index.to_series().groupby(keys.to_numpy(), sort=False).transform("first")
     node_mapping = keep[keep.index != keep].to_dict()
 
     if not node_mapping:
@@ -671,11 +716,28 @@ def clean_duplicate_nodes(nodes_gdf, edges_gdf):
 
     new_nodes = nodes_gdf[keep.index == keep]
     edges_gdf = edges_gdf.copy()
+    touched = edges_gdf["u"].isin(node_mapping.keys()) | edges_gdf["v"].isin(node_mapping.keys())
     edges_gdf[["u", "v"]] = edges_gdf[["u", "v"]].replace(node_mapping)
-
+    if touched.any():
+        edges_gdf.loc[touched, "geometry"] = _ends_on_nodes(new_nodes, edges_gdf[touched])
     return new_nodes, edges_gdf
 
 
+def _ends_on_nodes(nodes_gdf, edges_gdf):
+    """The edges' geometries with their first and last vertex moved onto their u and v nodes'
+    points (x and y; a vertex's z is kept)."""
+    point_of = dict(zip(nodes_gdf["nodeID"], nodes_gdf.geometry, strict=True))
+    lines = []
+    for u, v, line in zip(edges_gdf["u"], edges_gdf["v"], edges_gdf.geometry, strict=True):
+        coords = list(line.coords)
+        for at, node in ((0, u), (-1, v)):
+            point = point_of[node]
+            coords[at] = (point.x, point.y, *coords[at][2:])
+        lines.append(LineString(coords))
+    return gpd.GeoSeries(lines, index=edges_gdf.index, crs=edges_gdf.crs)
+
+
+@_index_as_given
 def simplify_graph(
     nodes_gdf,
     edges_gdf,
@@ -729,6 +791,14 @@ def simplify_graph(
     if nodes_to_keep_regardless:
         keep = set(nodes_to_keep_regardless)
         to_edit = [node for node in to_edit if node not in keep]
+
+    # In order of position, so that which node of a ring of pseudo-nodes is left (all of them
+    # but one go) depends on the geometry alone, not on the IDs or the rows' order.
+    end_point = {}
+    for u, v, line in zip(edges_gdf["u"], edges_gdf["v"], edges_gdf.geometry, strict=True):
+        end_point.setdefault(u, _coord_key(line.coords[0]))
+        end_point.setdefault(v, _coord_key(line.coords[-1]))
+    to_edit.sort(key=lambda node: end_point[node])
 
     # Edges as dicts, with a node -> edges map, so that each pseudo-node is resolved with dict
     # lookups rather than a scan of the frame. Of a node's edges, the two at the lowest frame
@@ -811,11 +881,12 @@ def simplify_graph(
     merged = {eid: pieces[eid] for eid in surviving if len(pieces[eid]) > 1}
     if merged:
         edges_gdf = _merge_attributes(edges_gdf, original, merged)
+        if "length" in edges_gdf.columns:
+            targets = list(merged)
+            edges_gdf.loc[targets, "length"] = edges_gdf.loc[targets].geometry.length
 
     if dropped_nodes:
-        nodes_gdf = nodes_gdf.drop(
-            index=[n for n in dropped_nodes if n in nodes_gdf.index], errors="ignore"
-        )
+        nodes_gdf = nodes_gdf[~nodes_gdf["nodeID"].isin(dropped_nodes)]
 
     return nodes_gdf, edges_gdf
 
@@ -862,6 +933,7 @@ def _merge_attributes(edges_gdf, original, merged):
     return edges_gdf
 
 
+@_index_as_given
 def fix_dead_ends(nodes_gdf, edges_gdf, nodes_to_keep_regardless=None):
     """
 
@@ -934,6 +1006,7 @@ def _drop_unused_nodes(nodes_gdf, edges_gdf):
     return nodes_gdf[nodes_gdf["nodeID"].isin(used)].copy()
 
 
+@_index_as_given
 def clean_same_vertexes_edges(
     nodes_gdf, edges_gdf, preserve_direction=False, same_vertexes_tolerance=5.0
 ):
@@ -996,6 +1069,46 @@ def clean_same_vertexes_edges(
     return _drop_unused_nodes(nodes_gdf, edges_gdf), edges_gdf
 
 
+def _content_rank(edges_gdf, positions):
+    """A sort key per row (by position): the copy of a street to keep comes first.
+
+    The copy with the most attributes set comes first, then the first by its attribute values
+    (compared as text, column by column): a rule that depends on what the copies hold, never on
+    their IDs or on the order of the rows.
+    """
+    columns = sorted(
+        c
+        for c in edges_gdf.columns
+        if c not in _STRUCTURAL_EDGE_COLUMNS and c != edges_gdf.geometry.name
+    )
+    values = edges_gdf[columns].to_numpy(dtype=object) if columns else None
+    ranks = {}
+    for pos in positions:
+        row = values[pos] if values is not None else ()
+        present = sum(not _is_missing_scalar(value) for value in row)
+        ranks[pos] = (-present, tuple(repr(value) for value in row))
+    return ranks
+
+
+def _copies_to_drop(edges_gdf, keys):
+    """A boolean mask of the rows to drop so that of the rows sharing a key only the one ranked
+    first by ``_content_rank`` is left."""
+    keys = pd.Series(keys, index=range(len(keys)))
+    repeated = keys.duplicated(keep=False).to_numpy()
+    drop = np.zeros(len(keys), dtype=bool)
+    if not repeated.any():
+        return drop
+    positions = np.flatnonzero(repeated)
+    rank = _content_rank(edges_gdf, positions)
+    groups: dict = defaultdict(list)
+    for pos in positions:
+        groups[keys.iloc[pos]].append(pos)
+    for members in groups.values():
+        keep = min(members, key=lambda pos: (rank[pos], pos))
+        drop[[pos for pos in members if pos != keep]] = True
+    return drop
+
+
 def _same_streets(edges_gdf, tolerance):
     """Groups of edges that are one street mapped more than once, the edge to keep first.
 
@@ -1003,7 +1116,7 @@ def _same_streets(edges_gdf, tolerance):
     edges match when the longer is at most 10% longer than the shorter and their Hausdorff distance
     is within ``tolerance``; a group is a connected set of matches. Only groups of two or more are
     returned, each led by its most central edge (smallest total Hausdorff distance to the others,
-    then the shortest, then the lowest edgeID).
+    then the shortest, then the first by ``_content_rank``, then by its coordinates).
     """
     candidates = edges_gdf[
         edges_gdf["code"].duplicated(keep=False) & (edges_gdf["u"] != edges_gdf["v"])
@@ -1027,9 +1140,15 @@ def _same_streets(edges_gdf, tolerance):
             if len(component) < 2:
                 continue
             group_members = sorted(component)
+            rank = _content_rank(group, group_members)
             order = sorted(
                 group_members,
-                key=lambda i: (distance[i, group_members].sum(), lengths[i], ids[i]),
+                key=lambda i: (
+                    round(distance[i, group_members].sum(), 9),
+                    round(lengths[i], 9),
+                    rank[i],
+                    _undirected_coords(lines[i]),
+                ),
             )
             streets.append([ids[i] for i in order])
     return streets
@@ -1046,6 +1165,7 @@ def _pair_codes(edges_gdf, preserve_direction):
     )
 
 
+@_index_as_given
 def clean_duplicate_edges(
     nodes_gdf,
     edges_gdf,
@@ -1059,8 +1179,9 @@ def clean_duplicate_edges(
     The function performs the following:
       - Generates a unique 'code' for each edge, based on node IDs, with or without preserving direction.
       - Removes self-loop edges (edges from a node to itself), when ``self_loops`` is True.
-      - Drops duplicate edges based on geometry (including reversal if direction is not preserved).
-      - Removes edges that are geometrically duplicates, even if node order is reversed (for undirected graphs).
+      - Drops copies of an edge: edges along the same coordinates, in the same order or, unless
+        direction is preserved, reversed. Of the copies, the one with the most attributes set is
+        kept, then the first by its attribute values, whatever their IDs or order.
       - Updates the node GeoDataFrame to keep only those nodes actually used by the remaining edges.
 
     Parameters
@@ -1090,31 +1211,23 @@ def clean_duplicate_edges(
     if self_loops:
         edges_gdf = edges_gdf[edges_gdf["u"] != edges_gdf["v"]]
 
-    # dropping duplicate-geometries edges
-    geometries = edges_gdf["geometry"].apply(lambda geom: geom.wkb)
-    edges_gdf = edges_gdf.loc[geometries.drop_duplicates().index]
-
-    # dropping edges with same geometry but with coords in different orders (depending on their directions)
-    # Reordering coordinates to allow for comparison between edges
-    edges_gdf["coords"] = [list(c.coords) for c in edges_gdf.geometry]
-    if not preserve_direction:
-        condition = (edges_gdf.u.astype(str) + "-" + edges_gdf.v.astype(str)) != edges_gdf.code
-        edges_gdf.loc[condition, "coords"] = pd.Series(
-            [x[::-1] for x in edges_gdf.loc[condition]["coords"]],
-            index=edges_gdf.loc[condition].index,
-        )
-
-    edges_gdf["tmp"] = edges_gdf["coords"].apply(tuple)
-    edges_gdf = edges_gdf.drop_duplicates(["tmp"], keep="first")
+    # Copies run along the same coordinates: in the same order, or, unless direction is
+    # preserved, in either order.
+    keys = []
+    for line in edges_gdf.geometry:
+        coords = tuple(tuple(coord) for coord in line.coords)
+        keys.append(coords if preserve_direction else min(coords, coords[::-1]))
+    edges_gdf = edges_gdf[~_copies_to_drop(edges_gdf, keys)]
 
     return _drop_unused_nodes(nodes_gdf, edges_gdf), edges_gdf
 
 
 def correct_edge_geometries(nodes_gdf, edges_gdf):
     """
+    Move each edge's first and last vertex onto its ``u`` and ``v`` nodes' points.
 
-    The function adjusts the edges LineString coordinates consistently with their relative u and v nodes' coordinates.
-    It might be necessary to run the function after having cleaned the network.
+    Only x and y are moved: a 3D line keeps its own z at each end. Nodes are found by ``nodeID``,
+    whatever the frames' index. Neither input is modified.
 
     Parameters
     ----------
@@ -1126,38 +1239,14 @@ def correct_edge_geometries(nodes_gdf, edges_gdf):
     Returns
     -------
     edges_gdf: LineString GeoDataFrame
-        The updated street segments GeoDataFrame.
+        A copy of the street segments, with their ends on their nodes.
     """
-
-    def _update_line_geometry_coords(u, v, nodes_gdf, line_geometry):
-        """
-        It supports the correct_edges function checks that the edges coordinates are consistent with their relative u and v nodes'coordinates.
-        It can be necessary to run the function after having cleaned the network.
-        """
-        line_coords = list(line_geometry.coords)
-        # Only x and y are moved to the node: a 3D line keeps its own z at each end, so every
-        # vertex keeps the same number of dimensions: a line cannot mix 2D and 3D vertices.
-        line_coords[0] = (nodes_gdf.loc[u]["x"], nodes_gdf.loc[u]["y"], *line_coords[0][2:])
-        line_coords[-1] = (nodes_gdf.loc[v]["x"], nodes_gdf.loc[v]["y"], *line_coords[-1][2:])
-        new_line_geometry = LineString([coor for coor in line_coords])
-        return new_line_geometry
-
-    edges_gdf["geometry"] = gpd.GeoSeries(
-        [
-            _update_line_geometry_coords(u, v, nodes_gdf, geometry)
-            for u, v, geometry in zip(
-                edges_gdf["u"], edges_gdf["v"], edges_gdf.geometry, strict=True
-            )
-        ],
-        index=edges_gdf.index,
-        crs=edges_gdf.crs,
-    )
+    edges_gdf = edges_gdf.copy()
+    if len(edges_gdf):
+        edges_gdf["geometry"] = _ends_on_nodes(nodes_gdf, edges_gdf)
     return edges_gdf
 
 
-# -----------------------------------------------------------------------------
-# Node/edge consolidation
-# -----------------------------------------------------------------------------
 def _clusters_within_tolerance(nodes_gdf, tolerance):
     """Cluster labels, one per node, such that all nodes sharing a label lie within `tolerance`
     of each other.
@@ -1233,13 +1322,24 @@ def consolidate_nodes(
     consolidated_edges_gdf : GeoDataFrame (optional)
         Only returned if `consolidate_edges_too` is True.
         Edges with endpoints mapped to new consolidated node IDs and geometries, `length`
-        recomputed; an edge whose ends merged is dropped, and of edges that now run along exactly
-        the same coordinates (either way) only the first is kept.
+        recomputed; an edge whose two ends merged is dropped (a loop street, whose ends were
+        already one node, is kept), and of edges that now run along exactly
+        the same coordinates (either way) only the first is kept. A consolidated node left
+        without edges this way (a component within the tolerance) is dropped from the nodes.
     """
 
     nodes_gdf = nodes_gdf.copy().set_index("nodeID", drop=False)
     nodes_gdf.index.name = None
     nodes_gdf = nodes_gdf.drop(columns=["x", "y"], errors="ignore")
+    if nodes_gdf.empty:
+        columns = {"old_nodeID": pd.Series(dtype=object), "x": [], "y": []}
+        if "z" in nodes_gdf.columns:
+            columns["z"] = []
+        columns["nodeID"] = pd.Series(dtype="int64")
+        empty = gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries([], crs=nodes_gdf.crs))
+        if consolidate_edges_too:
+            return empty, edges_gdf.iloc[:0].copy()
+        return empty
     graph = graph_fromGDF(nodes_gdf, edges_gdf)
 
     # Steps 1-2: Cluster nodes so that every pair in a cluster lies within tolerance
@@ -1311,7 +1411,19 @@ def consolidate_nodes(
     )
 
     if consolidate_edges_too:
-        return consolidated_nodes_gdf, consolidate_edges(edges_gdf, consolidated_nodes_gdf)
+        consolidated_edges_gdf = consolidate_edges(edges_gdf, consolidated_nodes_gdf)
+        # A node whose every edge merged away (a component smaller than the tolerance) is
+        # dropped with them; a node that had no edge in the input stays as it was.
+        used = set(consolidated_edges_gdf["u"]) | set(consolidated_edges_gdf["v"])
+        had_edges = set(edges_gdf["u"]) | set(edges_gdf["v"])
+        emptied = [
+            node_id not in used and any(old in had_edges for old in old_ids)
+            for node_id, old_ids in zip(
+                consolidated_nodes_gdf["nodeID"], consolidated_nodes_gdf[oldIDs_column], strict=True
+            )
+        ]
+        consolidated_nodes_gdf = consolidated_nodes_gdf[~np.array(emptied, dtype=bool)]
+        return consolidated_nodes_gdf.reset_index(drop=True), consolidated_edges_gdf
 
     return consolidated_nodes_gdf
 
@@ -1372,8 +1484,14 @@ def consolidate_edges(edges_gdf, consolidated_nodes_gdf):
 
     # Apply updates to the edges
     consolidated_edges = edges_gdf.copy()
+    if consolidated_edges.empty:
+        return consolidated_edges
+    was_loop = (consolidated_edges["u"] == consolidated_edges["v"]).to_numpy()
     consolidated_edges[["u", "v", "geometry"]] = consolidated_edges.apply(_update_edge, axis=1)
-    consolidated_edges = consolidated_edges[consolidated_edges.u != consolidated_edges.v]
+    # A street whose two ends merged is gone; a loop street, whose ends were one node, stays.
+    consolidated_edges = consolidated_edges[
+        (consolidated_edges.u != consolidated_edges.v).to_numpy() | was_loop
+    ]
     if "length" in consolidated_edges.columns:
         consolidated_edges["length"] = consolidated_edges.geometry.length
 
@@ -1388,10 +1506,17 @@ def consolidate_edges(edges_gdf, consolidated_nodes_gdf):
     return consolidated_edges
 
 
+def _undirected_coords(line):
+    """A line's coordinates, in whichever of its two directions sorts first."""
+    coords = tuple(tuple(coord) for coord in line.coords)
+    return min(coords, coords[::-1])
+
+
 def _same_line_twice(edges_gdf):
-    """Mark every edge after the first that runs along exactly the same coordinates, either way."""
+    """Mark every edge but one of those that run along exactly the same coordinates, either way:
+    the one ranked first by ``_content_rank`` is left."""
     keys = []
     for line in edges_gdf.geometry:
         coords = tuple(tuple(coord) for coord in line.coords)
         keys.append(min(coords, coords[::-1]))
-    return pd.Series(keys, index=edges_gdf.index).duplicated(keep="first")
+    return pd.Series(_copies_to_drop(edges_gdf, keys), index=edges_gdf.index)

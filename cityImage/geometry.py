@@ -15,6 +15,8 @@ import pandas as pd
 from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point
 from shapely.ops import linemerge, split
 
+from .angles import _round_coord
+
 
 def _union_all(geometries: Any) -> Any:
     """Return a unary union with GeoPandas/Shapely version compatibility."""
@@ -113,9 +115,29 @@ def split_line_at_MultiPoint(
     -------
     list[shapely.geometry.LineString]
         Split line segments.
+
+    Points are compared as ``angles._round_coord`` rounds them (to 1e-10), the rule the network
+    builders use for one junction: a point on an end of the line does not split it, a point
+    given twice counts once, and a point on a vertex splits the line at that vertex.
     """
     line_geometry_tmp = line_geometry
-    points = list(intersections.geoms) if hasattr(intersections, "geoms") else list(intersections)
+    given = list(intersections.geoms) if hasattr(intersections, "geoms") else list(intersections)
+    coords = list(line_geometry.coords)
+    ends = {_round_coord(coords[0]), _round_coord(coords[-1])}
+    vertices = {_round_coord(coord): coord for coord in coords[1:-1]}
+    points: list[Point] = []
+    seen = set(ends)
+    for point in given:
+        key = _round_coord(point.coords[0])
+        if key in seen:
+            continue
+        seen.add(key)
+        points.append(Point(vertices[key]) if key in vertices else point)
+    if not points:
+        lines_list = [line_geometry]
+        if z is not None:
+            lines_list = [LineString([(c[0], c[1], z) for c in line.coords]) for line in lines_list]
+        return lines_list
 
     for point in points:
         new_line_coords = list(line_geometry_tmp.coords)

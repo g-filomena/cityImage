@@ -204,9 +204,10 @@ def angle_line_geometries(
     if mag_a == 0 or mag_b == 0:
         angle_rad = 0.0
     else:
-        cosine = _dot(v_a, v_b) / mag_a / mag_b
-        cosine = max(-1.0, min(1.0, cosine))
-        angle_rad = math.acos(cosine)
+        # atan2 of the cross and dot products: exact for collinear lines, where acos of the
+        # cosine loses half its digits (about 1e-6 degrees off 0 or 180)
+        cross = v_a[0] * v_b[1] - v_a[1] * v_b[0]
+        angle_rad = math.atan2(abs(cross), _dot(v_a, v_b))
 
     if degree:
         return math.degrees(angle_rad) % 360

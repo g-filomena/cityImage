@@ -14,8 +14,9 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 
+from .angles import _round_coord as _coord_key
 from .geometry import fix_multiparts_LineString_gdf
 
 
@@ -60,8 +61,26 @@ def network_from_lines(
     if not isinstance(edges_gdf, gpd.GeoDataFrame):
         raise TypeError("edges_gdf must be a GeoDataFrame")
     if edges_gdf.empty:
-        empty_edges = gpd.GeoDataFrame(columns=["edgeID", "u", "v", "length"], geometry=[], crs=crs)
-        empty_nodes = gpd.GeoDataFrame(columns=["nodeID", "x", "y"], geometry=[], crs=crs)
+        empty_edges = gpd.GeoDataFrame(
+            {
+                "edgeID": pd.Series(dtype="int64"),
+                "u": pd.Series(dtype="int64"),
+                "v": pd.Series(dtype="int64"),
+                "length": pd.Series(dtype="float64"),
+            },
+            geometry=gpd.GeoSeries([], crs=crs),
+            crs=crs,
+        )
+        empty_nodes = gpd.GeoDataFrame(
+            {
+                "nodeID": pd.Series(dtype="int64"),
+                "x": pd.Series(dtype="float64"),
+                "y": pd.Series(dtype="float64"),
+                "z": pd.Series(dtype="float64"),
+            },
+            geometry=gpd.GeoSeries([], crs=crs),
+            crs=crs,
+        )
         return empty_nodes, empty_edges
 
     edges = edges_gdf.to_crs(crs).copy()
@@ -84,9 +103,7 @@ def network_from_lines(
     edges = edges.reset_index(drop=True)
     edges["edgeID"] = edges.index.to_numpy(dtype="int64")
 
-    nodes = obtain_nodes_gdf(edges, crs)
-    nodes["nodeID"] = nodes.index.to_numpy(dtype="int64")
-    nodes, edges = join_nodes_edges_by_coordinates(nodes, edges)
+    nodes, edges = _nodes_from_line_ends(edges, crs)
     edges["length"] = edges.geometry.length
 
     if "z" not in nodes.columns:
@@ -96,54 +113,63 @@ def network_from_lines(
     return nodes, edges
 
 
-def obtain_nodes_gdf(edges_gdf: gpd.GeoDataFrame, crs: Any) -> gpd.GeoDataFrame:
-    """Create a node GeoDataFrame from unique line start/end coordinates."""
-    if edges_gdf.empty:
-        return gpd.GeoDataFrame(columns=["nodeID", "x", "y"], geometry=[], crs=crs)
-
-    unique_nodes = pd.concat(
-        [
-            edges_gdf.geometry.apply(lambda row: row.coords[0]),
-            edges_gdf.geometry.apply(lambda row: row.coords[-1]),
-        ]
-    ).unique()
-
-    if len(edges_gdf.geometry.iloc[0].coords[0]) > 2:
-        nodes_data = pd.DataFrame(list(unique_nodes), columns=["x", "y", "z"]).astype("float")
-    else:
-        nodes_data = pd.DataFrame(list(unique_nodes), columns=["x", "y"]).astype("float")
-
-    geometry = [Point(xy) for xy in zip(nodes_data.x, nodes_data.y, strict=False)]
-    nodes_gdf = gpd.GeoDataFrame(nodes_data, crs=crs, geometry=geometry)
-    nodes_gdf = nodes_gdf.reset_index(drop=True)
-    nodes_gdf["nodeID"] = nodes_gdf.index.to_numpy(dtype="int64")
-    return nodes_gdf
+def _end_key(coord: tuple[float, ...]) -> tuple[float, ...]:
+    """The key two line ends share when they are one junction: x and y as ``_coord_key`` rounds
+    them, and z, rounded the same way, for a 3D end (a bridge over a street is not a junction)."""
+    key = _coord_key(coord)
+    if len(coord) > 2:
+        return (*key, round(float(coord[2]), 10))
+    return key
 
 
-def join_nodes_edges_by_coordinates(
-    nodes_gdf: gpd.GeoDataFrame,
-    edges_gdf: gpd.GeoDataFrame,
+def _nodes_from_line_ends(
+    edges_gdf: gpd.GeoDataFrame, crs: Any
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """Assign edge ``u``/``v`` IDs by matching endpoint coordinates to nodes."""
-    nodes = nodes_gdf.copy()
+    """One node per distinct line end, numbered in order of appearance, and the lines with their
+    ``u``/``v`` and their ends moved exactly onto their nodes.
+
+    Ends are one node when ``_end_key`` matches, as everywhere else in cityImage; the node takes
+    the coordinates of the first end met. A line whose ends both fall on one node and that has no
+    other vertex has no length and is dropped.
+    """
+    position: dict[tuple[float, ...], int] = {}
+    node_coords: list[tuple[float, ...]] = []
+    us, vs, lines = [], [], []
+    for line in edges_gdf.geometry:
+        coords = list(line.coords)
+        ends = []
+        for coord in (coords[0], coords[-1]):
+            key = _end_key(coord)
+            if key not in position:
+                position[key] = len(node_coords)
+                node_coords.append(tuple(float(c) for c in coord))
+            ends.append(position[key])
+        coords[0], coords[-1] = node_coords[ends[0]], node_coords[ends[1]]
+        us.append(ends[0])
+        vs.append(ends[1])
+        lines.append(LineString(coords))
+
     edges = edges_gdf.copy()
+    edges["u"] = np.asarray(us, dtype="int64")
+    edges["v"] = np.asarray(vs, dtype="int64")
+    edges = edges.set_geometry(gpd.GeoSeries(lines, index=edges.index, crs=crs))
+    edges = edges[edges.geometry.length > 0].copy()
 
-    if "nodeID" not in nodes.columns:
-        nodes["nodeID"] = nodes.index.to_numpy(dtype="int64")
-
-    # Match on as many dimensions as the lines carry: nodes built from 3D lines are unique by
-    # (x, y, z), and keying them by (x, y) alone would match no endpoint.
-    three_d = "z" in nodes.columns and not edges.empty and len(edges.geometry.iloc[0].coords[0]) > 2
-    if three_d:
-        nodes["coordinates"] = list(zip(nodes.x, nodes.y, nodes.z, strict=False))
-    else:
-        nodes["coordinates"] = list(zip(nodes.x, nodes.y, strict=False))
-    dims = 3 if three_d else 2
-    node_lookup = nodes.set_index("coordinates").nodeID
-    edges["u"] = edges.geometry.apply(lambda row: tuple(row.coords[0][:dims])).map(node_lookup)
-    edges["v"] = edges.geometry.apply(lambda row: tuple(row.coords[-1][:dims])).map(node_lookup)
-    nodes = nodes.drop(columns="coordinates")
-    return nodes, edges
+    three_d = any(len(coords) > 2 for coords in node_coords)
+    nodes = pd.DataFrame(
+        {
+            "x": [c[0] for c in node_coords],
+            "y": [c[1] for c in node_coords],
+            "z": [c[2] if len(c) > 2 else 0.0 for c in node_coords],
+        }
+    )
+    if not three_d:
+        nodes = nodes.drop(columns="z")
+    nodes_gdf = gpd.GeoDataFrame(
+        nodes, geometry=[Point(x, y) for x, y in zip(nodes.x, nodes.y, strict=True)], crs=crs
+    )
+    nodes_gdf["nodeID"] = nodes_gdf.index.to_numpy(dtype="int64")
+    return nodes_gdf, edges
 
 
 def reset_index_graph_gdfs(
