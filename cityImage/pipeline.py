@@ -26,6 +26,7 @@ only the strongest elements. Districts and edges are not ranked.
 
 from __future__ import annotations
 
+import logging
 import re
 import warnings
 from collections.abc import Iterable, Mapping
@@ -38,7 +39,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from .barriers import _structuring_barriers, assign_structuring_barriers
+from .barriers import _park_areas, _structuring_barriers, assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
 from .data_utils import scaling_columnDF
@@ -54,6 +55,8 @@ from .regions import (
 )
 from .schema import validate_buildings_gdf, validate_edges_gdf, validate_nodes_gdf
 from .scoring import LandmarkScoringConfig, score_cityimage_buildings
+
+logger = logging.getLogger(__name__)
 
 ELEMENTS = ("paths", "nodes", "edges", "districts", "landmarks")
 # Lynch's ranges, the share of interviewees mentioning an element (12.5-25%, 25-50%, 50-75%, over
@@ -224,7 +227,10 @@ class CityImage:
     def to_file(self, path: str) -> None:
         """Write every computed element to a GeoPackage, one layer each (``paths``, ...).
 
-        List-like values (e.g. a building's land uses) are written as comma-separated text.
+        Every column is written. List-like values (e.g. a building's land uses) are written as
+        comma-separated text. A column whose name a GeoPackage would take for another (one
+        differing only in case, as OSM's ``fixme`` and ``FIXME``, or ``fid``) is written with a
+        suffix, ``_2``, ``_3`` ..., and a warning is logged.
         """
         for name, layer in self.layers().items():
             _gpkg_ready(layer).to_file(path, layer=name, driver="GPKG")
@@ -702,14 +708,10 @@ def _open_spaces(barriers: gpd.GeoDataFrame, min_area: float) -> gpd.GeoSeries:
     """The parks of ``barriers`` as polygons, those of at least ``min_area``.
 
     A park barrier is a ring of a park's outline; the polygons are rebuilt from all the rings at
-    once, so that a ring within another (a pond in a park) is a hole of it.
+    once, so that a ring within another (a pond in a park) is a hole of it (``_park_areas``).
     """
-    rings = barriers.loc[barriers["barrier_type"] == "park"].geometry
-    if rings.empty:
-        return gpd.GeoSeries([], crs=barriers.crs)
-    area = shapely.build_area(shapely.union_all(rings.to_numpy()))
-    parks = [park for park in getattr(area, "geoms", [area]) if park.area >= min_area]
-    return gpd.GeoSeries(parks, crs=barriers.crs)
+    areas = _park_areas(barriers).geometry
+    return gpd.GeoSeries([park for park in areas if park.area >= min_area], crs=barriers.crs)
 
 
 def _cut_along_barriers(
@@ -833,13 +835,61 @@ def _landmarks(
 
 
 def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """A copy whose list-like and dict values are text, which a GeoPackage can store."""
+    """A copy of ``gdf`` that a GeoPackage stores whole: every column written and read back.
+
+    - Column names become text, and a name a GeoPackage would take for another (names differ
+      only in case there, as OSM's ``fixme`` and ``FIXME``; ``fid`` is its feature ID) gets a
+      suffix, ``_2``, ``_3`` ...; each renaming is logged.
+    - List-like values become comma-separated text, dicts their text; durations and integers
+      beyond 64 bits, which it has no type for, become text.
+    """
     out = gdf.copy()
+    geometry = out.geometry.name
+    taken = {"fid", str(geometry).lower()}
+    names = {}
     for column in out.columns:
-        if column == out.geometry.name or out[column].dtype != object:
+        if column == geometry:
             continue
-        out[column] = out[column].apply(
-            lambda x: ", ".join(map(str, x)) if isinstance(x, (list, tuple, set)) else x
-        )
-        out[column] = out[column].apply(lambda x: str(x) if isinstance(x, dict) else x)
+        name = str(column)
+        if name.lower() in taken:
+            stem, k = name, 2
+            while f"{stem}_{k}".lower() in taken:
+                k += 1
+            name = f"{stem}_{k}"
+            logger.warning(
+                "to_file: column %r is written as %r (a GeoPackage takes the name for another)",
+                column,
+                name,
+            )
+        taken.add(name.lower())
+        names[column] = name
+    out = out.rename(columns=names)
+
+    for column in out.columns:
+        if column == geometry:
+            continue
+        values = out[column]
+        if pd.api.types.is_timedelta64_dtype(values):
+            out[column] = values.astype(str).where(values.notna(), None)
+        elif pd.api.types.is_unsigned_integer_dtype(values) and len(values):
+            if values.max() > np.iinfo("int64").max:
+                out[column] = values.astype(str)
+            else:
+                out[column] = values.astype("int64")
+        elif values.dtype == object:
+            out[column] = values.apply(_gpkg_value)
     return out
+
+
+def _gpkg_value(value: Any) -> Any:
+    """A value of an object column as a GeoPackage can store it."""
+    if isinstance(value, (list, tuple, set, np.ndarray)):
+        return ", ".join(map(str, value))
+    if isinstance(value, dict):
+        return str(value)
+    if isinstance(value, pd.Timedelta):
+        return str(value)
+    is_integer = isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+    if is_integer and not np.iinfo("int64").min <= int(value) <= np.iinfo("int64").max:
+        return str(value)
+    return value
