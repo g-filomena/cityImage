@@ -1,0 +1,229 @@
+"""Contracts of the static plots.
+
+Every plotting function returns a figure and leaves its input frames as they were, for every kind
+of layer a caller may pass: points, lines, polygons, their Multi* forms, a mix of them, one row,
+no row; a numeric column with NaN, one value only, no value at all, a column of text with a
+missing value; frames with a repeated index label or a non-default index; in every mode (plain,
+categories, a classification scheme, user bins, a colour bar, a legend, sizes from a column).
+"""
+
+from __future__ import annotations
+
+import itertools
+
+import geopandas as gpd
+import numpy as np
+import pytest
+from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, box
+
+import cityImage as ci
+from tests.contracts import catalogue as cat
+from tests.contracts import invariants as inv
+
+plt = pytest.importorskip("matplotlib.pyplot")
+pytest.importorskip("mapclassify")
+
+
+def _geometries(kind, n):
+    out = []
+    for k in range(n):
+        x = 10.0 * k
+        out.append(
+            {
+                "points": Point(x, 0),
+                "lines": LineString([(x, 0), (x + 5, 3)]),
+                "polygons": box(x, 0, x + 6, 4),
+                "multipoints": MultiPoint([(x, 0), (x + 2, 1)]),
+                "multilines": MultiLineString([[(x, 0), (x + 2, 1)], [(x + 3, 0), (x + 4, 2)]]),
+                "multipolygons": MultiPolygon([box(x, 0, x + 2, 2), box(x + 3, 0, x + 5, 2)]),
+                "mixed": [Point(x, 0), LineString([(x, 0), (x + 5, 3)]), box(x, 0, x + 6, 4)][
+                    k % 3
+                ],
+            }[kind]
+        )
+    return out
+
+
+VALUES = {
+    "numeric": lambda n: [float(k) * 1.5 - 2 for k in range(n)],
+    "with_nan": lambda n: [np.nan if k % 3 == 1 else float(k) for k in range(n)],
+    "constant": lambda n: [4.0] * n,
+    "all_nan": lambda n: [np.nan] * n,
+    "integers": lambda n: list(range(n)),
+    "text": lambda n: [None if k % 4 == 3 else "abc"[k % 3] for k in range(n)],
+}
+KINDS = ["points", "lines", "polygons", "multipoints", "multilines", "multipolygons", "mixed"]
+INDEXES = ["range", "sparse", "repeated"]
+
+
+def _frame(kind, values, n=7, index="range"):
+    gdf = gpd.GeoDataFrame(
+        {"value": VALUES[values](n), "other": np.linspace(0.1, 1, n)},
+        geometry=_geometries(kind, n),
+        crs=cat.CRS,
+    )
+    if index == "sparse":
+        gdf.index = 50 + 3 * np.arange(n)[::-1]
+    elif index == "repeated" and n > 1:
+        gdf.index = [0, 0, *range(1, n - 1)]
+    return gdf
+
+
+def _modes(values):
+    numeric = values != "text"
+    yield "plain", {}
+    yield "categories", {"column": "value", "legend": True}
+    if numeric:
+        yield "quantiles", {"column": "value", "scheme": "quantiles", "classes": 3, "legend": True}
+        yield "bins", {"column": "value", "bins": [0, 3, 6], "legend": True}
+        yield "cbar", {"column": "value", "cbar": True}
+        yield "sizes", {"column": "value", "cbar": True, "geometry_size_factor": 3}
+
+
+CASES = [
+    pytest.param(kind, values, index, mode, kwargs, id=f"{kind}-{values}-{index}-{mode}")
+    for kind, values, index in itertools.product(KINDS, VALUES, INDEXES)
+    for mode, kwargs in _modes(values)
+]
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    yield
+    plt.close("all")
+
+
+@pytest.mark.parametrize("kind, values, index, mode, kwargs", CASES)
+def test_plot_gdf(kind, values, index, mode, kwargs):
+    gdf = _frame(kind, values, index=index)
+    base = _frame("polygons", "numeric", n=3)
+    copies = inv.snapshot(gdf, base)
+    fig = ci.plot_gdf(gdf, base_map_gdf=base, **kwargs)
+    inv.assert_unchanged([gdf, base], copies)
+    assert isinstance(fig, plt.Figure)
+
+
+@pytest.mark.parametrize("n", [0, 1])
+@pytest.mark.parametrize("mode, kwargs", list(_modes("numeric")), ids=lambda v: str(v)[:12])
+def test_plot_gdf_with_no_row_or_one(n, mode, kwargs):
+    gdf = _frame("polygons", "numeric", n=n)
+    copies = inv.snapshot(gdf)
+    fig = ci.plot_gdf(gdf, **kwargs)
+    inv.assert_unchanged([gdf], copies)
+    assert isinstance(fig, plt.Figure)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("values", list(VALUES))
+@pytest.mark.parametrize("mode, kwargs", list(_modes("numeric")), ids=lambda v: str(v)[:12])
+def test_plot_grids(kind, values, mode, kwargs):
+    if values == "text" and mode not in ("plain", "categories"):
+        pytest.skip("no scale for text")
+    gdfs = [_frame(kind, values), _frame("polygons", values, n=4, index="sparse")]
+    copies = inv.snapshot(*gdfs)
+    fig = ci.plot_grid_gdfs_column(gdfs, ncols=2, titles=["a", "b"], **kwargs)
+    assert isinstance(fig, plt.Figure)
+    if "column" in kwargs:
+        one = gdfs[0].assign(second=gdfs[0]["value"])
+        copies_one = inv.snapshot(one)
+        kwargs = {k: v for k, v in kwargs.items() if k != "column"}
+        fig = ci.plot_grid_gdf_columns(one, columns=["value", "second"], ncols=2, **kwargs)
+        assert isinstance(fig, plt.Figure)
+        inv.assert_unchanged([one], copies_one)
+    inv.assert_unchanged(gdfs, copies)
+
+
+@pytest.mark.parametrize("lynch", ["ranked", "unranked", "absent"])
+@pytest.mark.parametrize("gateways", [False, True])
+def test_plot_city_image(lynch, gateways):
+    from cityImage.pipeline import CityImage, CityImageConfig
+
+    nodes, paths = cat.network("grid")
+    landmarks = _frame("polygons", "numeric", n=5)
+    districts = gpd.GeoDataFrame(
+        {"district": [0, 1]}, geometry=[box(0, 0, 50, 100), box(50, 0, 100, 100)], crs=cat.CRS
+    )
+    barriers = _frame("multilines", "numeric", n=3)
+    for layer in (nodes, paths, landmarks):
+        if lynch == "ranked":
+            layer["lynch_class"] = [k % 5 for k in range(len(layer))]
+        elif lynch == "unranked":
+            layer["lynch_class"] = 0
+    if gateways:
+        nodes["gateway"] = [k % 2 for k in range(len(nodes))]
+    layers = [paths, nodes, barriers, districts, landmarks]
+    copies = inv.snapshot(*layers)
+    image = CityImage(*layers, config=CityImageConfig(), metadata={})
+    fig = ci.plot_city_image(image, gateways=gateways)
+    inv.assert_unchanged(layers, copies)
+    assert isinstance(fig, plt.Figure)
+    empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})
+    assert isinstance(ci.plot_city_image(empty), plt.Figure)
+
+
+# --- interactive map ------------------------------------------------------------------------
+
+
+def _city_image(lynch, scores, geometry, index):
+    from cityImage.pipeline import CityImage, CityImageConfig
+
+    nodes, paths = cat.network("grid")
+    landmarks = _frame("multipolygons" if geometry == "multi" else "polygons", "numeric", n=6)
+    landmarks["buildingID"] = range(len(landmarks))
+    districts = gpd.GeoDataFrame(
+        {"district": [0, 1, 2]},
+        geometry=[
+            box(-20, -20, 50, 120),
+            MultiPolygon([box(50, -20, 80, 50), box(85, -20, 120, 50)])
+            if geometry == "multi"
+            else box(50, -20, 120, 50),
+            box(50, 50, 120, 120),
+        ],
+        crs=cat.CRS,
+    )
+    barriers = _frame("multilines" if geometry == "multi" else "lines", "numeric", n=3)
+    barriers["barrier_type"] = ["water", "railway", None]
+    nodes["district"] = [k % 3 for k in range(len(nodes))]
+    for layer, score in ((nodes, "Bc"), (paths, "Ab"), (landmarks, "gScore")):
+        n = len(layer)
+        layer[score] = np.linspace(0, 1, n)
+        layer[score + "_sc"] = layer[score]
+        if scores == "nan":
+            layer.loc[layer.index[::2], [score, score + "_sc"]] = np.nan
+        if lynch == "ranked":
+            layer["lynch_class"] = [k % 5 for k in range(n)]
+        elif lynch == "unranked":
+            layer["lynch_class"] = 0
+        if index == "repeated" and n > 1:
+            layer.index = [0, 0, *range(1, n - 1)]
+    layers = [paths, nodes, barriers, districts, landmarks]
+    return CityImage(*layers, config=CityImageConfig(), metadata={}), layers
+
+
+@pytest.mark.parametrize("lynch", ["ranked", "unranked", "absent"])
+@pytest.mark.parametrize("scores", ["known", "nan"])
+@pytest.mark.parametrize("geometry", ["simple", "multi"])
+@pytest.mark.parametrize("index", ["ids", "repeated"])
+def test_explore_city_image(lynch, scores, geometry, index):
+    pytest.importorskip("folium")
+    image, layers = _city_image(lynch, scores, geometry, index)
+    copies = inv.snapshot(*layers)
+    m = ci.explore_city_image(image)
+    html = m.get_root().render()
+    inv.assert_unchanged(layers, copies)
+    assert "leaflet" in html.lower()
+
+
+@pytest.mark.parametrize("present", ["paths", "nodes", "edges", "districts", "landmarks"])
+def test_explore_city_image_with_one_element(present):
+    pytest.importorskip("folium")
+    from cityImage.pipeline import CityImage
+
+    image, _ = _city_image("ranked", "known", "simple", "ids")
+    only = {name: None for name in ("paths", "nodes", "edges", "districts", "landmarks")}
+    only[present] = getattr(image, present)
+    one = CityImage(**only, config=image.config, metadata={})
+    assert "leaflet" in ci.explore_city_image(one).get_root().render().lower()
+    nothing = CityImage(**{k: None for k in only}, config=image.config, metadata={})
+    with pytest.raises(ValueError):
+        ci.explore_city_image(nothing)

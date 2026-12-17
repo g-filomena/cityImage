@@ -15,10 +15,10 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry import LineString, Point, box
 
 import cityImage as ci
-from cityImage import barriers, centrality, height, regions, visibility2d
+from cityImage import barriers, centrality, regions
 
 CRS = "EPSG:27700"
 
@@ -153,17 +153,6 @@ def test_districts_to_edges_from_nodes_looks_nodes_up_by_node_id():
 
 
 # --- Visibility -----------------------------------------------------------------------------
-
-
-def test_visibility_polygon2d_covers_the_whole_ring():
-    building = box(0, 0, 10, 10)
-    obstructions = gpd.GeoDataFrame({"buildingID": [0]}, geometry=[building], crs=CRS)
-
-    area = visibility2d.visibility_polygon2d(building, obstructions, None, 100)
-
-    radius = 100 + Point(5, 5).distance(building.envelope.exterior)
-    tips = [ci.get_coord_angle((5, 5), radius, angle) for angle in range(0, 360, 10)]
-    assert area == pytest.approx(Polygon(tips).difference(building).area)
 
 
 def test_compute_3d_sight_lines_leaves_the_caller_frame_and_no_files(tmp_path):
@@ -390,20 +379,6 @@ def test_network_from_osm_walk_requires_a_distance_for_distance_methods():
 
 
 # --- Centrality helpers ---------------------------------------------------------------------
-
-
-def test_weight_nodes_matches_graph_nodes_by_node_id():
-    nodes = gpd.GeoDataFrame({"nodeID": [10, 20]}, geometry=[Point(0, 0), Point(1000, 0)], crs=CRS)
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [0], "u": [10], "v": [20]}, geometry=[LineString([(0, 0), (1000, 0)])], crs=CRS
-    )
-    graph = ci.graph_fromGDF(nodes, edges)
-    services = gpd.GeoDataFrame(geometry=[Point(1, 1)], crs=CRS)
-
-    centrality.weight_nodes(nodes, services, graph, "w", 50)
-
-    assert graph.nodes[10]["w"] == 1
-    assert graph.nodes[20]["w"] == 0
 
 
 def test_append_edges_metrics_adds_no_rows_when_the_index_is_not_the_edge_id():
@@ -763,81 +738,6 @@ def test_buildings_from_file_without_heights_keeps_every_building(tmp_path):
     assert out["height"].isna().all()
 
 
-def test_buildings_without_a_height_are_not_3d_obstructions():
-    from cityImage import visibility3d
-
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1, 2, 3], "height": [12.0, 0.0, np.nan, "bad"]},
-        geometry=[box(i * 50, 0, i * 50 + 20, 20) for i in range(4)],
-        crs=CRS,
-    )
-
-    prepared = visibility3d._prepare_buildings_gdf(buildings)
-
-    assert prepared["buildingID"].tolist() == [0]
-    assert prepared["height"].tolist() == [12.0]
-
-
-def test_3d_building_base_is_used_as_given_and_zero_when_missing():
-    from cityImage import visibility3d
-
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1, 2], "height": [12.0, 12.0, 12.0], "base": [0.3, np.nan, -2.0]},
-        geometry=[box(i * 50, 0, i * 50 + 20, 20) for i in range(3)],
-        crs=CRS,
-    )
-
-    prepared = visibility3d._prepare_buildings_gdf(buildings)
-
-    assert prepared["base"].tolist() == [0.3, 0.0, -2.0]
-    assert visibility3d._prepare_buildings_gdf(buildings.drop(columns="base"))["base"].eq(0).all()
-
-
-def test_3d_targets_are_the_buildings_at_least_min_target_height_tall():
-    from cityImage import visibility3d
-
-    nodes = gpd.GeoDataFrame(
-        {"nodeID": [0], "x": [0.0], "y": [-400.0]}, geometry=[Point(0, -400)], crs=CRS
-    )
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1, 2], "height": [4.0, 5.0, 12.0]},
-        geometry=[box(i * 50, 0, i * 50 + 20, 20) for i in range(3)],
-        crs=CRS,
-    )
-
-    def targets(**kwargs):
-        _, target_points, obstructions = visibility3d._prepare_3d_sight_lines(
-            nodes, buildings, buildings, **kwargs
-        )
-        assert sorted(obstructions["buildingID"]) == [0, 1, 2]  # every height obstructs
-        return sorted(target_points["buildingID"].unique())
-
-    assert targets() == [1, 2]  # the 5 m default, inclusive
-    assert targets(min_target_height=10.0) == [2]
-
-
-def test_3d_obstructions_may_be_multipolygons_and_lose_their_courtyards():
-    from shapely.geometry import MultiPolygon
-
-    from cityImage import visibility3d
-
-    nodes = gpd.GeoDataFrame(
-        {"nodeID": [0], "x": [0.0], "y": [-400.0]}, geometry=[Point(0, -400)], crs=CRS
-    )
-    courtyard = box(0, 0, 40, 40).difference(box(10, 10, 30, 30))
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1], "height": [10.0, 12.0]},
-        geometry=[courtyard, MultiPolygon([box(100, 0, 110, 10), box(120, 0, 130, 10)])],
-        crs=CRS,
-    )
-
-    _, _, obstructions = visibility3d._prepare_3d_sight_lines(nodes, buildings, buildings)
-
-    by_id = obstructions.set_index("buildingID").geometry
-    assert by_id[0].equals(box(0, 0, 40, 40))  # a sight line into a courtyard is blocked
-    assert by_id[1].geom_type == "MultiPolygon" and len(by_id[1].geoms) == 2
-
-
 def _observer_nodes(z):
     nodes = gpd.GeoDataFrame(
         {"nodeID": [0, 1, 2], "x": [0.0, 30.0, 60.0], "y": [-400.0] * 3},
@@ -847,23 +747,6 @@ def _observer_nodes(z):
     if z is not None:
         nodes["z"] = z
     return nodes
-
-
-def test_3d_observers_stand_on_their_z_as_given():
-    from cityImage import visibility3d
-
-    eyes = visibility3d._observer_eyes(_observer_nodes([-80.0, 0.0, 12.0]), observer_height=1.6)
-
-    assert [point.z for point in eyes] == pytest.approx([-78.4, 1.6, 13.6])  # no nodata guess
-
-
-@pytest.mark.parametrize("z", [None, [np.nan] * 3], ids=["no-column", "all-missing"])
-def test_3d_observers_without_elevations_stand_at_zero(z):
-    from cityImage import visibility3d
-
-    eyes = visibility3d._observer_eyes(_observer_nodes(z), observer_height=1.6)
-
-    assert [point.z for point in eyes] == pytest.approx([1.6] * 3)
 
 
 def test_3d_observers_without_a_z_are_left_out_where_others_have_one(caplog):
@@ -902,21 +785,6 @@ def test_2d_networks_are_loaded_at_ground_level():
     nodes, _ = ci.network_from_lines(lines, CRS)
 
     assert nodes["z"].eq(0.0).all()
-
-
-def test_3d_sight_lines_need_a_building_with_a_height():
-    from cityImage import visibility3d
-
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1], "height": [np.nan, 0.0]},
-        geometry=[box(0, 0, 20, 20), box(50, 0, 70, 20)],
-        crs=CRS,
-    )
-
-    with pytest.raises(ValueError, match="no building has one"):
-        visibility3d._prepare_buildings_gdf(buildings)
-    with pytest.raises(ValueError, match="no building has one"):
-        visibility3d._prepare_buildings_gdf(buildings.drop(columns="height"))
 
 
 def test_buildings_from_osm_keeps_height_tags_only_when_asked(monkeypatch):
@@ -990,17 +858,3 @@ def test_visibility_score_keeps_the_caller_index():
 
     assert list(out.index) == [50, 60]
     assert out["3dvis"].notna().all()
-
-
-def test_one_detailed_building_gives_its_height_to_its_best_match_only():
-    buildings = gpd.GeoDataFrame(
-        {"buildingID": [0, 1]}, geometry=[box(0, 0, 100, 10), box(100, 0, 200, 10)], crs=CRS
-    )
-    detailed = gpd.GeoDataFrame(
-        {"base": [0.0], "height": [30.0]}, geometry=[box(94, 0, 104, 10)], crs=CRS
-    )  # 60% on building 0, 40% on building 1
-
-    out = height.assign_building_heights_from_other_gdf(buildings, detailed, CRS, min_overlap=0.4)
-
-    assert out["height"].iloc[0] == 30.0
-    assert math.isnan(out["height"].iloc[1])

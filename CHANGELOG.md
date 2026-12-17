@@ -32,7 +32,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 - `along_water`, `along_within_parks`, `assign_structuring_barriers` and `barriers_along` test
   every street against the barriers at once, through the spatial index, instead of one street at
-  a time against every barrier. The results are the same. `barriers_along` no longer uses its
+  a time against every barrier. The results are the same but for the fixes under *Fixed*
+  (crossing barriers, bridges, park holes). `barriers_along` no longer uses its
   `edges_gdf_sindex` argument. On the Paris network of the *Barriers* notebook (154,068
   segments) the four take about 10 s instead of about 20 minutes.
 - `compute_3d_sight_lines` looks for the buildings that may block a sight line with pieces of the
@@ -111,7 +112,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   `compute_3d_sight_lines` takes it (`known_bases`). It was copied as it was, NaN included.
 - **⚠ behaviour** `classify_land_use` gives a list for a list-like cell, also of one value, and
   a class for a scalar one; a list of one value gave a class. A cell with nothing to classify
-  gives None (a list of missing values gave an empty list).
+  (missing, empty, or blank text) gives a missing value (a list of missing values gave an empty
+  list, blank text came back as it was).
 - `plot_grid_gdfs_column` and `plot_grid_gdf_columns` draw a grid of one panel (`nrows=1,
   ncols=1`); they failed with `AttributeError`.
 - A grid plot of one panel with `legend=True` and user-defined `bins` shows its legend; the
@@ -145,8 +147,112 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - No calls deprecated by pandas 3 (`inplace=`, `.at` setting a new column) or GeoPandas
   (`unary_union`) are left in `network_topology`, `visibility3d`, `landmarks` and `centrality`.
 
+#### Found by the contract tests
+
+A suite of contract tests (`tests/contracts/`) now runs every public function over a catalogue of
+difficult inputs (parallel and loop streets, islands, unnoded crossings, one-way streets, 3D
+lines, float noise, empty frames, NaN, Multi* geometries, repeated or non-default indexes, rows in
+another order) and, with Hypothesis, over random networks, buildings, rasters and OSM responses,
+against oracles written independently. It found the following.
+
+*Networks*
+
+- **⚠ behaviour** `network_from_lines`, `clean_duplicate_nodes` and the rest of the cleaning
+  share one notion of "the same point" (coordinates rounded to 1e-10): line ends a float's noise
+  apart make one node, the ends are moved onto it, and lines left with no length are dropped.
+  Before, such ends made separate nodes, and `clean_network` run twice could change the network
+  again.
+- `simplify_graph` recomputes the `length` of a merged edge (it kept the first piece's), and
+  removes the merged nodes by `nodeID`: on a frame with a plain index it removed other nodes.
+- `correct_edge_geometries` finds the nodes by `nodeID` (it used the index) and does not modify
+  its input.
+- Every cleaning step returns its frames indexed as they came in (by ID, or 0..n-1, never with
+  gaps), the index name included.
+- **⚠ behaviour** `remove_disconnected_islands` keeps, of components of the same size, the
+  longest, then the one with the lowest point; it kept the one with the lowest IDs.
+- **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`, `clean_same_vertexes_edges`), the one
+  kept is the one with the most attributes, then the first by its values; it was the first by ID
+  or row order, so the result (e.g. its `oneway`) depended on the order of the rows.
+- `consolidate_edges` keeps real loop streets (it dropped them); `consolidate_nodes` takes an
+  empty network, and with `consolidate_edges_too=True` drops a consolidated node left without
+  edges (it stayed as an orphan).
+- `split_line_at_MultiPoint` ignores points on, or a rounding error from, the line's ends, and
+  points repeated or a rounding error from a vertex: it cut pieces of almost no length there.
+- **⚠ behaviour** Angles between segments are computed with `atan2` instead of `acos`: exact for
+  collinear segments (`acos` gave up to 1e-6 degrees, and so non-zero turns on straight streets).
+
+*Centrality and districts*
+
+- `calculate_centrality` with igraph keeps the isolated nodes at the end of the graph (it failed
+  with `IndexError`/`KeyError`, also on the dual graph of a single street).
+- **⚠ behaviour** Closeness is 0 for a node that reaches no other; it was NaN.
+- **⚠ behaviour** Districts no longer depend on the order of the rows. `identify_regions` and
+  `identify_regions_primal` run Louvain on the graph with its nodes in the order of their
+  position, and number the districts by size, then by lowest point; a node takes the district
+  most frequent among all its nearest streets or polygons (then the lowest), skipping streets
+  without one; `amend_nodes_membership` breaks ties by geometry (larger part, then lowest point;
+  between districts with as many neighbours, the nearest, then the lowest label). The partitions
+  of a given network change.
+- `CityImage.to_file` writes every column: names that a GeoPackage takes for the same (differing
+  only in case, as OSM's `fixme` and `FIXME`, or `fid`) get a suffix `_2`, `_3` ..., with a
+  warning, and durations and integers beyond int64 are written as text. It failed with
+  `FieldError` on such names, and an integer `fid` column vanished silently.
+
+*Barriers*
+
+- **⚠ behaviour** `barriers_along`, `barriers_along_edges` and `along_water` leave out a barrier
+  that crosses the street, as their docstrings said; they left out only those touching it. A
+  barrier of several rows (one `barrierID`) is judged as one, and listed once.
+- **⚠ behaviour** `along_water` keeps `a_rivers` on bridges: the water along the street, except
+  the water it crosses. It emptied it.
+- **⚠ behaviour** `park_barriers_from_osm_features` keeps the holes of a park wider than 20 m
+  (each a ring of its own, of type `"park"`), and `along_within_parks` and the open-space
+  districts take a park's area without them: a street in an enclave within a park is not "within"
+  it. The holes were filled.
+
+*Schema, buildings and land uses*
+
+- **⚠ behaviour** `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` report a
+  frame whose IDs repeat or are missing as not valid, and the `standardize_*` functions raise a
+  `ValueError` saying why; such frames went through.
+- `ensure_building_schema_defaults` reads `base` as `known_bases` does (0 where missing).
+- **⚠ behaviour** `select_buildings_by_study_area(method="polygon")` without a polygon raises a
+  `ValueError`; it returned every building. An empty frame gives an empty copy.
+- **⚠ behaviour** `land_use_from_polygons` weighs a land-use polygon identical to a building
+  with the others; a shortcut gave the building that polygon's labels only (and none at all when
+  it had none), so the result depended on the order of the polygons.
+- **⚠ behaviour** `attach_sparse_land_uses` reads list-like cells as lists (they were read as
+  text, `"['Retail', 'offices']"`), and orders a building's land uses by weight, then by name; the
+  order was that of the rows.
+- `buildings_from_osm` returns an empty frame when there is no polygonal building (an empty
+  answer, or points only); it failed, with or without `crs`. Without `crs` the empty frame is in
+  lon/lat, as an empty network.
+
+*Heights and visibility*
+
+- `assign_building_heights_from_other_gdf` works when no detailed building overlaps a building;
+  it failed with `ValueError`.
+- `buildings_height_from_dem_dtm` and `assign_height_from_dtm` return the caller's geometry; they
+  returned it repaired (`buffer(0)`) and, when the rasters were in another CRS, projected there
+  and back.
+- **⚠ behaviour** `assign_height_from_dtm` (and so `assign_elevations_from_rasters`) gives a node
+  off the raster a NaN `z`; it got the nodata value, or 0 when the raster declares none.
+- `compute_3d_sight_lines` with no visible line returns a frame with the columns and dtypes of
+  one with lines; it had `geometry` only.
+- **⚠ behaviour** `landmark_weight_sensitivity` counts every building tied with the `top_k`-th in
+  the top `top_k`; which of them were counted depended on the order of the rows, so
+  `top_k_overlap` could be 1 or 0 for the same buildings.
+
+*Plots*
+
+- `plot_gdf` and the grid plots draw frames with a repeated index label, a column with one value
+  only or without any (drawn in the grey of a missing category), and frames with no row; they
+  failed. `rand_cmap` takes one label (or none).
+
 ### Documentation
 
+- `network_from_osm`: the edges' `length` is OSMnx's, metres along the ground, whatever the CRS;
+  elsewhere, `clean_network` included, `length` is the length of the geometry in the CRS units.
 - *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public
   Overpass servers without being banned, and how to point cityImage at an Overpass instance of
   one's own.

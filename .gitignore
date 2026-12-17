@@ -148,3 +148,6 @@ ROADMAP.md
 # logo sources, kept locally (the docs use docs/_static/logo.png)
 docs/logo.pptx
 docs/logoOriginal.png
+
+# Hypothesis example database
+.hypothesis/

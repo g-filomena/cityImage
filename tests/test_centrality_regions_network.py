@@ -11,7 +11,6 @@ from shapely.geometry import LineString, Point, Polygon
 
 import cityImage as ci
 from cityImage.centrality import append_edges_metrics, weight_nodes
-from cityImage.network import join_nodes_edges_by_coordinates, obtain_nodes_gdf
 
 CRS = "EPSG:3857"
 
@@ -141,43 +140,3 @@ def test_find_gateways_flags_district_boundary_nodes():
     gateway = out.set_index("nodeID")["gateway"]
     assert gateway[2] == 1 and gateway[3] == 1  # boundary nodes
     assert gateway[1] == 0 and gateway[4] == 0  # interior nodes
-
-
-# --------------------------------------------------------------------------- network builders
-
-
-def _edges():
-    return gpd.GeoDataFrame(
-        {"edgeID": [1, 2]},
-        geometry=[
-            LineString([(0, 0), (10, 0)]),
-            LineString([(10, 0), (10, 10)]),
-        ],
-        crs=CRS,
-    )
-
-
-def test_obtain_nodes_gdf_extracts_unique_endpoints():
-    nodes = obtain_nodes_gdf(_edges(), crs=CRS)
-    assert len(nodes) == 3  # (0,0), (10,0), (10,10)
-    assert {"nodeID", "x", "y"}.issubset(nodes.columns)
-
-
-def test_obtain_nodes_gdf_empty_edges_returns_empty_frame():
-    empty = gpd.GeoDataFrame({"edgeID": []}, geometry=[], crs=CRS)
-    nodes = obtain_nodes_gdf(empty, crs=CRS)
-    assert nodes.empty and "nodeID" in nodes.columns
-
-
-def test_join_nodes_edges_by_coordinates_and_reset_index_roundtrip():
-    edges = _edges()
-    nodes = obtain_nodes_gdf(edges, crs=CRS)
-
-    nodes, edges = join_nodes_edges_by_coordinates(nodes, edges)
-    assert edges["u"].notna().all() and edges["v"].notna().all()
-
-    nodes2, edges2 = ci.reset_index_graph_gdfs(nodes, edges)
-    # every edge endpoint still resolves to a surviving node
-    node_ids = set(nodes2["nodeID"])
-    assert set(edges2["u"]).issubset(node_ids)
-    assert set(edges2["v"]).issubset(node_ids)

@@ -1,0 +1,198 @@
+"""Contracts of ``image_of_the_city`` on local layers and of ``CityImage.to_file``.
+
+On the catalogue's city, with synthetic buildings (some with heights, some without) and a river:
+
+- the caller's layers are left as they were;
+- paths are a valid network; every ``*_sc`` score is in [0, 1] or NaN and ``lynch_class`` is the
+  class its rescaled score falls in;
+- every node has an integer district and a ``gateway`` that says whether a street joins it to
+  another district; the district polygons are valid;
+- every building comes back, with its ID;
+- the result does not depend on the order of the rows or on the IDs of nodes and streets;
+- ``to_file`` writes every column of every layer and reads back as many rows.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+from shapely.geometry import LineString, Point, box
+
+import cityImage as ci
+from cityImage.pipeline import LYNCH_BINS, lynch_classes
+from tests.contracts import catalogue as cat
+from tests.contracts import invariants as inv
+
+pytestmark = pytest.mark.timeout(600)
+CONFIG = ci.CityImageConfig(min_district_size=5)
+
+
+def _buildings():
+    rng = np.random.default_rng(3)
+    footprints, heights = [], []
+    for k in range(120):
+        x, y = rng.uniform(10, 880), rng.uniform(10, 880)
+        size = rng.uniform(8, 35)
+        footprints.append(box(x, y, x + size, y + size * rng.uniform(0.5, 1.5)))
+        heights.append(np.nan if k % 3 == 0 else float(rng.uniform(4, 60)))
+    uses = ["residential", "retail", "education", "religious", "office"]
+    return gpd.GeoDataFrame(
+        {
+            "buildingID": np.arange(500, 620, dtype="int64"),
+            "height": heights,
+            "land_uses": [[uses[k % 5]] for k in range(120)],
+            "land_uses_overlap": [[1.0]] * 120,
+        },
+        geometry=footprints,
+        crs=cat.CRS,
+    )
+
+
+def _barriers():
+    return gpd.GeoDataFrame(
+        {"barrier_type": ["water"]},
+        geometry=[LineString([(-200, -100), (1100, -100)])],
+        crs=cat.CRS,
+    )
+
+
+def _image(layout="id_index", buildings_order=None):
+    nodes, edges = cat.network_in("city", layout)
+    buildings = _buildings()
+    if buildings_order is not None:
+        buildings = buildings.iloc[buildings_order]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return ci.image_of_the_city(
+            nodes=nodes, edges=edges, buildings=buildings, barriers=_barriers(), config=CONFIG
+        )
+
+
+@pytest.fixture(scope="module")
+def image():
+    return _image()
+
+
+def test_inputs_are_left_as_they_were():
+    nodes, edges = cat.network_in("city", "range_index")
+    buildings, barriers = _buildings(), _barriers()
+    copies = inv.snapshot(nodes, edges, buildings, barriers)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        ci.image_of_the_city(
+            nodes=nodes, edges=edges, buildings=buildings, barriers=barriers, config=CONFIG
+        )
+    inv.assert_unchanged([nodes, edges, buildings, barriers], copies)
+
+
+def test_all_five_elements(image):
+    assert set(image.layers()) == {"paths", "nodes", "edges", "districts", "landmarks"}
+
+
+def _check_ranked(layer, score):
+    scaled = layer[f"{score}_sc"]
+    known = scaled.dropna()
+    assert ((known >= 0) & (known <= 1)).all(), f"{score}_sc outside [0, 1]"
+    assert np.array_equal(layer["lynch_class"].to_numpy(), lynch_classes(scaled, LYNCH_BINS))
+    assert set(layer["lynch_class"]) <= {0, 1, 2, 3, 4}
+
+
+def test_paths_and_nodes(image):
+    inv.assert_valid_network(image.nodes, image.paths, cat.CRS)
+    _check_ranked(image.paths, "Ab")
+    _check_ranked(image.nodes, "Bc")
+    assert (image.paths["Ab"] >= 0).all() and (image.nodes["Bc"] >= 0).all()
+
+
+def test_every_node_has_a_district_and_a_true_gateway(image):
+    nodes, paths = image.nodes, image.paths
+    assert nodes["district"].notna().all()
+    assert (nodes["district"] == nodes["district"].round()).all()
+    district = dict(zip(nodes["nodeID"], nodes["district"], strict=True))
+    boundary = set()
+    for u, v in zip(paths["u"], paths["v"], strict=True):
+        if district[u] != district[v]:
+            boundary |= {u, v}
+    assert set(nodes.loc[nodes["gateway"] == 1, "nodeID"]) == boundary
+
+
+def test_district_polygons(image):
+    districts = image.districts
+    assert districts.crs == cat.CRS
+    assert districts.geometry.is_valid.all() and not districts.geometry.is_empty.any()
+    assert districts["district"].is_unique
+
+
+def test_every_building_comes_back(image):
+    landmarks = image.landmarks
+    assert sorted(landmarks["buildingID"]) == sorted(_buildings()["buildingID"])
+    _check_ranked(landmarks, "gScore")
+
+
+def _summary(img):
+    """The result by geometry and building ID, whatever the IDs of nodes and streets."""
+    paths = {
+        min(tuple(line.coords), tuple(line.coords)[::-1]): round(v, 9)
+        for line, v in zip(img.paths.geometry, img.paths["Ab_sc"], strict=True)
+    }
+    nodes = {
+        (p.x, p.y): round(v, 9) for p, v in zip(img.nodes.geometry, img.nodes["Bc_sc"], strict=True)
+    }
+    groups: dict = {}
+    for p, d in zip(img.nodes.geometry, img.nodes["district"], strict=True):
+        groups.setdefault(d, set()).add((p.x, p.y))
+    districts = {frozenset(g) for g in groups.values()}
+    landmarks = dict(
+        zip(img.landmarks["buildingID"], img.landmarks["gScore_sc"].round(9), strict=True)
+    )
+    return paths, nodes, districts, landmarks
+
+
+@pytest.mark.parametrize("layout", ["range_index", "sparse_ids", "shuffled"])
+def test_the_result_does_not_depend_on_the_layout(image, layout):
+    order = np.random.default_rng(1).permutation(120)
+    other = _image(layout, buildings_order=order)
+    for name, mine, theirs in zip(
+        ("paths", "nodes", "districts", "landmarks"), _summary(image), _summary(other), strict=True
+    ):
+        assert mine == theirs, f"{name} differ with {layout}"
+
+
+def test_to_file_writes_every_column(image, tmp_path):
+    img = ci.CityImage(
+        paths=image.paths.assign(fixme="a", FIXME="b", fid="x", lanes=[[1, 2]] * len(image.paths)),
+        nodes=image.nodes.assign(waiting=pd.to_timedelta(1, unit="s")),
+        edges=image.edges,
+        districts=image.districts,
+        landmarks=image.landmarks,
+        config=image.config,
+        metadata=image.metadata,
+    )
+    path = tmp_path / "image.gpkg"
+    img.to_file(str(path))
+    for name, layer in img.layers().items():
+        back = gpd.read_file(path, layer=name)
+        assert len(back) == len(layer), f"{name}: rows lost"
+        assert len(back.columns) == len(layer.columns), (
+            f"{name}: columns lost: {sorted(map(str, layer.columns))} -> {sorted(back.columns)}"
+        )
+
+
+def test_to_file_of_points_and_polygons(tmp_path):
+    img = ci.CityImage(
+        paths=None,
+        nodes=gpd.GeoDataFrame({"nodeID": [1]}, geometry=[Point(0, 0)], crs=cat.CRS),
+        edges=None,
+        districts=None,
+        landmarks=gpd.GeoDataFrame({"buildingID": [1]}, geometry=[box(0, 0, 1, 1)], crs=cat.CRS),
+        config=CONFIG,
+        metadata={},
+    )
+    path = tmp_path / "small.gpkg"
+    img.to_file(str(path))
+    assert len(gpd.read_file(path, layer="nodes")) == 1
+    assert len(gpd.read_file(path, layer="landmarks")) == 1
