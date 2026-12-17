@@ -142,7 +142,8 @@ def _normalise_weight_dict(
         return [default_land_use], [1.0]
 
     total = sum(clean_weights.values())
-    labels = list(clean_weights.keys())
+    # by decreasing weight, then by label: the same order whatever the layer's row order
+    labels = sorted(clean_weights, key=lambda label: (-clean_weights[label], label))
     overlaps = [clean_weights[label] / total for label in labels]
     return labels, overlaps
 
@@ -241,12 +242,17 @@ def attach_sparse_land_uses(
         row_id = int(row["_ci_sparse_row"])
         raw_weight = float(row["_ci_weight"])
 
-        groups = _mapped_groups(
-            row[source_column],
-            lookup,
-            default_land_use=default_land_use,
-            preserve_unmapped=preserve_unmapped,
-        )
+        # a cell may hold several values (a list), as classify_sparse_land_uses reads them
+        groups = []
+        for raw_value in _to_list(row[source_column]):
+            for group in _mapped_groups(
+                raw_value,
+                lookup,
+                default_land_use=default_land_use,
+                preserve_unmapped=preserve_unmapped,
+            ):
+                if group not in groups:
+                    groups.append(group)
 
         if not groups:
             continue

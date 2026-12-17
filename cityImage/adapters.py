@@ -32,6 +32,11 @@ from .schema import (
 )
 
 
+def _reason(report: Any) -> str:
+    """What a failed schema report says: the missing columns, or its message."""
+    return ", ".join(report.missing_columns) or report.message
+
+
 def _copy_or_view(gdf: gpd.GeoDataFrame, copy: bool) -> gpd.GeoDataFrame:
     """Return a copy when requested, otherwise return the original object."""
     return gdf.copy() if copy else gdf
@@ -105,8 +110,7 @@ def standardize_nodes_gdf(
     if validate:
         report = validate_nodes_gdf(gdf)
         if not report.ok:
-            missing = ", ".join(report.missing_columns)
-            raise ValueError(f"nodes_gdf does not match cityImage schema: {missing}")
+            raise ValueError(f"nodes_gdf does not match cityImage schema: {_reason(report)}")
 
     return gdf
 
@@ -150,8 +154,7 @@ def standardize_edges_gdf(
     if validate:
         report = validate_edges_gdf(gdf)
         if not report.ok:
-            missing = ", ".join(report.missing_columns)
-            raise ValueError(f"edges_gdf does not match cityImage schema: {missing}")
+            raise ValueError(f"edges_gdf does not match cityImage schema: {_reason(report)}")
 
     return gdf
 
@@ -206,8 +209,7 @@ def standardize_buildings_gdf(
             require_land_uses=LAND_USES in gdf.columns,
         )
         if not report.ok:
-            missing = ", ".join(report.missing_columns)
-            raise ValueError(f"buildings_gdf does not match cityImage schema: {missing}")
+            raise ValueError(f"buildings_gdf does not match cityImage schema: {_reason(report)}")
 
     return gdf
 

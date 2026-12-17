@@ -16,7 +16,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from .buildings import known_heights
+from .buildings import known_bases, known_heights
 
 NODE_ID = "nodeID"
 EDGE_ID = "edgeID"
@@ -123,34 +123,56 @@ def require_land_use_lists(
     if bad_overlaps.any():
         raise SchemaError(f"{frame_name}.{overlaps_column} must contain list-like values")
 
-    lengths_match = buildings_gdf.apply(
-        lambda row: len(row[land_uses_column]) == len(row[overlaps_column]),
-        axis=1,
+    lengths_match = all(
+        len(land_uses) == len(overlaps)
+        for land_uses, overlaps in zip(
+            buildings_gdf[land_uses_column], buildings_gdf[overlaps_column], strict=True
+        )
     )
-    if not lengths_match.all():
+    if not lengths_match:
         raise SchemaError(
             f"{frame_name}.{land_uses_column} and {frame_name}.{overlaps_column} "
             "must have matching list lengths"
         )
 
 
+def _id_problem(gdf: pd.DataFrame, column: str) -> str:
+    """Why ``column`` cannot identify the rows (missing or repeated values), or ""."""
+    values = gdf[column]
+    if values.isna().any():
+        return f"{column} has {int(values.isna().sum())} missing value(s)"
+    repeated = values[values.duplicated()].unique()
+    if len(repeated):
+        shown = ", ".join(str(value) for value in repeated[:5])
+        return f"{column} repeats {len(repeated)} value(s), e.g. {shown}"
+    return ""
+
+
 def validate_nodes_gdf(nodes_gdf: gpd.GeoDataFrame) -> SchemaReport:
-    """Validate the minimal cityImage node table contract."""
+    """Validate the minimal cityImage node table contract: the columns, the geometries, and a
+    ``nodeID`` that is never missing nor repeated."""
     missing = missing_columns(nodes_gdf, REQUIRED_NODES_COLUMNS)
     if missing:
         return SchemaReport("nodes_gdf", False, missing, "missing required columns")
 
     require_geometry(nodes_gdf, frame_name="nodes_gdf")
+    problem = _id_problem(nodes_gdf, NODE_ID)
+    if problem:
+        return SchemaReport("nodes_gdf", False, (), problem)
     return SchemaReport("nodes_gdf", True)
 
 
 def validate_edges_gdf(edges_gdf: gpd.GeoDataFrame) -> SchemaReport:
-    """Validate the minimal cityImage edge table contract."""
+    """Validate the minimal cityImage edge table contract: the columns, the geometries, and an
+    ``edgeID`` that is never missing nor repeated."""
     missing = missing_columns(edges_gdf, REQUIRED_EDGES_COLUMNS)
     if missing:
         return SchemaReport("edges_gdf", False, missing, "missing required columns")
 
     require_geometry(edges_gdf, frame_name="edges_gdf")
+    problem = _id_problem(edges_gdf, EDGE_ID)
+    if problem:
+        return SchemaReport("edges_gdf", False, (), problem)
     return SchemaReport("edges_gdf", True)
 
 
@@ -160,7 +182,8 @@ def validate_buildings_gdf(
     require_land_uses: bool = False,
     require_height: bool = False,
 ) -> SchemaReport:
-    """Validate the minimal cityImage building table contract."""
+    """Validate the minimal cityImage building table contract: the columns, the geometries, and a
+    ``buildingID`` that is never missing nor repeated."""
     required = list(REQUIRED_BUILDINGS_COLUMNS)
     if require_height:
         required.append(HEIGHT)
@@ -172,6 +195,9 @@ def validate_buildings_gdf(
         return SchemaReport("buildings_gdf", False, missing, "missing required columns")
 
     require_geometry(buildings_gdf, frame_name="buildings_gdf")
+    problem = _id_problem(buildings_gdf, BUILDING_ID)
+    if problem:
+        return SchemaReport("buildings_gdf", False, (), problem)
 
     if require_land_uses:
         require_land_use_lists(buildings_gdf)
@@ -189,7 +215,8 @@ def ensure_building_schema_defaults(
     This function fills geometry-derived and numeric defaults only. It does not
     classify land use and does not fabricate ``land_uses`` or
     ``land_uses_overlap``. ``height`` is always a float column in metres, NaN where a
-    building's height is unknown (see ``known_heights``) or when there is no height column.
+    building's height is unknown (see ``known_heights``) or when there is no height column;
+    ``base`` likewise, 0 where it is missing or unreadable (see ``known_bases``).
     """
     gdf = buildings_gdf.copy()
     require_columns(gdf, REQUIRED_BUILDINGS_COLUMNS, frame_name="buildings_gdf")
@@ -199,8 +226,6 @@ def ensure_building_schema_defaults(
         gdf[AREA] = gdf.geometry.area
 
     gdf[HEIGHT] = known_heights(gdf[HEIGHT]) if HEIGHT in gdf.columns else np.nan
-
-    if BASE not in gdf.columns:
-        gdf[BASE] = 0.0
+    gdf[BASE] = known_bases(gdf[BASE]) if BASE in gdf.columns else 0.0
 
     return gdf

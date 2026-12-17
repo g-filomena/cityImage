@@ -120,8 +120,10 @@ def test_select_buildings_by_polygon_and_distance():
 
 def test_select_buildings_edge_cases():
     buildings = _grid_buildings()
-    assert select_buildings_by_study_area(buildings.iloc[0:0]).empty  # empty input
-    assert select_buildings_by_study_area(buildings, method="polygon", polygon=None).empty
+    empty = buildings.iloc[0:0]
+    assert select_buildings_by_study_area(empty, method="distance").empty  # empty input
+    with pytest.raises(ValueError, match="needs a polygon"):
+        select_buildings_by_study_area(buildings, method="polygon", polygon=None)
     with pytest.raises(ValueError, match="polygon.*distance"):
         select_buildings_by_study_area(buildings, method="bogus")
 

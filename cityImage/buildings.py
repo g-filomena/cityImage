@@ -37,29 +37,24 @@ def select_buildings_by_study_area(
     Use GeoPandas/OSMnx to acquire buildings, ``standardize_buildings_gdf`` to
     normalise schema, then this helper if a cityImage-style study-area subset is
     needed.
+
+    A building is kept when it lies within the area (one crossing its edge is not); rows keep
+    their index, columns and dtypes. With ``method="distance"`` the area is a circle of
+    ``distance`` around the centroid of all the buildings. ``method="polygon"`` needs
+    ``polygon``, in the buildings' CRS.
     """
+    if method not in ("polygon", "distance"):
+        raise ValueError("method must be either 'polygon' or 'distance'")
+    if method == "polygon" and polygon is None:
+        raise ValueError("method='polygon' needs a polygon")
+
     if larger_buildings_gdf.empty:
-        return gpd.GeoDataFrame(
-            columns=larger_buildings_gdf.columns,
-            geometry=larger_buildings_gdf.geometry.name
-            if hasattr(larger_buildings_gdf, "geometry")
-            else None,
-            crs=getattr(larger_buildings_gdf, "crs", None),
-        )
+        return larger_buildings_gdf.copy()
 
     if method == "distance":
         study_area = _geometry_union(larger_buildings_gdf.geometry).centroid.buffer(distance)
-    elif method == "polygon":
-        study_area = polygon
     else:
-        raise ValueError("method must be either 'polygon' or 'distance'")
-
-    if study_area is None:
-        return gpd.GeoDataFrame(
-            columns=larger_buildings_gdf.columns,
-            geometry=larger_buildings_gdf.geometry.name,
-            crs=larger_buildings_gdf.crs,
-        )
+        study_area = polygon
 
     return larger_buildings_gdf[larger_buildings_gdf.geometry.within(study_area)].copy()
 

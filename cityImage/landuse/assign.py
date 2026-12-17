@@ -287,15 +287,8 @@ def land_use_from_polygons(
         if matches.empty:
             return [], []
 
-        # Fast path: identical geometry => full cover split evenly across labels.
-        identical = matches[matches.geometry.geom_equals(building_geometry)]
-        if not identical.empty:
-            land_uses = _labels_list(identical.iloc[0][other_land_use_column])
-            if not land_uses:
-                return [], []
-            raw = [1.0 / len(land_uses)] * len(land_uses)
-            return _renormalize_to_one(land_uses, raw)
-
+        # A polygon identical to the building covers all of it, like any other polygon that
+        # does: it is weighed with the others, not in their place.
         building_area = building_geometry.area
         if not np.isfinite(building_area) or building_area <= 0:
             return [], []
@@ -320,6 +313,7 @@ def land_use_from_polygons(
         matches["_frac"] = matches["_frac"] / label_counts
 
         exploded = matches.explode("_labels", ignore_index=True)
+        # a polygon without labels covers its part of the building with nothing
         exploded = exploded[exploded["_labels"].notna()].copy()
         if exploded.empty:
             return [], []

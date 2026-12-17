@@ -315,8 +315,8 @@ def classify_land_use(
 
     `categories[i]` contains raw values and `strings[i]` is the target class.
     Scalar and list-like cells are supported: a scalar cell gives a class, a list-like cell a
-    list of classes (de-duplicated, in order), a missing or empty cell None. Unmatched values
-    are preserved.
+    list of classes (de-duplicated, in order), a missing or empty cell a missing value (None or
+    NaN). Unmatched values are preserved.
     """
     if len(categories) != len(strings):
         raise ValueError("categories and strings must have the same length")
@@ -331,7 +331,7 @@ def classify_land_use(
                 lookup[str(raw_value).strip().lower()] = target
 
     def _classify_one(value):
-        if value is None:
+        if value is None or (isinstance(value, str) and not value.strip()):
             return None
         try:
             if pd.isna(value):

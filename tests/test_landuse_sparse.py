@@ -103,7 +103,7 @@ def test_attach_sparse_land_uses_from_external_polygons():
         default_land_use="unknown",
     )
 
-    assert out.loc[0, "land_uses"] == ["retail", "office"]
+    assert out.loc[0, "land_uses"] == ["office", "retail"]  # a tie: by label
     assert out.loc[0, "land_uses_overlap"] == [0.5, 0.5]
     assert out.loc[1, "land_uses"] == ["unknown"]
     assert out.loc[1, "land_uses_overlap"] == [1.0]
@@ -143,7 +143,7 @@ def test_sparse_polygon_attachment_preserves_labels_and_normalised_overlap():
     ].to_dict("records")
 
     assert rows[0]["buildingID"] == 1
-    assert rows[0]["land_uses"] == ["retail", "education"]
+    assert rows[0]["land_uses"] == ["education", "retail"]  # a tie: by label
     assert rows[0]["land_uses_overlap"] == pytest.approx([0.5, 0.5])
 
     assert rows[1]["buildingID"] == 2
