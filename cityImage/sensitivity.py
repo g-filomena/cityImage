@@ -80,7 +80,8 @@ def landmark_weight_sensitivity(
 
         - ``spearman``: the rank correlation of the score with the original one;
         - ``top_k_overlap``: the share of the original ``top_k`` buildings still in the top
-          ``top_k``;
+          ``top_k``; a building tied with the ``top_k``-th is in the top too (NaN when no
+          building has a score);
         - ``same_class``: the share of buildings in the same Lynch class;
         - ``strong_kept``: the share of buildings of class 1-2 still in class 1-2 (NaN if
           there are none).
@@ -145,7 +146,13 @@ def landmark_weight_sensitivity(
     base_rank = base.rank()
     base_class = classes(base)
     k = min(top_k, len(base))
-    base_top = set(base.nlargest(k).index)
+
+    def top(values: pd.Series) -> set:
+        # Every building tied with the k-th is in: which of them to drop would be up to the
+        # order of the rows. Positions, as the index may repeat a label.
+        return set(np.flatnonzero(values.reset_index(drop=True).isin(values.nlargest(k, "all"))))
+
+    base_top = top(base)
     strong = np.isin(base_class, (1, 2))
 
     def restore(factors: dict[str, float]) -> tuple[dict[str, float], dict[str, float]]:
@@ -185,7 +192,7 @@ def landmark_weight_sensitivity(
                 **{f"w_{c}": w for c, w in components.items()},
                 **{f"w_{i}": w for i, w in indexes.items()},
                 "spearman": float(base_rank.corr(new.rank())),
-                "top_k_overlap": len(base_top & set(new.nlargest(k).index)) / k,
+                "top_k_overlap": len(base_top & top(new)) / len(base_top) if base_top else np.nan,
                 "same_class": float(np.mean(new_class == base_class)),
                 "strong_kept": (
                     float(np.mean(np.isin(new_class[strong], (1, 2)))) if strong.any() else np.nan
