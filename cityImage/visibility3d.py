@@ -263,8 +263,9 @@ def compute_3d_sight_lines(
     Returns
     -------
     geopandas.GeoDataFrame
-        Visible 3D sight lines. If no visible lines are found, an empty
-        GeoDataFrame with the obstruction CRS is returned.
+        Visible 3D sight lines: ``nodeID``, ``buildingID``, the target's ``height`` and
+        ``base``, ``length`` and the line from the observer's eye to the roof point. With no
+        visible line, an empty frame with the same columns, in the obstructions' CRS.
     """
 
     # The 3D visibility test is closed-form (see _analytic_obstructions_3d); only the
@@ -357,7 +358,7 @@ def compute_3d_sight_lines(
                 progress.chunk(n + 1, *results[n][1:])
         # In chunk order, whatever order they finished in, so the result does not depend on it.
         out_files = [results[n][0] for n in sorted(results) if results[n][0] is not None]
-        tmp_sight_lines = gpd.GeoDataFrame(geometry=[], crs=obstructions_gdf.crs)
+        tmp_sight_lines = _no_sight_lines(obstructions_gdf.crs)
         if out_files:
             with progress.step(" -- Merging chunk files"):
                 tmp_sight_lines = merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
@@ -386,6 +387,18 @@ def compute_3d_sight_lines(
         return sight_lines
     finally:
         shutil.rmtree(chunk_dir, ignore_errors=True)
+
+
+def _no_sight_lines(crs):
+    """An empty result, with the columns and dtypes of a result that has sight lines."""
+    columns = {
+        "nodeID": pd.Series(dtype="int64"),
+        "buildingID": pd.Series(dtype="int64"),
+        "height": pd.Series(dtype="float64"),
+        "base": pd.Series(dtype="float64"),
+        "length": pd.Series(dtype="float64"),
+    }
+    return gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries([], crs=crs), crs=crs)
 
 
 def _chunk_sight_lines(chunk, context):

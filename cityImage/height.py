@@ -23,6 +23,7 @@ from __future__ import annotations
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from shapely.geometry import box
 
 from .geometry import gdf_multipolygon_to_polygon
@@ -119,10 +120,7 @@ def assign_building_heights_from_other_gdf(
     )
     intersections = intersections[intersections["geo_check"].notna()]
 
-    intersections["area_intersection"] = intersections.apply(
-        lambda row: row["geometry"].intersection(row["geo_check"]).area,
-        axis=1,
-    )
+    intersections["area_intersection"] = _shared_area(intersections)
     intersections["overlap_ratio"] = (
         intersections["area_intersection"] / intersections["geometry"].area
     )
@@ -152,10 +150,7 @@ def assign_building_heights_from_other_gdf(
     )
     intersections = intersections[intersections.geo_check.notnull()]
 
-    intersections["area_intersection"] = intersections.apply(
-        lambda row: row["geometry"].intersection(row["geo_check"]).area,
-        axis=1,
-    )
+    intersections["area_intersection"] = _shared_area(intersections)
     intersections["overlap_ratio"] = (
         intersections["area_intersection"] / intersections["geometry"].area
     )
@@ -175,6 +170,16 @@ def assign_building_heights_from_other_gdf(
     buildings_gdf = buildings_gdf.drop(["geo_check", "ix"], axis=1, errors="ignore")
 
     return buildings_gdf
+
+
+def _shared_area(pairs):
+    """Area shared by each row's ``geometry`` and ``geo_check`` (a spatial join's two sides)."""
+    return shapely.area(
+        shapely.intersection(
+            np.asarray(pairs.geometry.array, dtype=object),
+            np.asarray(pairs["geo_check"], dtype=object),
+        )
+    )
 
 
 def _best_match_per_source(matches):
@@ -209,6 +214,11 @@ def buildings_height_from_dem_dtm(
     the footprint and ``height`` the ``top_stat`` of the surface minus that base: a height
     above the ground, not an elevation.
 
+    A cell with nodata or a value below ``min_valid_elev`` is left out, and a footprint without
+    valid cells (or too small to hold a cell centre, unless ``all_touched``) gets NaN. The rows
+    returned are the caller's, geometry and CRS included, indexed by ``buildingID`` when there
+    is one.
+
     .. warning::
        Buildings whose footprint does not intersect the raster are **left out of the
        returned frame**, and an error is raised when none does.
@@ -218,9 +228,6 @@ def buildings_height_from_dem_dtm(
     """
     rasterio, zonal_stats = _require_raster_deps()
 
-    original_crs = buildings_gdf.crs
-    buildings_with_data = buildings_gdf.copy()
-
     with rasterio.open(dem_path) as dem_src, rasterio.open(dtm_path) as dtm_src:
         dem_crs = dem_src.crs
         dtm_crs = dtm_src.crs
@@ -228,15 +235,18 @@ def buildings_height_from_dem_dtm(
         if dem_crs != dtm_crs:
             raise ValueError("DEM and DTM have different CRS; reproject one of them beforehand.")
 
-        if buildings_with_data.crs is None:
+        if buildings_gdf.crs is None:
             raise ValueError("buildings_gdf has no CRS set.")
-        if buildings_with_data.crs != dem_crs:
-            buildings_with_data = buildings_with_data.to_crs(dem_crs)
+        # The statistics are taken on a working copy in the rasters' CRS; the rows returned keep
+        # the caller's geometry, untouched by the reprojection and the repair below.
+        working = buildings_gdf
+        if working.crs != dem_crs:
+            working = working.to_crs(dem_crs)
 
-        raster_geom = box(*dem_src.bounds)
-        buildings_with_data = buildings_with_data[buildings_with_data.intersects(raster_geom)]
+        reached = working.intersects(box(*dem_src.bounds)).to_numpy()
+        working = working[reached]
 
-        if buildings_with_data.empty:
+        if working.empty:
             raise ValueError("No buildings intersect the DEM/DTM extent.")
 
         dem_data = _valid_band(dem_src, min_valid_elev)
@@ -245,10 +255,10 @@ def buildings_height_from_dem_dtm(
         dem_transform = dem_src.transform
         dtm_transform = dtm_src.transform
 
-    buildings_with_data["geometry"] = buildings_with_data.geometry.buffer(0)
+    footprints = working.geometry.buffer(0)
 
     dem_stats = zonal_stats(
-        buildings_with_data,
+        footprints,
         dem_data,
         affine=dem_transform,
         stats=[top_stat],
@@ -261,7 +271,7 @@ def buildings_height_from_dem_dtm(
     dem_df.columns = [dem_col]
 
     dtm_stats = zonal_stats(
-        buildings_with_data,
+        footprints,
         dtm_data,
         affine=dtm_transform,
         stats=[base_stat],
@@ -273,15 +283,11 @@ def buildings_height_from_dem_dtm(
     dtm_col = f"dtm_{base_stat}"
     dtm_df.columns = [dtm_col]
 
-    buildings_with_data = buildings_with_data.reset_index(drop=True)
-    buildings_with_data = pd.concat([buildings_with_data, dem_df, dtm_df], axis=1)
-
-    buildings_with_data["base"] = buildings_with_data[dtm_col]
-    buildings_with_data["height"] = buildings_with_data[dem_col] - buildings_with_data["base"]
-    buildings_with_data = buildings_with_data.drop(columns=[dem_col, dtm_col])
-
-    if buildings_with_data.crs != original_crs:
-        buildings_with_data = buildings_with_data.to_crs(original_crs)
+    buildings_with_data = buildings_gdf[reached].copy()
+    base = pd.to_numeric(dtm_df[dtm_col], errors="coerce").to_numpy(dtype=float)
+    top = pd.to_numeric(dem_df[dem_col], errors="coerce").to_numpy(dtype=float)
+    buildings_with_data["base"] = base
+    buildings_with_data["height"] = top - base
 
     if "buildingID" in buildings_with_data.columns:
         buildings_with_data.index = buildings_with_data.buildingID
@@ -299,40 +305,45 @@ def assign_height_from_dtm(
     """Sample a DTM raster to assign elevation to point nodes.
 
     The raster is the bare terrain (DTM): the value under each node goes to ``z_col``,
-    where the observers of the 3D sight lines stand. Values below ``min_valid_elev``
-    (nodata, sea, voids) become NaN, for the caller to fill.
+    where the observers of the 3D sight lines stand. A node off the raster, or on a cell with
+    nodata or a value below ``min_valid_elev`` (sea, voids), gets NaN, for the caller to fill.
 
     Requires the optional ``height`` extra: ``rasterio``.
     """
     rasterio, _ = _require_raster_deps()
 
     nodes_gdf_with_data = nodes_gdf.copy()
-    original_crs = nodes_gdf.crs
 
     with rasterio.open(dtm_path) as src:
         dtm_crs = src.crs
-        nodata = src.nodata
 
         if dtm_crs is None:
             raise ValueError("DTM has no CRS set.")
-        if nodes_gdf_with_data.crs != dtm_crs:
-            nodes_gdf_with_data = nodes_gdf_with_data.to_crs(dtm_crs)
-
-        if not all(geom.geom_type == "Point" for geom in nodes_gdf_with_data.geometry):
+        if not all(geom.geom_type == "Point" for geom in nodes_gdf.geometry):
             raise ValueError("All geometries in nodes_gdf must be Points.")
+        # Sampled at the nodes' positions in the DTM's CRS; the nodes keep their own geometry.
+        points = nodes_gdf.geometry
+        if points.crs != dtm_crs:
+            points = points.to_crs(dtm_crs)
 
-        coords = [(geom.x, geom.y) for geom in nodes_gdf_with_data.geometry]
-        sampled = list(src.sample(coords))
-        elev = np.array([vals[0] if len(vals) > 0 else np.nan for vals in sampled], dtype=float)
+        xs = points.x.to_numpy()
+        ys = points.y.to_numpy()
+        # A node off the raster has no elevation: rasterio would give it the nodata value, or 0
+        # when the raster declares none.
+        inverse = ~src.transform
+        cols = np.floor(inverse.a * xs + inverse.b * ys + inverse.c)
+        rows = np.floor(inverse.d * xs + inverse.e * ys + inverse.f)
+        on_raster = (rows >= 0) & (rows < src.height) & (cols >= 0) & (cols < src.width)
+        elev = np.full(len(xs), np.nan)
+        if on_raster.any():
+            sampled = src.sample(list(zip(xs[on_raster], ys[on_raster], strict=True)))
+            elev[on_raster] = [vals[0] for vals in sampled]
 
-        if nodata is not None:
-            elev[elev == nodata] = np.nan
+        if src.nodata is not None:
+            elev[elev == src.nodata] = np.nan
         elev[elev < min_valid_elev] = np.nan
 
-        nodes_gdf_with_data[z_col] = elev
-
-    if nodes_gdf_with_data.crs != original_crs:
-        nodes_gdf_with_data = nodes_gdf_with_data.to_crs(original_crs)
+    nodes_gdf_with_data[z_col] = elev
 
     return nodes_gdf_with_data
 
