@@ -18,6 +18,7 @@ operation runs), so ``import cityImage`` stays light.
 
 from __future__ import annotations
 
+import math
 from math import sqrt
 from typing import Any
 
@@ -82,7 +83,9 @@ def _nx_to_igraph(
             edges.append((id_to_index[u], id_to_index[v]))
             weights.append(value)
 
-    ig_graph = ig.Graph(edges=edges, directed=nx_graph.is_directed())
+    # n: every node, those without an edge included (from edges alone igraph makes only as
+    # many vertices as the highest index an edge names).
+    ig_graph = ig.Graph(n=len(original_ids), edges=edges, directed=nx_graph.is_directed())
     if weight is not None:
         if zero_as is not None:
             weights = [zero_as if value == 0 else value for value in weights]
@@ -142,6 +145,9 @@ def calculate_centrality(
     attribute
         Required for ``measure="reach"``; node attribute to sum over reachable
         nodes.
+    measure
+        Closeness is computed over the nodes each node reaches, and is 0 for a node that
+        reaches none, with either backend.
     normalized
         For betweenness, divide as NetworkX does, whichever the backend: by ``(n-1)(n-2)``
         for a directed graph and by ``(n-1)(n-2)/2`` for an undirected one, ``n`` being the
@@ -185,7 +191,10 @@ def calculate_centrality(
             scale = _betweenness_scale(ig_graph.vcount(), nx_graph.is_directed())
             centrality_values = [value * scale for value in centrality_values]
     elif measure == "closeness":
-        centrality_values = ig_graph.closeness(weights=ig_weight)
+        # A node that reaches no other has closeness 0, as in NetworkX (igraph gives NaN).
+        centrality_values = [
+            0.0 if math.isnan(value) else value for value in ig_graph.closeness(weights=ig_weight)
+        ]
     elif measure == "straightness":
         centrality_values = straightness_centrality(
             ig_graph,

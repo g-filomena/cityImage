@@ -34,7 +34,10 @@ def _best_partition(
     from its nodes to community numbers, the largest community first.
 
     Louvain visits nodes in random order, so the partition is fixed by ``random_state``;
-    ``None`` draws a different one on each call. ``resolution`` (Reichardt & Bornholdt's
+    ``None`` draws a different one on each call. The nodes are first put in order of position
+    (see ``_canonical_graph``), so the partition, and the numbering of the communities (the
+    largest first, then the one with the lowest-ranked node), do not depend on the order of the
+    rows or on their IDs. ``resolution`` (Reichardt & Bornholdt's
     gamma) sets the scale of the communities: below 1 fewer and larger, above 1 more and
     smaller.
 
@@ -52,14 +55,61 @@ def _best_partition(
                 f"available: {sorted(map(str, available))} (or weight=None for topology alone)"
             )
 
+    graph, rank = _canonical_graph(graph)
     communities = nx.community.louvain_communities(
         graph,
         weight=None if weight == "topo" else weight,
         resolution=resolution,
         seed=random_state,
     )
-    communities = sorted(communities, key=lambda community: (-len(community), min(community)))
+    communities = sorted(
+        communities, key=lambda community: (-len(community), min(rank[n] for n in community))
+    )
     return {node: number for number, community in enumerate(communities) for node in community}
+
+
+def _canonical_graph(graph: Any) -> tuple[Any, dict[Any, int]]:
+    """A copy of ``graph`` whose nodes, and each node's neighbours, come in order of position,
+    and each node's rank in that order.
+
+    Louvain visits the nodes in an order drawn from the seed and their neighbours in the graph's
+    order, so the same network handed over with its rows in another order would otherwise give
+    other districts. A node's position is its ``x``/``y`` (a dual node's are its street's
+    centroid), else its geometry's centroid; ties, and nodes without either, go by ``length``,
+    then by the node's name.
+    """
+    import math
+
+    def key(node):
+        data = graph.nodes[node]
+        x, y = data.get("x"), data.get("y")
+        if (x is None or y is None) and data.get("geometry") is not None:
+            centroid = data["geometry"].centroid
+            x, y = centroid.x, centroid.y
+        located = x is not None and y is not None and not (math.isnan(x) or math.isnan(y))
+        length = data.get("length")
+        length = round(float(length), 6) if length is not None and not pd.isna(length) else 0.0
+        if not located:
+            return (1, 0.0, 0.0, length, str(node))
+        return (0, round(float(x), 6), round(float(y), 6), length, str(node))
+
+    order = sorted(graph.nodes, key=key)
+    rank = {node: k for k, node in enumerate(order)}
+    canonical = graph.__class__()
+    canonical.graph.update(graph.graph)
+    canonical.add_nodes_from((node, graph.nodes[node]) for node in order)
+    edges: list[tuple[Any, ...]]
+    if graph.is_multigraph():
+        edges = [(u, v, k, d) for u, v, k, d in graph.edges(keys=True, data=True)]
+    else:
+        edges = [(u, v, d) for u, v, d in graph.edges(data=True)]
+
+    def edge_key(edge):
+        a, b = rank[edge[0]], rank[edge[1]]
+        return (a, b) if graph.is_directed() else (min(a, b), max(a, b))
+
+    canonical.add_edges_from(sorted(edges, key=edge_key))
+    return canonical, rank
 
 
 def _is_true(value: Any) -> bool:
@@ -281,34 +331,29 @@ def district_to_nodes_from_edges(
     edges_gdf: gpd.GeoDataFrame,
     column: str,
 ) -> gpd.GeoDataFrame:
-    """Assign edge-based district IDs to nodes using nearest street segment."""
+    """Assign edge-based district IDs to nodes: each node takes the district of its nearest
+    street that has one (streets left out of the partition, such as those crossing a barrier,
+    are skipped). Where several such streets are as near, as at a junction of streets of
+    different districts, the node takes the district most of them belong to, then the lowest.
+    """
     nodes_gdf = nodes_gdf.copy()
-    sindex = edges_gdf.sindex
-
-    nodes_gdf[column] = nodes_gdf.apply(
-        lambda row: _assign_district_to_node(row["geometry"], edges_gdf, sindex, column),
-        axis=1,
-    )
-    nodes_gdf[column] = nodes_gdf[column].astype(int)
+    streets = edges_gdf[edges_gdf[column].notna()]
+    if streets.empty:
+        raise ValueError(f"No street has a district in {column!r} to assign to the nodes")
+    nodes_gdf[column] = _nearest_district(nodes_gdf.geometry, streets, column)
     return nodes_gdf
 
 
-def _assign_district_to_node(
-    node_geometry: Any,
-    edges_gdf: gpd.GeoDataFrame,
-    sindex: Any,
-    column: str,
-) -> int:
-    """Assign one node to the district of its nearest edge."""
-    search_area = node_geometry.buffer(100)
-    possible_matches_index = list(sindex.intersection(search_area.bounds))
-    possible_matches = edges_gdf.iloc[possible_matches_index].copy()
-    if possible_matches.empty:
-        # No edge within 100 m: the nearest one is further away, so search them all rather than
-        # fail on an empty candidate set.
-        possible_matches = edges_gdf
-    _, nearest_index = _min_distance_geometry_gdf(node_geometry, possible_matches)
-    return int(edges_gdf.loc[nearest_index][column])
+def _nearest_district(points: gpd.GeoSeries, gdf: gpd.GeoDataFrame, column: str) -> np.ndarray:
+    """For each point, the district (``column``) of the nearest row of ``gdf``: of several as
+    near, the district most of them have, then the lowest."""
+    point_pos, row_pos = gdf.sindex.nearest(points, return_all=True)
+    districts = gdf[column].to_numpy()[row_pos]
+    found = pd.DataFrame({"point": point_pos, "district": districts})
+    counts = found.groupby(["point", "district"]).size().rename("n").reset_index()
+    counts = counts.sort_values(["point", "n", "district"], ascending=[True, False, True])
+    chosen = counts.drop_duplicates("point").set_index("point")["district"]
+    return chosen.reindex(range(len(points))).to_numpy().astype(int)
 
 
 def districts_to_edges_from_nodes(
@@ -346,25 +391,14 @@ def district_to_nodes_from_polygons(
     partitions_gdf: gpd.GeoDataFrame,
     column: str,
 ) -> gpd.GeoDataFrame:
-    """Assign polygon-based district IDs to nodes using nearest polygon."""
+    """Assign polygon-based district IDs to nodes: each node takes the district of the polygon it
+    lies in, or else of the nearest. In several polygons, or as near to several, it takes the
+    district most of them belong to, then the lowest."""
     nodes_gdf = nodes_gdf.copy()
-    nodes_gdf[column] = nodes_gdf.apply(
-        lambda row: _assign_district_to_node_from_polygons(row["geometry"], partitions_gdf, column),
-        axis=1,
-    )
-    nodes_gdf[column] = nodes_gdf[column].astype(int)
-
+    if partitions_gdf.empty:
+        raise ValueError("Cannot assign districts from an empty GeoDataFrame of polygons")
+    nodes_gdf[column] = _nearest_district(nodes_gdf.geometry, partitions_gdf, column)
     return nodes_gdf
-
-
-def _assign_district_to_node_from_polygons(
-    node_geometry: Any,
-    partitions_gdf: gpd.GeoDataFrame,
-    column: str,
-) -> int:
-    """Assign one node to the nearest district polygon."""
-    _, nearest_index = _min_distance_geometry_gdf(node_geometry, partitions_gdf)
-    return int(partitions_gdf.loc[nearest_index][column])
 
 
 def amend_nodes_membership(
@@ -505,8 +539,9 @@ def _amend_node_membership(
     nodes_gdf: gpd.GeoDataFrame,
     column: str,
 ) -> int:
-    """The district an invalid node joins: the one most of its neighbours belong to, the nearest
-    of the two when two tie, ``INVALID_DISTRICT`` when no neighbour has a valid one."""
+    """The district an invalid node joins: the one most of its neighbours belong to; of districts
+    as many belong to, that of the nearest of those neighbours, then the lowest;
+    ``INVALID_DISTRICT`` when no neighbour has a valid one."""
     positions = nodes_gdf.index.get_indexer(pd.unique(np.asarray(neighbours)))
     tmp_nodes = nodes_gdf.iloc[np.sort(positions[positions >= 0])]
     tmp_nodes = tmp_nodes[tmp_nodes[column] != INVALID_DISTRICT]
@@ -514,17 +549,17 @@ def _amend_node_membership(
     if tmp_nodes.empty:
         return INVALID_DISTRICT
 
-    districts_sorted = tmp_nodes[column].value_counts(sort=True, ascending=False)
-    if len(districts_sorted) == 1:
-        return int(districts_sorted.idxmax())
+    counts = tmp_nodes[column].value_counts()
+    tied = counts[counts == counts.max()].index
+    if len(tied) == 1:
+        return int(tied[0])
 
-    if districts_sorted.iloc[0] > districts_sorted.iloc[1]:
-        return int(districts_sorted.idxmax())
-
-    candidate_districts = list(districts_sorted.iloc[0:2].index)
-    tmp_nodes = tmp_nodes[tmp_nodes[column].isin(candidate_districts)]
-    _, closest_index = _min_distance_geometry_gdf(nodes_gdf.loc[node_id].geometry, tmp_nodes)
-    return int(tmp_nodes.loc[closest_index][column])
+    # Of the districts as many neighbours belong to, the nearest neighbour's; at the same
+    # distance, the lowest district.
+    candidates = tmp_nodes[tmp_nodes[column].isin(tied)]
+    distance = candidates.geometry.distance(nodes_gdf.loc[node_id].geometry).to_numpy()
+    nearest = candidates[column].to_numpy()[np.isclose(distance, distance.min())]
+    return int(nearest.min())
 
 
 def _check_disconnected_districts(
@@ -537,7 +572,7 @@ def _check_disconnected_districts(
 
     A district of fewer than ``min_size`` nodes is invalid. Otherwise only its largest part
     connected by its own streets (both ends in the district) keeps it; the other nodes are
-    invalid. Of two largest parts, the one whose first node comes first in ``nodes_gdf`` stays.
+    invalid. Of two largest parts, the one with the lowest point (smallest x, then y) stays.
     One graph holds the streets inside every district, so its connected components are the
     districts' parts.
     """
@@ -566,16 +601,18 @@ def _check_disconnected_districts(
     graph.add_nodes_from(district_of.index)
     graph.add_edges_from(zip(u[inside], v[inside], strict=True))
 
-    # Components come in the order of their first node, so the first largest of a district is
-    # the one whose first node comes first.
-    best: dict[Any, tuple[int, int]] = {}
+    # Of a district's largest parts, the one with the lowest point (smallest x, then y) stays,
+    # whatever the order of the rows.
+    point = {node: (p.x, p.y) for node, p in zip(node_ids, nodes_gdf.geometry, strict=True)}
+    best: dict[Any, tuple[int, tuple[int, tuple[float, float]]]] = {}
     component_of: dict[Any, int] = {}
     for number, component in enumerate(nx.connected_components(graph)):
         district = district_of[next(iter(component))]
         for node in component:
             component_of[node] = number
-        if district not in best or len(component) > best[district][1]:
-            best[district] = (number, len(component))
+        rank = (-len(component), min(point[node] for node in component))
+        if district not in best or rank < best[district][1]:
+            best[district] = (number, rank)
 
     keep = {number for number, _ in best.values()}
     component = pd.Series(node_ids).map(component_of)
