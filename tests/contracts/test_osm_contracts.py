@@ -49,7 +49,7 @@ def osm_graphs(draw):
             st.tuples(st.integers(0, 6), st.integers(0, 6)), min_size=n, max_size=n, unique=True
         )
     )
-    graph = nx.MultiDiGraph(crs="EPSG:4326")
+    graph = nx.MultiDiGraph(crs="EPSG:4326", simplified=True)  # as OSMnx marks a simplified graph
     osm_ids = [1000 + 37 * k for k in range(n)]
     for osm_id, (i, j) in zip(osm_ids, cells, strict=True):
         x, y = _lonlat(i, j)
