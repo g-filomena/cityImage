@@ -24,6 +24,8 @@ import numpy as np
 import pandas as pd
 from shapely.ops import polygonize_full, unary_union
 
+from .street_network import network_aware
+
 INVALID_DISTRICT = 999999
 
 
@@ -326,6 +328,7 @@ def polygonise_partitions(
     )
 
 
+@network_aware("nodes")
 def district_to_nodes_from_edges(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -356,6 +359,7 @@ def _nearest_district(points: gpd.GeoSeries, gdf: gpd.GeoDataFrame, column: str)
     return chosen.reindex(range(len(points))).to_numpy().astype(int)
 
 
+@network_aware("edges")
 def districts_to_edges_from_nodes(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -401,6 +405,7 @@ def district_to_nodes_from_polygons(
     return nodes_gdf
 
 
+@network_aware("nodes")
 def amend_nodes_membership(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -621,6 +626,7 @@ def _check_disconnected_districts(
     return nodes_gdf
 
 
+@network_aware("nodes")
 def find_gateways(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,

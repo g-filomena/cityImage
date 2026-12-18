@@ -32,6 +32,7 @@ from .angles import _round_coord as _coord_key
 from .data_utils import convert_numeric_columns
 from .geometry import center_line
 from .graph import _is_missing_scalar, _oneway_flags, graph_fromGDF, nodes_degree
+from .street_network import network_aware
 
 
 # -----------------------------------------------------------------------------
@@ -62,6 +63,7 @@ def _index_as_given(step):
     return wrapper
 
 
+@network_aware("network")
 @_index_as_given
 def fix_network_topology(nodes_gdf, edges_gdf):
     """
@@ -109,6 +111,7 @@ def fix_network_topology(nodes_gdf, edges_gdf):
     return _split_edges(nodes_gdf, edges_gdf, split_keys)
 
 
+@network_aware("network")
 @_index_as_given
 def fix_fake_self_loops(nodes_gdf, edges_gdf):
     """
@@ -317,6 +320,7 @@ def _keep_dtypes(gdf, original):
     return gdf
 
 
+@network_aware("network")
 @_index_as_given
 def remove_disconnected_islands(nodes_gdf, edges_gdf):
     """
@@ -376,6 +380,7 @@ def _largest_component(graph, nodes_gdf, edges_gdf):
 # -----------------------------------------------------------------------------
 # Network cleaning
 # -----------------------------------------------------------------------------
+@network_aware("network")
 def clean_network(
     nodes_gdf,
     edges_gdf,
@@ -676,6 +681,7 @@ def _are_edges_simplified(edges_gdf, preserve_direction, same_vertexes_tolerance
     return not _same_streets(edges_gdf, same_vertexes_tolerance)
 
 
+@network_aware("network")
 @_index_as_given
 def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     """
@@ -737,6 +743,7 @@ def _ends_on_nodes(nodes_gdf, edges_gdf):
     return gpd.GeoSeries(lines, index=edges_gdf.index, crs=edges_gdf.crs)
 
 
+@network_aware("network")
 @_index_as_given
 def simplify_graph(
     nodes_gdf,
@@ -933,6 +940,7 @@ def _merge_attributes(edges_gdf, original, merged):
     return edges_gdf
 
 
+@network_aware("network")
 @_index_as_given
 def fix_dead_ends(nodes_gdf, edges_gdf, nodes_to_keep_regardless=None):
     """
@@ -1006,6 +1014,7 @@ def _drop_unused_nodes(nodes_gdf, edges_gdf):
     return nodes_gdf[nodes_gdf["nodeID"].isin(used)].copy()
 
 
+@network_aware("network")
 @_index_as_given
 def clean_same_vertexes_edges(
     nodes_gdf, edges_gdf, preserve_direction=False, same_vertexes_tolerance=5.0
@@ -1165,6 +1174,7 @@ def _pair_codes(edges_gdf, preserve_direction):
     )
 
 
+@network_aware("network")
 @_index_as_given
 def clean_duplicate_edges(
     nodes_gdf,
@@ -1222,6 +1232,7 @@ def clean_duplicate_edges(
     return _drop_unused_nodes(nodes_gdf, edges_gdf), edges_gdf
 
 
+@network_aware("edges")
 def correct_edge_geometries(nodes_gdf, edges_gdf):
     """
     Move each edge's first and last vertex onto its ``u`` and ``v`` nodes' points.
@@ -1284,6 +1295,7 @@ def _clusters_within_tolerance(nodes_gdf, tolerance):
     return labels
 
 
+@network_aware("network", consolidate_edges_too=True)
 def consolidate_nodes(
     nodes_gdf,
     edges_gdf,

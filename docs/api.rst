@@ -68,6 +68,19 @@ file IO to GeoPandas and OSMnx.
    barriers_from_osm
    network_from_lines
 
+Street networks
+---------------
+
+``StreetNetwork`` holds a network's nodes and edges and refuses, when it is
+made, a pair that does not form a network. Every function that takes
+``(nodes_gdf, edges_gdf)`` takes a ``StreetNetwork`` too, and then answers with
+one.
+
+.. autosummary::
+   :toctree: api/
+
+   StreetNetwork
+
 Buildings
 ---------
 

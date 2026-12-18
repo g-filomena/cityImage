@@ -60,6 +60,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "SchemaError": "schema",
     "SchemaReport": "schema",
     "Settings": "angles",
+    "StreetNetwork": "street_network",
     "TOURISM_GROUPS": "landuse",
     "UNCLASSIFIED": "landuse",
     "along_water": "barriers",

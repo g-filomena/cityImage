@@ -32,6 +32,25 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - CI: a `minimum-deps` job installs every direct dependency at the lowest version
   `pyproject.toml` allows (`uv --resolution lowest-direct`, Python 3.10) and runs the tests.
 
+- `StreetNetwork`: a street network's nodes and edges, checked when it is made. It refuses
+  (`SchemaError`) a pair that is not a network: missing, repeated or non-integer IDs, a `u` or
+  `v` that is not a node, an edge that does not start and end exactly on its nodes' points,
+  geometries other than Points and LineStrings, frames without a CRS or in different ones. It
+  keeps copies indexed by ID, with `x`/`y` and `length` taken from the geometry, so a GeoPackage
+  reload needs no `set_index`. `is_clean()` / `clean_problems()` tell whether no two nodes share
+  a point, no edge has zero length and every node has an edge; `clean_network` always returns a
+  clean one. `from_lines`, `from_osm`, `from_file` and `to_file` make and write one; unpacking
+  gives the two frames (`nodes, edges = network`).
+
+- The network functions take a `StreetNetwork` in place of `(nodes_gdf, edges_gdf)` and then
+  answer with a `StreetNetwork`: the cleaning steps (`clean_network`, `simplify_graph`,
+  `fix_network_topology`, `fix_fake_self_loops`, `clean_duplicate_nodes`, `clean_duplicate_edges`,
+  `clean_same_vertexes_edges`, `fix_dead_ends`, `remove_disconnected_islands`,
+  `correct_edge_geometries`, `consolidate_nodes`, which then consolidates the edges too) and the
+  district steps (`district_to_nodes_from_edges`, `districts_to_edges_from_nodes`,
+  `amend_nodes_membership`, `find_gateways`). `graph_fromGDF`, `multiGraph_fromGDF` and
+  `dual_gdf` take one too and answer as for the pair. Calls with the pair are unchanged.
+
 ### Changed
 
 - **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the

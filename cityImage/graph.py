@@ -25,6 +25,7 @@ from shapely.geometry import LineString
 
 from .angles import _round_coord as _coord_key
 from .angles import angle_line_geometries
+from .street_network import network_aware
 
 
 def _is_missing_scalar(value: Any) -> bool:
@@ -72,6 +73,7 @@ def _edge_attributes(row: pd.Series, exclude: set[str]) -> dict[str, Any]:
     }
 
 
+@network_aware("other")
 def graph_fromGDF(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -113,6 +115,7 @@ def graph_fromGDF(
     return graph
 
 
+@network_aware("other")
 def multiGraph_fromGDF(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
@@ -242,6 +245,7 @@ def _dual_angle(line_a: LineString, line_b: LineString) -> float:
     return sum(angles) / len(angles)
 
 
+@network_aware("other")
 def dual_gdf(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
