@@ -251,6 +251,9 @@ def _network_from_osmnx_graph(
 
     nodes_gdf = nodes_gdf.drop(["highway", "ref"], axis=1, errors="ignore")
     edges_gdf = edges_gdf.reset_index()
+    # the length of the projected geometry, as everywhere else in cityImage (OSMnx's own
+    # ``length`` is metres along the ground, measured before projecting)
+    edges_gdf["length"] = edges_gdf.geometry.length
     nodes_gdf["nodeID"] = nodes_gdf.index
     nodes_gdf, edges_gdf = reset_index_graph_gdfs(nodes_gdf, edges_gdf, nodeID="nodeID")
 
@@ -304,9 +307,9 @@ def network_from_osm(
     schema and keeps the selected metadata. ``network_type="walk"`` (or ``"foot"``,
     ``"pedestrian"``) downloads with :data:`WALK_FILTER`, both directions walkable.
 
-    The edges' ``length`` is OSMnx's: metres along the ground, whatever the CRS. Elsewhere in
-    cityImage, ``clean_network`` included, ``length`` is the length of the geometry in the CRS
-    units; the two differ slightly in a UTM CRS, and much in Web Mercator (EPSG:3857).
+    The edges' ``length`` is the length of their geometry in the CRS units, as everywhere else in
+    cityImage, not OSMnx's (metres along the ground): the two differ slightly in a UTM CRS, and
+    much in Web Mercator (EPSG:3857).
     """
     crs = _normalise_crs(crs)
     _validate_download_method(download_method)

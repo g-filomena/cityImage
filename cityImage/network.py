@@ -8,6 +8,8 @@ have a line GeoDataFrame and need cityImage-style ``nodes_gdf``/``edges_gdf``.
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -19,24 +21,117 @@ from shapely.geometry import LineString, Point
 from .angles import _round_coord as _coord_key
 from .geometry import fix_multiparts_LineString_gdf
 
+# OSM road types from the most important to the least; a type not listed comes after them all.
+_HIGHWAY_ORDER = (
+    "motorway",
+    "trunk",
+    "primary",
+    "secondary",
+    "tertiary",
+    "unclassified",
+    "residential",
+    "living_street",
+    "motorway_link",
+    "trunk_link",
+    "primary_link",
+    "secondary_link",
+    "tertiary_link",
+    "service",
+    "track",
+    "pedestrian",
+    "footway",
+    "bridleway",
+    "cycleway",
+    "corridor",
+    "path",
+    "steps",
+)
+_HIGHWAY_RANK = {value: rank for rank, value in enumerate(_HIGHWAY_ORDER)}
+
+
+def _most_important_highway(values: list[Any]) -> Any:
+    """The most important of the road types of an edge merged by OSMnx (``_HIGHWAY_ORDER``),
+    whatever their order; types not listed come last, among them the first by name."""
+    known = [value for value in values if not pd.isna(value)]
+    if not known:
+        return np.nan
+    return min(known, key=lambda value: (_HIGHWAY_RANK.get(value, len(_HIGHWAY_ORDER)), str(value)))
+
+
+def _leading_number(value: Any) -> float | None:
+    """The number a tag value starts with (``"30 mph"`` -> 30.0), or None."""
+    match = re.match(r"\s*(\d+(?:\.\d+)?)", str(value))
+    return float(match.group(1)) if match else None
+
+
+def _all_values(values: list[Any]) -> Any:
+    """The values of an edge merged by OSMnx as one text, separated by ``"; "`` (OSM's way of
+    giving several values), whatever their order: those starting with a number by that number
+    (``"5; 30; 50"``), then the others in alphabetical order."""
+
+    def order(value: str) -> tuple[float, str]:
+        number = _leading_number(value)
+        return (math.inf if number is None else number, value)
+
+    texts = sorted({str(value) for value in values if not pd.isna(value)}, key=order)
+    return "; ".join(texts) if texts else np.nan
+
+
+def _largest(values: list[Any]) -> Any:
+    """The largest of an edge's values by the number each starts with (``"10"`` over ``"2"``);
+    values without a number only when no value has one."""
+    known = [value for value in values if not pd.isna(value)]
+    if not known:
+        return np.nan
+    numbered = [value for value in known if _leading_number(value) is not None]
+    if not numbered:
+        return max(known, key=str)
+    return max(numbered, key=lambda value: (_leading_number(value), str(value)))
+
 
 def _resolve_list_edges_gdf(edges_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Resolve list-valued edge attributes commonly returned by OSMnx."""
+    """Resolve list-valued edge attributes commonly returned by OSMnx.
+
+    An edge OSMnx merged from ways with different tags has a list of them; each is resolved
+    whatever the edge's direction. ``highway`` takes the most important road type
+    (``_HIGHWAY_ORDER``); ``lanes`` the largest number; ``bridge``/``tunnel`` become 1 when
+    tagged with any value but ``no`` (``_tagged``; one value in a list is enough), 0 otherwise;
+    ``name``, ``maxspeed``, ``lit`` and ``surface`` all their values as one
+    text separated by ``"; "`` (``_all_values``); ``oneway`` the first value (OSMnx never merges
+    one-way and two-way ways, so the values are the same).
+    """
     edges_gdf = edges_gdf.copy()
 
-    for column in ["highway", "name", "oneway"]:
+    if "highway" in edges_gdf.columns:
+        edges_gdf["highway"] = [
+            _most_important_highway(x) if isinstance(x, list) else x for x in edges_gdf["highway"]
+        ]
+    for column in ["name", "maxspeed", "lit", "surface"]:
         if column in edges_gdf.columns:
-            edges_gdf[column] = [x[0] if isinstance(x, list) else x for x in edges_gdf[column]]
+            edges_gdf[column] = [
+                _all_values(x) if isinstance(x, list) else x for x in edges_gdf[column]
+            ]
+    if "oneway" in edges_gdf.columns:
+        edges_gdf["oneway"] = [x[0] if isinstance(x, list) else x for x in edges_gdf["oneway"]]
 
-    for column in ["lanes", "bridge", "tunnel"]:
+    if "lanes" in edges_gdf.columns:
+        edges_gdf["lanes"] = [_largest(x) if isinstance(x, list) else x for x in edges_gdf["lanes"]]
+    for column in ["bridge", "tunnel"]:
         if column in edges_gdf.columns:
-            edges_gdf[column] = [max(x) if isinstance(x, list) else x for x in edges_gdf[column]]
-            if column in {"bridge", "tunnel"}:
-                edges_gdf[column] = edges_gdf[column].apply(
-                    lambda x: 0 if pd.isna(x) or x is False else 1
-                )
+            edges_gdf[column] = [int(_tagged(x)) for x in edges_gdf[column]]
 
     return edges_gdf
+
+
+def _tagged(value: Any) -> bool:
+    """Whether a ``bridge``/``tunnel`` value marks one: any value but a missing one, ``no``,
+    ``0`` or False (``yes``, ``viaduct``, ``building_passage`` ...); a list when any of its values
+    does."""
+    if isinstance(value, list | tuple | set):
+        return any(_tagged(item) for item in value)
+    if value is None or value is False or (not isinstance(value, str) and pd.isna(value)):
+        return False
+    return str(value).strip().lower() not in {"no", "0", "false", ""}
 
 
 def network_from_lines(

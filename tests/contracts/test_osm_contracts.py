@@ -3,9 +3,11 @@
 - ``network_from_osm``: from any simplified OSMnx graph (two-way and one-way streets, parallel
   streets, loop streets, list-valued tags from simplification, edges with and without a geometry,
   nodes off the network) a valid cityImage network (see ``invariants.assert_valid_network``) in
-  the CRS asked for, or the local UTM one, but for ``length``, which is OSMnx's (metres along the
-  ground); every edge of the graph is one edge, with its
-  ``u``/``v`` the nodes of its OSM ends; list tags come out as single values; nothing from the
+  the CRS asked for, or the local UTM one, ``length`` included (the projected geometry's, not
+  OSMnx's metres along the ground); every edge of the graph is one edge, with its
+  ``u``/``v`` the nodes of its OSM ends; list tags come out as single values, ``highway`` the
+  most important type of the list and ``name`` all the names in alphabetical order, whatever the
+  order of the list; nothing from the
   graph is modified.
 - ``buildings_from_osm``: from any feature frame (polygons with points and lines among them,
   MultiPolygons, the same id on a node and a way, heights as text, no feature at all) the
@@ -71,8 +73,14 @@ def osm_graphs(draw):
         else:
             mx, my = (xa + xb) / 2 + bend * DEG, (ya + yb) / 2 - bend * DEG
             coords = [(xa, ya), (mx, my), (xb, yb)]
-        highway = draw(st.sampled_from(["residential", "primary", ["primary", "secondary"]]))
-        name = draw(st.sampled_from([None, f"Via {s}", [f"Via {s}", "Corso"]]))
+        highway = draw(
+            st.sampled_from(
+                ["residential", "primary", ["primary", "secondary"], ["secondary", "primary"]]
+            )
+        )
+        name = draw(
+            st.sampled_from([None, f"Via {s}", [f"Via {s}", "Corso"], ["Corso", f"Via {s}"]])
+        )
         oneway = draw(st.booleans())
         attrs = {
             "osmid": 5000 + s,
@@ -112,11 +120,7 @@ def test_network_from_osm(graph, crs, monkeypatch):
     expected_crs = (
         crs or ox.projection.project_gdf(gpd.GeoDataFrame(geometry=[Point(LON, LAT)], crs=4326)).crs
     )
-    # ``length`` is OSMnx's, metres along the ground, not the geometry's length in the CRS
-    inv.assert_valid_network(nodes, edges.drop(columns="length"), expected_crs)
-    assert sorted(edges["length"]) == pytest.approx(
-        sorted(d["length"] for _, _, d in graph.edges(data=True))
-    )
+    inv.assert_valid_network(nodes, edges, expected_crs)  # length: the geometry's, in the CRS
 
     # every OSM edge is one edge, between the nodes at its OSM ends
     osm_of = dict(zip(nodes["nodeID"], nodes.geometry, strict=True))
@@ -139,6 +143,12 @@ def test_network_from_osm(graph, crs, monkeypatch):
     for column in ("highway", "name"):
         if column in edges.columns:
             assert not edges[column].map(lambda v: isinstance(v, list | tuple | set)).any(), column
+    # a merged edge's road type is its most important one, in either order of the list
+    assert "highway" in edges.columns and set(edges["highway"]) <= {"residential", "primary"}
+    # and its name all the names, in alphabetical order
+    names = edges["name"].dropna() if "name" in edges.columns else []  # no street named, no column
+    merged = [name for name in names if "; " in name]
+    assert all(name.startswith("Corso; Via ") for name in merged), merged
 
 
 # --- buildings ------------------------------------------------------------------------------

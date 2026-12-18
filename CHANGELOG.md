@@ -180,6 +180,22 @@ against oracles written independently. It found the following.
   points repeated or a rounding error from a vertex: it cut pieces of almost no length there.
 - **⚠ behaviour** Angles between segments are computed with `atan2` instead of `acos`: exact for
   collinear segments (`acos` gave up to 1e-6 degrees, and so non-zero turns on straight streets).
+- **⚠ behaviour** `network_from_osm` gives the edges the `length` of their projected geometry, in
+  the CRS units, as every other function does; it kept OSMnx's (metres along the ground, measured
+  before projecting), so `clean_network` changed the length of streets it did not touch (by less
+  than 0.1% in a UTM CRS, much more in Web Mercator).
+- **⚠ behaviour** `network_from_osm`: an edge OSMnx merged from ways of different road types
+  takes the most important of them as its `highway` (motorway, trunk, primary, secondary,
+  tertiary, unclassified, residential, living_street, the `_link`s, service, track, pedestrian,
+  footway, bridleway, cycleway, corridor, path, steps; other types after these); it took the first
+  of the list, which depends on the edge's direction, so the same street could be `path` or
+  `steps`, `trunk` or `trunk_link`. Its `name` is all the names, in alphabetical order and
+  separated by `"; "` as in OSM (`"Bertoldstraße; Stühlingerbrücke"`); it was the first of them.
+  `maxspeed`, `lit` and `surface` are likewise all their values, as text (`"30; 50"`, numbers in
+  order); they stayed lists, in the order of the edge's direction. `lanes` is the largest number
+  of the list; it was the largest as text (`"2"` over `"10"`). `bridge` and `tunnel` are 0 for
+  `no` (and `0`, False), as for the barriers; any value counted as one. Found comparing 3.1.0
+  and 3.2.0 on Freiburg, Sarajevo and Boston.
 
 *Centrality and districts*
 
@@ -251,8 +267,6 @@ against oracles written independently. It found the following.
 
 ### Documentation
 
-- `network_from_osm`: the edges' `length` is OSMnx's, metres along the ground, whatever the CRS;
-  elsewhere, `clean_network` included, `length` is the length of the geometry in the CRS units.
 - *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public
   Overpass servers without being banned, and how to point cityImage at an Overpass instance of
   one's own.
