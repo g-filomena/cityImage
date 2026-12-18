@@ -125,6 +125,9 @@ def test_district_polygons(image):
     assert districts.crs == cat.CRS
     assert districts.geometry.is_valid.all() and not districts.geometry.is_empty.any()
     assert districts["district"].is_unique
+    # cut to the study area, the hull of the nodes
+    study_area = image.nodes.geometry.union_all().convex_hull
+    assert (districts.geometry.difference(study_area).area < 1e-6 * study_area.area).all()
 
 
 def test_every_building_comes_back(image):

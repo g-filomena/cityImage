@@ -26,9 +26,16 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   district of streets covered it (Boston Common was a hole in the districts). The other
   districts are cut along the parks' outlines, and the nodes within a park take its district.
   The parks are those of the barriers, downloaded (over the district area) or given as for
-  `district_barriers`. Off by default.
+  `district_barriers`. A park's district is, as every district, its part within the study area,
+  kept when at least `parks_min_area` or when nodes are in it. Off by default.
 
 ### Changed
+
+- **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the
+  hull of the nodes). The partition still runs on the wider district network (`district_place`,
+  or the study area and `district_margin`); the polygons were returned whole, so a district
+  reached by a few nodes of the study area could stretch the image for kilometres beyond it (in
+  Boston, 2 km over the Charles).
 
 - `along_water`, `along_within_parks`, `assign_structuring_barriers` and `barriers_along` test
   every street against the barriers at once, through the spatial index, instead of one street at

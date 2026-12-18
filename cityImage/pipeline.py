@@ -11,7 +11,8 @@ existing cityImage function, so the pipeline adds no method of its own:
 - **districts**: modularity partitions of the dual graph of the drive network of the city the
   study area belongs to (``district_place``), or of the study area and a margin, without its
   motorways, weighted by angle (``identify_regions``), as the blocks their streets close
-  (``polygonise_partitions(blocks=True)``) and on the street nodes, with their gateways
+  (``polygonise_partitions(blocks=True)``), cut to the study area, and on the street nodes,
+  with their gateways
   (``amend_nodes_membership``, ``find_gateways``);
 - **edges**: the barriers (``barriers_from_osm``), and the streets crossing them
   (``assign_structuring_barriers``);
@@ -111,12 +112,14 @@ class CityImageConfig:
         The area whose drive network the districts partition, as a query of
         ``network_from_osm``: the city or the metropolitan area the study area belongs to (e.g.
         ``"Greater London"`` for central London). The districts then form on the whole city,
-        and the study area takes those that reach it. The 2019 paper partitioned the network
+        and the study area takes those that reach it, each cut to the study area (the hull of
+        the nodes). The 2019 paper partitioned the network
         within 8 km of Boston City Hall for paths and nodes within 4 km. Without
         ``district_place``, the study area widened by ``district_margin``.
     district_margin
-        Without ``district_place``: metres added around the study area, so that the districts
-        along its edge are not cut by it (about the width of a district). A distance
+        Without ``district_place``: metres added around the study area, so that the partition
+        does not stop at its edge (about the width of a district); the districts returned are
+        still cut to the study area. A distance
         (``distance_from_point``, ``distance_from_address``) grows by it; a place or a polygon
         is buffered by it. ``0`` partitions the study area only.
     district_resolution
@@ -146,7 +149,10 @@ class CityImageConfig:
         downloaded or given as for ``district_barriers``) is a district of its own, with
         ``open_space`` True: a park has no blocks, so no district of streets covers it (Boston
         Common, say). The other districts are cut along the parks' outlines, and the nodes
-        within a park take its district. Off by default.
+        within a park take its district. A park's district is, as every district, its part
+        within the study area (the hull of the nodes), kept when at least ``parks_min_area`` or
+        when nodes are in it.
+        Off by default.
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
     include_primary_barriers, include_secondary_barriers, parks_min_area
@@ -620,7 +626,9 @@ def _districts(
 
     With ``open_spaces`` (park polygons, from ``_open_spaces``), each is a district of its own
     with ``open_space`` True: the other districts are cut along them, and the nodes within one
-    take its district after the others are amended.
+    take its district after the others are amended. Every district is then cut to the study
+    area (the nodes' hull); an open space is kept if that part is at least ``parks_min_area``
+    or has nodes.
     """
     weight = config.district_weight
     column = f"p_{weight or 'topo'}"
@@ -694,12 +702,17 @@ def _districts(
     nodes = nodes.rename(columns={column: "district"})
     polygons = polygons.rename(columns={column: "district"})
     polygons["district"] = polygons["district"].astype(int)
-    # Districts whose nodes all joined a neighbour (too small, or cut off) are left out; an open
-    # space stays, with or without nodes, if it reaches the study area (the nodes' hull).
+    # Every district is its part within the study area (the nodes' hull): the partition runs on
+    # the wider district network, the image is of the study area. Districts whose nodes all
+    # joined a neighbour (too small, or cut off) are left out; an open space stays, with or
+    # without nodes, if its part is at least parks_min_area.
+    study_area = nodes.geometry.union_all().convex_hull
+    polygons = gpd.clip(polygons, study_area, keep_geom_type=True).sort_index()
     keep = polygons["district"].isin(nodes["district"])
     if "open_space" in polygons.columns:
-        study_area = nodes.geometry.union_all().convex_hull
-        keep |= polygons["open_space"].astype(bool) & polygons.intersects(study_area)
+        keep |= polygons["open_space"].astype(bool) & (
+            polygons.geometry.area >= config.parks_min_area
+        )
     polygons = polygons[keep]
     return nodes, polygons.reset_index(drop=True)
 
