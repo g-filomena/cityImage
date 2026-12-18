@@ -28,7 +28,7 @@ jobs:
             pip
             geopandas>=1.1.1
             shapely>=2.1
-            pyproj>=3.4
+            pyproj>=3.5
             numpy>=2.0
             pandas>=2.2.2
             networkx>=3.3

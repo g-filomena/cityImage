@@ -29,6 +29,9 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   `district_barriers`. A park's district is, as every district, its part within the study area,
   kept when at least `parks_min_area` or when nodes are in it. Off by default.
 
+- CI: a `minimum-deps` job installs every direct dependency at the lowest version
+  `pyproject.toml` allows (`uv --resolution lowest-direct`, Python 3.10) and runs the tests.
+
 ### Changed
 
 - **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the
@@ -59,6 +62,12 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   coastline, railways, parks) in one Overpass query instead of six. The features are split by
   kind as the separate queries returned them, so the barriers are the same. A full
   `image_of_the_city` run sends five queries instead of ten.
+
+- Minimum versions, the lowest that work with `numpy>=2.0` (found by the `minimum-deps` job):
+  `rasterio>=1.4` (`height`, `all`; 1.3 is built against numpy 1 and fails to import, and OSMnx,
+  which imports it when present, fails with it), `folium>=0.15` (`interactive`, `all`; 0.14 has
+  no `pane` for `GeoJson`), `matplotlib>=3.8.4` (`plot`, `all`; earlier 3.8 releases require
+  numpy 1) and `pyproj>=3.5` (what geopandas 1.1.1 already requires).
 
 ### Fixed
 
