@@ -134,7 +134,7 @@ oat = ci.landmark_weight_sensitivity(img.landmarks, method="one_at_a_time")
 oat.groupby("varied")[["spearman", "strong_kept"]].min()
 ```
 
-In Boston (1,774 buildings, no heights), with every weight changed at random by up to 20%:
+In Boston (1,773 buildings, no heights), with every weight changed at random by up to 20%:
 
 | | mean | min |
 |---|---|---|

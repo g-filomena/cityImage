@@ -1,12 +1,12 @@
 """Boston's districts at several Louvain resolutions, against the districts of Lynch's Boston.
 
-usage: python scripts/boston_district_resolution.py <output dir>
+usage: python scripts/boston_district_resolution.py <output dir> [variant ...]
 
 The districts of ``image_of_the_city`` for the study area of the gallery (1.5 km around the
 Common), on the drive network within 8 km of City Hall, at ``district_resolution`` 1, 1.5, 2 and
-3, in two variants: as the gallery draws them (no barriers), and bounded by the structuring
-barriers with the large parks as open-space districts (``district_barriers=True``,
-``open_space_districts=True``). For each run: the number of districts, those in the study area
+3, in four variants (``VARIANTS``; name some to run only those): as the gallery draws them (no
+barriers); bounded by the structuring barriers with the large parks as open-space districts;
+with the parks only; and with the barriers but not the primary roads, and the parks. For each run: the number of districts, those in the study area
 and their median size, and how many of the 13 districts Lynch's interviewees named (The Image of
 the City, 1960, ch. 2) fall in distinct districts. Writes a GeoPackage and a map per run, and the
 table as CSV.
@@ -40,6 +40,12 @@ RESOLUTIONS = (1.0, 1.5, 2.0, 3.0)
 VARIANTS = {
     "plain": {},
     "barriers_parks": {"district_barriers": True, "open_space_districts": True},
+    "parks": {"open_space_districts": True},
+    "barriers_no_primary_parks": {
+        "district_barriers": True,
+        "include_primary_barriers": False,
+        "open_space_districts": True,
+    },
 }
 # Approximate centres of the districts Lynch's Boston interviewees named, inside the study area.
 LYNCH = {
@@ -75,7 +81,8 @@ def main(out: Path) -> None:
     study = centre.buffer(1500)
 
     rows = []
-    for variant, options in VARIANTS.items():
+    chosen = sys.argv[2:] or list(VARIANTS)
+    for variant, options in ((name, VARIANTS[name]) for name in chosen):
         for resolution in RESOLUTIONS:
             start = time.time()
             config = ci.CityImageConfig(
@@ -146,7 +153,7 @@ def main(out: Path) -> None:
             plt.close(fig)
 
     table = pd.DataFrame(rows)
-    table.to_csv(out / "resolution.csv", index=False)
+    table.to_csv(out / f"resolution_{'_'.join(chosen)}.csv", index=False)
     print(table.to_string(index=False))
     print("ALL DONE", flush=True)
 
