@@ -8,6 +8,7 @@ The buildings come already loaded; downloading them is ``cityImage.osm``'s or
 from __future__ import annotations
 
 import concurrent.futures
+import logging
 import warnings
 from typing import Any
 
@@ -19,6 +20,8 @@ from shapely.geometry import Point, Polygon, mapping
 
 from .buildings import known_heights
 from .data_utils import scaling_columnDF
+
+logger = logging.getLogger(__name__)
 
 # Process-pool workers for the 2D advance-visibility isovist. The per-building isovist is
 # CPU-bound and GIL-limited (threads plateau at ~4x), so real speed-up needs processes.
@@ -284,6 +287,8 @@ def cultural_score(
     building with nothing gets 0 when another building has something; when no building has
     anything (no historic layer, no element intersecting a building, no ``historic`` tag, or
     every sum 0), ``cult`` is NaN for every building: there is no cultural information to score.
+    A ``score_column`` value that is missing or not a number is unknown: it is skipped (and the
+    number skipped is logged), and a building whose elements all have one is NaN, not 0.
     """
     buildings_gdf = buildings_gdf.copy()
     cult = _cultural_values(buildings_gdf, historic_elements_gdf, score_column, from_OSM)
@@ -331,8 +336,17 @@ def _cultural_values(buildings_gdf, historic_elements_gdf, score_column, from_OS
     if score_column is None:
         values = joined.groupby(joined.index).size().astype(float)
     else:
-        scores = pd.to_numeric(joined[score_column], errors="coerce").fillna(0.0)
-        values = scores.groupby(joined.index).sum().astype(float)
+        unreadable = int(pd.to_numeric(right[score_column], errors="coerce").isna().sum())
+        if unreadable:
+            logger.warning(
+                "cultural_score: %d historic elements have no readable %r and are skipped",
+                unreadable,
+                score_column,
+            )
+        # An unreadable score is unknown, not 0: a building whose elements all lack one has no
+        # known cultural value (NaN); a building with no element at all has 0.
+        scores = pd.to_numeric(joined[score_column], errors="coerce")
+        values = scores.groupby(joined.index).sum(min_count=1).astype(float)
     return values.reindex(buildings_gdf.index, fill_value=0.0)
 
 
@@ -500,10 +514,11 @@ def _component_scores(buildings_gdf, indexes_weights, components_weights, suffix
     A component is written only when at least one of its indexes has a value; the visual one
     only when a building has a height. Rescaling runs over the known values: a NaN index stays
     NaN and never moves the others' scale, and a building without a height has no visual score.
-    A NaN counts as 0 only in the weighted sums, after rescaling, where it adds nothing.
+    The weighted sums skip what is unknown (see ``_sum_of_known``): it adds nothing, and a sum is
+    NaN only for a building none of whose terms is known.
     """
     has_heights = _has_heights(buildings_gdf)
-    total = pd.Series(0.0, index=buildings_gdf.index)
+    terms = []
     for component, weight in components_weights.items():
         if component == "vScore" and not has_heights:
             continue
@@ -526,16 +541,44 @@ def _component_scores(buildings_gdf, indexes_weights, components_weights, suffix
         if len(COMPONENT_INDEXES[component]) == 1:
             score = buildings_gdf[f"{indexes[0]}_sc"]
         else:
-            score = sum(
-                buildings_gdf[f"{index}_sc"].fillna(0.0) * indexes_weights[index]
-                for index in indexes
+            score = _sum_of_known(
+                [buildings_gdf[f"{index}_sc"] * indexes_weights[index] for index in indexes],
+                buildings_gdf.index,
             )
         if component == "vScore":
             score = score.where(rows)
         buildings_gdf[f"{component}{suffix}"] = score
         buildings_gdf[f"{component}{suffix}_sc"] = scaling_columnDF(score)
-        total = total + buildings_gdf[f"{component}{suffix}_sc"].fillna(0.0) * weight
-    return total
+        terms.append(buildings_gdf[f"{component}{suffix}_sc"] * weight)
+    return _sum_of_known(terms, buildings_gdf.index)
+
+
+def _sum_of_known(terms, index):
+    """The sum of ``terms`` (Series on ``index``) over the known values: an unknown (NaN) term is
+    skipped, adding nothing, and the sum is NaN only where every term is unknown (everywhere when
+    there is no term). Unknown never becomes 0. The terms are added in their order, so where all
+    are known the sum is the plain one."""
+    total = pd.Series(0.0, index=index)
+    known = pd.Series(False, index=index)
+    for term in terms:
+        present = term.notna()
+        total = total + term.where(present, 0.0)
+        known = known | present
+    return total.where(known)
+
+
+def _sum_of_known_values(terms):
+    """``_sum_of_known`` for numpy arrays (or numbers) of one shape."""
+    total = known = None
+    for term in terms:
+        term = np.asarray(term, dtype=float)
+        present = ~np.isnan(term)
+        part = np.where(present, term, 0.0)
+        total = part if total is None else total + part
+        known = present if known is None else known | present
+    if total is None:
+        return np.nan
+    return np.where(known, total, np.nan)
 
 
 def compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights):
@@ -543,6 +586,21 @@ def compute_global_scores(buildings_gdf, global_indexes_weights, global_componen
 
     Indexes and components are rescaled over the whole city (see ``_component_scores``): a
     building without a height has no visual score and gets nothing from that component.
+
+    A score that is not known is NaN, never 0 (a 0 is a known value), and only here:
+
+    - ``height``, ``fac``, their ``_sc``, ``vScore`` and ``vScore_sc``: exactly where the
+      height is unknown;
+    - ``3dvis`` and ``3dvis_sc``: where the height is unknown, or for every building when no
+      sight line reaches any;
+    - ``cult``, ``cult_sc``, ``cScore`` and ``cScore_sc``: where the cultural value is not known
+      (see ``cultural_score``);
+    - ``gScore`` and ``gScore_sc``: exactly where every component is unknown; the sum skips an
+      unknown component, which adds nothing;
+    - ``area``, ``road``, ``2dvis``, ``neigh``, ``prag``, their ``_sc``, ``sScore`` and
+      ``pScore``: never.
+
+    A component of which nothing is known is not written (no ``vScore`` without heights).
     """
     buildings_gdf = _with_known_heights(buildings_gdf)
 
@@ -663,7 +721,7 @@ def _window_local_score(window, focal, columns, has_height, indexes_weights, com
     over the buildings of the window, read at the focal building. The same operations in the same
     order, on arrays, so the result is the same to the last bit."""
     rows_height = has_height[window]
-    total = 0.0
+    terms = []
     for component, weight in components_weights.items():
         if component == "vScore" and not rows_height.any():
             continue
@@ -682,18 +740,13 @@ def _window_local_score(window, focal, columns, has_height, indexes_weights, com
         if len(COMPONENT_INDEXES[component]) == 1:
             score = scaled[indexes[0]]
         else:
-            score = 0
-            for index in indexes:
-                score = (
-                    score
-                    + np.where(np.isnan(scaled[index]), 0.0, scaled[index])
-                    * (indexes_weights[index])
-                )
+            score = _sum_of_known_values(
+                [scaled[index] * indexes_weights[index] for index in indexes]
+            )
         if component == "vScore":
             score = np.where(rows, score, np.nan)
-        component_scaled = _scale(score)[focal]
-        total = total + (0.0 if np.isnan(component_scaled) else component_scaled) * weight
-    return total
+        terms.append(_scale(score)[focal] * weight)
+    return float(_sum_of_known_values(terms))
 
 
 def assert_all_polygons(gdf: gpd.GeoDataFrame):

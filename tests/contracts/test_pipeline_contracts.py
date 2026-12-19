@@ -7,7 +7,8 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
   class its rescaled score falls in;
 - every node has an integer district and a ``gateway`` that says whether a street joins it to
   another district; the district polygons are valid;
-- every building comes back, with its ID;
+- every building comes back, with its ID, and its scores are NaN only where the schema's rules
+  allow (``schema._SCORE_NAN_RULES``);
 - the result does not depend on the order of the rows or on the IDs of nodes and streets;
 - ``to_file`` writes every column of every layer and reads back as many rows.
 """
@@ -24,6 +25,7 @@ from shapely.geometry import LineString, Point, box
 
 import cityImage as ci
 from cityImage.pipeline import LYNCH_BINS, lynch_classes
+from cityImage.schema import _score_problems
 from tests.contracts import catalogue as cat
 from tests.contracts import invariants as inv
 
@@ -133,6 +135,7 @@ def test_district_polygons(image):
 def test_every_building_comes_back(image):
     landmarks = image.landmarks
     assert sorted(landmarks["buildingID"]) == sorted(_buildings()["buildingID"])
+    assert _score_problems(landmarks) == []
     _check_ranked(landmarks, "gScore")
 
 

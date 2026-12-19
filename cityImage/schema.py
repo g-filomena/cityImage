@@ -229,3 +229,94 @@ def ensure_building_schema_defaults(
     gdf[BASE] = known_bases(gdf[BASE]) if BASE in gdf.columns else 0.0
 
     return gdf
+
+
+# --- what an unknown building score is -------------------------------------------------------
+#
+# A score that is not known is NaN, never 0: a 0 is a known value (a building no sight line
+# reaches, one with no historic element). Each score column may be NaN only as its rule says:
+_NAN_WHERE_NO_HEIGHT = "exactly where the height is unknown"
+_NAN_WHERE_NO_HEIGHT_OR_ALL = "where the height is unknown, or for every building"
+_NAN_WHERE_UNKNOWN = "where it is not known"
+_NAN_WHERE_NOTHING_KNOWN = "exactly where every component it sums is unknown"
+_NAN_ONLY_WHERE_NOTHING_KNOWN = "only where every score index is unknown"
+_NAN_NEVER = "never"
+
+_SCORE_NAN_RULES: dict[str, str] = {
+    # ``height`` itself is an input, read through ``known_heights``; its rescaled value is a score.
+    **dict.fromkeys(("fac", "height_sc", "fac_sc"), _NAN_WHERE_NO_HEIGHT),
+    **dict.fromkeys(("vScore", "vScore_sc"), _NAN_WHERE_NO_HEIGHT),
+    **dict.fromkeys(("3dvis", "3dvis_sc"), _NAN_WHERE_NO_HEIGHT_OR_ALL),
+    **dict.fromkeys(("cult", "cult_sc", "cScore", "cScore_sc"), _NAN_WHERE_UNKNOWN),
+    **dict.fromkeys(
+        (
+            *(
+                f"{index}{sc}"
+                for index in ("area", "road", "2dvis", "neigh", "prag")
+                for sc in ("", "_sc")
+            ),
+            *(f"{component}{sc}" for component in ("sScore", "pScore") for sc in ("", "_sc")),
+        ),
+        _NAN_NEVER,
+    ),
+    **dict.fromkeys(("gScore", "gScore_sc"), _NAN_WHERE_NOTHING_KNOWN),
+    # lScore writes no components, so only one direction can be read off the frame.
+    **dict.fromkeys(("lScore", "lScore_sc"), _NAN_ONLY_WHERE_NOTHING_KNOWN),
+}
+# What gScore sums (the components written) and what lScore may draw on (the indexes).
+_SCORE_COMPONENTS = ("vScore", "sScore", "cScore", "pScore")
+_SCORE_INDEXES = ("height", "fac", "3dvis", "area", "neigh", "2dvis", "road", "cult", "prag")
+_INTEGER_SCORES = ("neigh",)
+
+
+def _score_problems(buildings_gdf: pd.DataFrame) -> list[str]:
+    """Where the score columns of ``buildings_gdf`` break ``_SCORE_NAN_RULES``, one line each:
+    a NaN where the column's rule allows none, a rescaled ``*_sc`` outside [0, 1], a column that
+    is not float (``neigh``: integer). Columns the frame lacks are not checked."""
+    problems = []
+    gdf = buildings_gdf
+    no_height = (
+        known_heights(gdf[HEIGHT]).isna().to_numpy()
+        if HEIGHT in gdf.columns
+        else np.ones(len(gdf), dtype=bool)
+    )
+    components = [c for c in _SCORE_COMPONENTS if c in gdf.columns]
+    indexes = [c for c in _SCORE_INDEXES if c in gdf.columns]
+    no_component = gdf[components].isna().all(axis=1).to_numpy() if components else None
+    no_index = gdf[indexes].isna().all(axis=1).to_numpy() if indexes else None
+    everywhere = np.ones(len(gdf), dtype=bool)
+    no_component = everywhere if no_component is None else no_component
+    no_index = everywhere if no_index is None else no_index
+    for column, rule in _SCORE_NAN_RULES.items():
+        if column not in gdf.columns:
+            continue
+        values = gdf[column]
+        integer = column in _INTEGER_SCORES
+        if not (
+            pd.api.types.is_integer_dtype(values)
+            if integer
+            else pd.api.types.is_float_dtype(values)
+        ):
+            kind = "integer" if integer else "float"
+            problems.append(f"{column} is {values.dtype}, not {kind}")
+            continue
+        nan = values.isna().to_numpy()
+        allowed = {
+            _NAN_WHERE_NO_HEIGHT: nan == no_height,
+            _NAN_WHERE_NO_HEIGHT_OR_ALL: (nan == no_height) | nan.all(),
+            _NAN_WHERE_UNKNOWN: everywhere,
+            _NAN_WHERE_NOTHING_KNOWN: nan == no_component,
+            _NAN_ONLY_WHERE_NOTHING_KNOWN: ~nan | no_index,
+            _NAN_NEVER: ~nan,
+        }[rule]
+        wrong = ~allowed
+        if wrong.any():
+            problems.append(
+                f"{column}: {int(wrong.sum())} values break the rule that it is NaN {rule}"
+            )
+        if column.endswith("_sc"):
+            known = values.dropna()
+            outside = int(((known < -1e-12) | (known > 1 + 1e-12)).sum())
+            if outside:
+                problems.append(f"{column}: {outside} values outside [0, 1]")
+    return problems

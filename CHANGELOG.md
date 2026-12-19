@@ -89,6 +89,16 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   no `pane` for `GeoJson`), `matplotlib>=3.8.4` (`plot`, `all`; earlier 3.8 releases require
   numpy 1) and `pyproj>=3.5` (what geopandas 1.1.1 already requires).
 
+- **⚠ behaviour** Landmark scores: the weighted sums (`gScore`, `lScore`, and a component made of
+  several indexes, as `sScore`) skip an unknown term instead of counting it as 0. The values are
+  the same wherever something is known; a building of which no term is known now has NaN, not 0
+  (only possible when the structural component is not computed, e.g. visual scores alone on a
+  building without a height). No score code turns an unknown into 0 any longer.
+
+- **⚠ behaviour** `cultural_score(score_column=...)`: a missing or non-numeric score is unknown,
+  not 0. It is skipped (the number skipped is logged), and a building whose historic elements all
+  have one gets NaN; a building with no historic element is still 0.
+
 - `clean_network` repeats its steps until a whole pass changes nothing, with no separate test of
   when to stop that could disagree with a step (the networks are the same as before).
 

@@ -2,14 +2,15 @@
 
 - ``scaling_columnDF``: values in [0, 1], NaN where the input is NaN, the order kept (reversed
   with ``inverse``), the least 0 and the greatest 1; constant values 0 (1 with ``inverse``).
+- Every function that writes scores keeps to the schema's rules on unknown values
+  (``schema._SCORE_NAN_RULES``: NaN, never 0, and only where the rule allows), over hard inputs.
 - The components: ``road`` is the distance to the nearest street, ``neigh`` counts the building
-  itself and its neighbours, ``2dvis`` is an area; ``fac`` is NaN exactly where the height is
-  unknown; ``3dvis`` is in [0, 1], NaN where the height is unknown, 0 for a building no sight line
-  reaches; ``cult`` counts the historic elements, NaN only when no building has any; ``prag`` is in
+  itself and its neighbours, ``2dvis`` is an area; ``3dvis`` is in [0, 1] where the height is
+  known, 0 for a building no sight line reaches; ``cult`` sums the readable scores of the historic
+  elements on a building, NaN where all are unreadable, 0 where there is none; ``prag`` is in
   [0, 1].
-- ``compute_global_scores``: every ``*_sc`` in [0, 1] or NaN; ``gScore`` the weighted sum of the
-  rescaled components, a NaN component counting 0; a building without a height has no visual
-  score.
+- ``compute_global_scores``: ``gScore`` the sum of the weighted rescaled components, an unknown
+  component skipped.
 - ``compute_local_scores`` with a radius that takes in every building is the global score.
 - None of them modifies its input; each building's score does not depend on the order of the rows
   or on the index.
@@ -29,6 +30,7 @@ from shapely.geometry import LineString, Point, box
 
 import cityImage as ci
 from cityImage.landmarks import COMPONENT_INDEXES
+from cityImage.schema import _score_problems
 from tests.contracts import catalogue as cat
 from tests.contracts import invariants as inv
 
@@ -163,14 +165,13 @@ def test_component(component, layout):
     assert list(out["buildingID"]) == list(buildings["buildingID"])
     for column in WRITES[component]:
         assert column in out.columns
+    assert _score_problems(out) == []
     if component == "structural":
         streets = _streets().geometry.union_all()
         assert np.allclose(out["road"], buildings.geometry.distance(streets))
         assert (out["neigh"] >= 1).all() and (out["2dvis"] >= 0).all()
     elif component == "visibility":
         known = ci.buildings.known_heights(buildings["height"]).notna()
-        assert (out["fac"].notna() == known).all(), "fac known where the height is not, or not"
-        assert out.loc[~known, "3dvis"].isna().all()
         vis = out.loc[known, "3dvis"]
         assert vis.notna().all() and ((vis >= 0) & (vis <= 1)).all()
     elif component == "cultural":
@@ -207,15 +208,11 @@ def test_global_scores(layout):
     out = ci.compute_global_scores(buildings, *GLOBAL)
     inv.assert_unchanged([buildings], copies)
     assert out.index.equals(buildings.index)
-    for column in out.columns:
-        if str(column).endswith("_sc"):
-            known = out[column].dropna()
-            assert ((known >= -1e-12) & (known <= 1 + 1e-12)).all(), column
-    known = out["height"].notna()
-    assert out.loc[~known, "vScore"].isna().all(), "a building without a height has a visual score"
+    assert _score_problems(out) == []
     weights = GLOBAL[1]
-    expected = sum(out[f"{c}_sc"].fillna(0.0) * w for c, w in weights.items() if f"{c}_sc" in out)
-    assert np.allclose(out["gScore"], expected)
+    terms = [out[f"{c}_sc"] * w for c, w in weights.items() if f"{c}_sc" in out]
+    expected = pd.concat(terms, axis=1).sum(axis=1, min_count=1)  # an unknown term is skipped
+    assert np.allclose(out["gScore"], expected, equal_nan=True)
     assert out["gScore_sc"].between(0, 1).all()
 
 
@@ -278,3 +275,102 @@ def test_score_buildings_local_is_compute_local_scores_with_the_default_weights(
     negative = {name: -1.0 for name in ci.DEFAULT_LOCAL_COMPONENT_WEIGHTS}
     with pytest.raises(ValueError):
         ci.score_buildings_local(buildings, component_weights=negative)
+
+
+# --- unknown is NaN, never 0, wherever a score is written -----------------------------------
+#
+# Every function that writes building scores keeps to ``schema._SCORE_NAN_RULES``: a score is NaN
+# only where its rule allows, every ``*_sc`` is in [0, 1], and the columns are float (``neigh``
+# an integer), over hard inputs: heights missing, unreadable or not positive, no height at all,
+# historic elements with unreadable scores, no historic element on any building, and only the
+# visual component (where a building without a height has no known score at all).
+
+
+def _historic_unreadable():
+    """Historic elements in three buildings: one with a readable and an unreadable score, one
+    with only an unreadable score, one with none."""
+    buildings = _buildings().geometry
+    points = [buildings.iloc[k].centroid for k in (0, 0, 10, 20)]
+    return gpd.GeoDataFrame(
+        {"importance": pd.Series([2.0, "n/a", None, np.nan], dtype=object)},
+        geometry=points,
+        crs=cat.CRS,
+    )
+
+
+SCORE_INPUTS = {
+    "hard heights": lambda: _buildings(),
+    "no heights": lambda: _buildings().assign(height=np.nan),
+}
+CULTURE = {
+    "counted": {"historic_elements_gdf": _historic()},
+    "unreadable scores": {
+        "historic_elements_gdf": _historic_unreadable(),
+        "cultural_score_column": "importance",
+    },
+    "none on a building": {
+        "historic_elements_gdf": _historic().assign(geometry=[Point(-1e4, -1e4)] * 3)
+    },
+}
+
+
+def _components(buildings, culture):
+    return ci.score_building_components(
+        buildings,
+        edges_gdf=_streets(),
+        sight_lines=_sight_lines(_buildings()),
+        compute_structural=True,
+        **CULTURE[culture],
+    )
+
+
+SCORERS = {
+    "score_building_components": lambda b, c: _components(b, c),
+    "compute_global_scores": lambda b, c: ci.compute_global_scores(_components(b, c), *GLOBAL),
+    "compute_local_scores": lambda b, c: ci.compute_local_scores(
+        _components(b, c), *GLOBAL, rescaling_radius=120
+    ),
+    "score_buildings_global": lambda b, c: ci.score_buildings_global(_components(b, c)),
+    "score_buildings_local": lambda b, c: ci.score_buildings_local(
+        _components(b, c), rescaling_radius=120
+    ),
+    "score_cityimage_buildings": lambda b, c: ci.score_cityimage_buildings(
+        b,
+        compute_local=True,
+        edges_gdf=_streets(),
+        sight_lines=_sight_lines(_buildings()),
+        compute_structural=True,
+        **CULTURE[c],
+    ),
+    "compute_global_scores, visual only": lambda b, c: ci.compute_global_scores(
+        ci.visibility_score(b, _sight_lines(_buildings())),
+        {"fac": 0.5, "height": 0.25, "3dvis": 0.25},
+        {"vScore": 1.0},
+    ),
+}
+
+
+@pytest.mark.parametrize("layout", list(BUILDING_LAYOUTS))
+@pytest.mark.parametrize("culture", list(CULTURE))
+@pytest.mark.parametrize("inputs", list(SCORE_INPUTS))
+@pytest.mark.parametrize("scorer", list(SCORERS))
+def test_unknown_scores_are_nan_as_the_schema_says(scorer, inputs, culture, layout):
+    buildings = BUILDING_LAYOUTS[layout](SCORE_INPUTS[inputs]())
+    copies = inv.snapshot(buildings)
+    out = SCORERS[scorer](buildings, culture)
+    inv.assert_unchanged([buildings], copies)
+    assert _score_problems(out) == []
+
+
+def test_an_unreadable_cultural_score_is_unknown_not_zero():
+    buildings, historic = _buildings(), _historic_unreadable()
+    out = ci.cultural_score(buildings, historic, score_column="importance")
+    scores = pd.to_numeric(historic["importance"], errors="coerce")
+    for geometry, cult in zip(buildings.geometry, out["cult"], strict=True):
+        touching = scores[historic.geometry.intersects(geometry).to_numpy()]
+        if touching.empty:
+            assert cult == 0, "a building with no historic element is 0"
+        elif touching.isna().all():
+            assert np.isnan(cult), "a building with only unreadable scores is unknown"
+        else:
+            assert cult == touching.sum(), "the readable scores are summed"
