@@ -1279,11 +1279,11 @@ def test_preserve_direction_keeps_a_pseudo_node_where_the_direction_changes(firs
 
     assert sorted(edges["edgeID"]) == [10, 11]
     assert 2 in set(nodes["nodeID"])
-    assert nt._are_nodes_simplified(nodes, edges, preserve_direction=True)
+    # nothing is left to merge: a second call changes nothing
+    assert len(nt.simplify_graph(nodes, edges, preserve_direction=True)[1]) == len(edges)
     # Without preserve_direction the pseudo-node is merged as ever.
     _, merged = nt.simplify_graph(nodes_gdf, edges_gdf)
     assert len(merged) == 1
-    assert not nt._are_nodes_simplified(nodes_gdf, edges_gdf)
 
 
 @pytest.mark.parametrize("oneway", [True, "yes", 1])
@@ -1374,8 +1374,9 @@ def test_clean_network_ends_when_an_edge_refers_to_a_node_missing_from_the_nodes
     nodes_out, edges_out = nt.simplify_graph(nodes, edges, nodes_to_keep_regardless=[0])
 
     assert 9 not in set(edges_out["u"]) | set(edges_out["v"])
-    # What simplify_graph leaves is what the loop check calls simplified: the loop can end.
-    assert nt._are_nodes_simplified(nodes_out, edges_out, [0])
+    # nothing is left to merge: a second call changes nothing
+    again = nt.simplify_graph(nodes_out, edges_out, nodes_to_keep_regardless=[0])[1]
+    assert len(again) == len(edges_out)
 
 
 def test_clean_duplicate_nodes_merges_only_nodes_at_the_same_height():

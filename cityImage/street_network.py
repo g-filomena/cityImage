@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 
 import geopandas as gpd
-import numpy as np
 import pandas as pd
 import shapely
 
@@ -55,9 +54,8 @@ class StreetNetwork:
 
     The frames it keeps are copies, indexed by their ID column, with ``x``/``y`` taken from the
     node's point and ``length`` from the edge's geometry; the caller's frames are not modified.
-    Whether the network is also clean (no two nodes on one point, no edge of zero length, no node
-    without an edge) is :meth:`is_clean`'s question: a network straight from lines may be neither,
-    and :func:`~cityImage.clean_network` returns one that is.
+    Whether the network is also clean, as :func:`~cityImage.clean_network` would leave it, is
+    :meth:`is_clean`'s question, with ``clean_network``'s options.
 
     Unpacking gives the two frames, ``nodes, edges = network``. The frames are not frozen:
     changing them in place can break what was checked, and :meth:`check` checks it again.
@@ -131,32 +129,24 @@ class StreetNetwork:
         in place); raises :class:`~cityImage.SchemaError`."""
         _checked(self.nodes, self.edges)
 
-    def clean_problems(self) -> list[str]:
-        """What keeps the network from being clean, one line each; empty when it is."""
-        problems = []
-        nodes, edges = self.nodes, self.edges
-        z = nodes["z"].fillna(0.0).to_numpy(float) if "z" in nodes.columns else np.zeros(len(nodes))
-        points = pd.DataFrame({"x": nodes.geometry.x.to_numpy(), "y": nodes.geometry.y, "z": z})
-        shared = points.duplicated(keep=False).to_numpy()
-        if shared.any():
-            ids = nodes[NODE_ID].to_numpy()[shared][:5].tolist()
-            problems.append(f"{int(shared.sum())} nodes share a point with another, e.g. {ids}")
-        flat = (edges.geometry.length <= 0).to_numpy()
-        if flat.any():
-            ids = edges[EDGE_ID].to_numpy()[flat][:5].tolist()
-            problems.append(f"{int(flat.sum())} edges have zero length, e.g. {ids}")
-        used = pd.Index(edges["u"]).union(pd.Index(edges["v"]))
-        orphans = nodes[NODE_ID][~nodes[NODE_ID].isin(used)]
-        if len(orphans):
-            problems.append(
-                f"{len(orphans)} nodes have no edge, e.g. {orphans.to_numpy()[:5].tolist()}"
-            )
-        return problems
+    def clean_problems(self, **options: Any) -> list[str]:
+        """What :func:`~cityImage.clean_network`, called with these options, would change, one
+        line per step (e.g. ``"simplify_graph removes 3 nodes, removes 3 edges"``); empty when it
+        would leave the network as it is. As long to run as ``clean_network`` itself."""
+        from .network_topology import _clean_report
 
-    def is_clean(self) -> bool:
-        """Whether no two nodes share a point (and ``z``), no edge has zero length and every node
-        has an edge: what GeoMason and the graph functions take for granted."""
-        return not self.clean_problems()
+        return _clean_report(self.nodes, self.edges, **options)
+
+    def is_clean(self, **options: Any) -> bool:
+        """Whether :func:`~cityImage.clean_network`, called with these options (its own defaults
+        for those not given), would leave the network as it is.
+
+        Being clean is therefore relative to the options, which are choices: a network with a
+        loop street is clean with ``self_loops=False``, which keeps loop streets, and not with
+        the default, which removes them. ``clean_network`` always returns a network that is clean
+        with the options it was given.
+        """
+        return not self.clean_problems(**options)
 
 
 def _checked(nodes: Any, edges: Any) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:

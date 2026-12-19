@@ -7,7 +7,8 @@ A ``StreetNetwork``:
   with the geometry;
 - refuses a pair that is not a network (see ``BREAKS``), with a ``SchemaError``;
 - comes back the same from a GeoPackage;
-- says it is clean exactly when it is, and ``clean_network`` always returns a clean one.
+- is clean, with given options, exactly when ``clean_network`` with those options leaves it as it
+  is, and ``clean_network`` always returns a network clean with the options it was given.
 
 Every network function that takes the pair takes a ``StreetNetwork`` too, and answers with the
 network the pair's answer makes (or, for the graph functions, the same answer).
@@ -200,15 +201,35 @@ def test_is_clean_says_what_is_not(problem, shape):
     assert clean.is_clean(), clean.clean_problems()
     dirty = ci.StreetNetwork(*UNCLEAN[problem](*cat.network_in(shape, "id_index")))
     assert not dirty.is_clean()
-    assert len(dirty.clean_problems()) == 1
+    assert dirty.clean_problems()
 
 
 CLEAN_OPTIONS = {
     "default": {},
-    "everything": {"dead_ends": True, "remove_islands": True, "fix_topology": True},
+    "everything": {
+        "dead_ends": True,
+        "remove_islands": True,
+        "fix_topology": True,
+        "self_loops": True,
+    },
     "keep_all_streets": {"remove_islands": False, "self_loops": False, "fix_topology": True},
     "preserve_direction": {"preserve_direction": True, "fix_topology": True},
+    "no_same_vertexes": {"same_vertexes_edges": False},
 }
+
+
+def _same_network(left, right):
+    """The same nodes and edges: IDs, ends and geometries (attributes may differ in dtype)."""
+    if set(left.nodes["nodeID"]) != set(right.nodes["nodeID"]):
+        return False
+    if set(left.edges["edgeID"]) != set(right.edges["edgeID"]):
+        return False
+    edges = right.edges.loc[left.edges.index]
+    return (
+        (left.edges["u"] == edges["u"]).all()
+        and (left.edges["v"] == edges["v"]).all()
+        and (left.edges.geometry.to_wkb() == edges.geometry.to_wkb()).all()
+    )
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
@@ -218,7 +239,21 @@ def test_clean_network_returns_a_clean_network(options, shape, layout):
     network = ci.StreetNetwork(*cat.network_in(shape, layout))
     cleaned = ci.clean_network(network, **CLEAN_OPTIONS[options])
     assert isinstance(cleaned, ci.StreetNetwork)
-    assert cleaned.is_clean(), cleaned.clean_problems()
+    assert cleaned.is_clean(**CLEAN_OPTIONS[options]), cleaned.clean_problems(
+        **CLEAN_OPTIONS[options]
+    )
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("options", list(CLEAN_OPTIONS))
+def test_is_clean_exactly_when_clean_network_changes_nothing(options, shape):
+    for network in (
+        ci.StreetNetwork(*cat.network_in(shape, "sparse_ids")),
+        ci.clean_network(ci.StreetNetwork(*cat.network_in(shape, "sparse_ids"))),
+    ):
+        unchanged = _same_network(network, ci.clean_network(network, **CLEAN_OPTIONS[options]))
+        assert network.is_clean(**CLEAN_OPTIONS[options]) == unchanged
+        assert bool(network.clean_problems(**CLEAN_OPTIONS[options])) == (not unchanged)
 
 
 # --- every network function takes one ------------------------------------------------------

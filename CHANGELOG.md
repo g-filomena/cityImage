@@ -33,14 +33,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   `pyproject.toml` allows (`uv --resolution lowest-direct`, Python 3.10) and runs the tests.
 
 - `StreetNetwork`: a street network's nodes and edges, checked when it is made. It refuses
-  (`SchemaError`) a pair that is not a network: missing, repeated or non-integer IDs, a `u` or
-  `v` that is not a node, an edge that does not start and end exactly on its nodes' points,
-  geometries other than Points and LineStrings, frames without a CRS or in different ones. It
-  keeps copies indexed by ID, with `x`/`y` and `length` taken from the geometry, so a GeoPackage
-  reload needs no `set_index`. `is_clean()` / `clean_problems()` tell whether no two nodes share
-  a point, no edge has zero length and every node has an edge; `clean_network` always returns a
-  clean one. `from_lines`, `from_osm`, `from_file` and `to_file` make and write one; unpacking
-  gives the two frames (`nodes, edges = network`).
+  (`SchemaError`) a pair that is not a network: missing, repeated or non-integer IDs, a `u` or `v`
+  that is not a node, an edge that does not start and end exactly on its nodes' points, geometries
+  other than Points and LineStrings, frames without a CRS or in different ones. It keeps copies
+  indexed by ID, with `x`/`y` and `length` taken from the geometry, so a GeoPackage reload needs no
+  `set_index`. `is_clean(**options)` tells whether `clean_network`, with the same options and
+  defaults, would leave the network as it is, and `clean_problems(**options)` which step would
+  change what; `clean_network` always returns a network clean with the options it was given.
+  `from_lines`, `from_osm`, `from_file` and `to_file` make and write one; unpacking gives the two
+  frames (`nodes, edges = network`).
 
 - The network functions take a `StreetNetwork` in place of `(nodes_gdf, edges_gdf)` and then
   answer with a `StreetNetwork`: the cleaning steps (`clean_network`, `simplify_graph`,
@@ -87,6 +88,9 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   which imports it when present, fails with it), `folium>=0.15` (`interactive`, `all`; 0.14 has
   no `pane` for `GeoJson`), `matplotlib>=3.8.4` (`plot`, `all`; earlier 3.8 releases require
   numpy 1) and `pyproj>=3.5` (what geopandas 1.1.1 already requires).
+
+- `clean_network` repeats its steps until a whole pass changes nothing, with no separate test of
+  when to stop that could disagree with a step (the networks are the same as before).
 
 ### Fixed
 

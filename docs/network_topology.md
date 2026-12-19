@@ -258,13 +258,15 @@ No single step can finish on its own, because each one can create work for anoth
 | the last pseudo-node of a loop street is merged | a self-loop | `self_loops` |
 | a self-loop is removed | a degree-2 junction, or a degree-1 one | `simplify_graph` / `fix_dead_ends` |
 
-That is why the steps run in a loop until neither exit condition holds.
+That is why the steps run in a loop, until a whole pass changes nothing. No step in the loop adds
+a node or an edge, so every pass that changes something leaves fewer of them, and the loop ends.
+The network it returns is one that every step, and so a second `clean_network` with the same
+options, leaves as it is. `StreetNetwork.is_clean(**options)` asks exactly that of a network, and
+`clean_problems(**options)` says which step would change what.
 
-> **For contributors.** Each exit test uses the same rule as the step it checks.
-> `_are_nodes_simplified` and `simplify_graph` agree on which degree-2 nodes cannot be merged (a
-> node whose only edge is a self-loop, and protected nodes). `_are_edges_simplified` and
-> `clean_same_vertexes_edges` share `_same_streets`. If you change one side without the other,
-> the loop never ends.
+> **For contributors.** There is no separate test of when to stop: the steps themselves are the
+> definition of a clean network. A step added to the loop must only remove or merge, never add,
+> or the loop may not end.
 
 ---
 

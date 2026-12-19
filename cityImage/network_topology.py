@@ -406,6 +406,11 @@ def clean_network(
         - Remove self-loops (optional)
         - Fix topology by breaking lines at intersections (optional)
 
+    The steps that only remove or merge (duplicates, self-loops, dead ends, streets mapped twice,
+    pseudo-nodes) repeat until a whole pass changes nothing, so the network returned is one that
+    a second call with the same options leaves as it is. Whether a network is already so is
+    :meth:`StreetNetwork.is_clean <cityImage.StreetNetwork.is_clean>`, with the same options.
+
     Parameters
     ----------
     nodes_gdf : GeoDataFrame
@@ -447,77 +452,129 @@ def clean_network(
         Cleaned edges GeoDataFrame.
     """
 
-    if nodes_to_keep_regardless is None:
-        nodes_to_keep_regardless = []
+    nodes_gdf, edges_gdf, _ = _clean(
+        nodes_gdf,
+        edges_gdf,
+        dead_ends=dead_ends,
+        remove_islands=remove_islands,
+        same_vertexes_edges=same_vertexes_edges,
+        self_loops=self_loops,
+        fix_topology=fix_topology,
+        preserve_direction=preserve_direction,
+        nodes_to_keep_regardless=nodes_to_keep_regardless,
+        same_vertexes_tolerance=same_vertexes_tolerance,
+    )
+    return nodes_gdf, edges_gdf
 
+
+def _clean(
+    nodes_gdf,
+    edges_gdf,
+    *,
+    dead_ends=False,
+    remove_islands=True,
+    same_vertexes_edges=True,
+    self_loops=True,
+    fix_topology=False,
+    preserve_direction=False,
+    nodes_to_keep_regardless=None,
+    same_vertexes_tolerance=5.0,
+):
+    """clean_network's work, with what each step changed: (nodes, edges, changes), where
+    ``changes`` maps a step's name to [nodes removed, nodes added, edges removed, edges added,
+    edges whose geometry changed], summed over the passes."""
+    keep = list(nodes_to_keep_regardless or [])
+    changes = defaultdict(lambda: [0, 0, 0, 0, 0])
     crs = nodes_gdf.crs
     nodes_gdf, edges_gdf = _prepare_dataframes(nodes_gdf, edges_gdf)
-    # removes fake self-loops wrongly coded by the data source
-    nodes_gdf, edges_gdf = fix_fake_self_loops(nodes_gdf, edges_gdf)
 
+    def run(name, step):
+        nonlocal nodes_gdf, edges_gdf
+        node_ids, edge_ids = set(nodes_gdf["nodeID"]), set(edges_gdf["edgeID"])
+        nodes_gdf, edges_gdf = step(nodes_gdf, edges_gdf)
+        new_nodes, new_edges = set(nodes_gdf["nodeID"]), set(edges_gdf["edgeID"])
+        record = changes[name]
+        record[0] += len(node_ids - new_nodes)
+        record[1] += len(new_nodes - node_ids)
+        record[2] += len(edge_ids - new_edges)
+        record[3] += len(new_edges - edge_ids)
+
+    def without_self_loops(nodes, edges):
+        edges = edges[edges["u"] != edges["v"]]
+        return _drop_unused_nodes(nodes, edges), edges
+
+    # removes fake self-loops wrongly coded by the data source
+    run("fix_fake_self_loops", fix_fake_self_loops)
     # Topology first: ways that cross at a shared vertex without either ending there are not joined
     # until it is fixed, so a dead-end or island test before it sees streets as cut off that are not.
     if fix_topology:
-        nodes_gdf, edges_gdf = fix_network_topology(nodes_gdf, edges_gdf)
+        run("fix_network_topology", fix_network_topology)
     if dead_ends:
-        nodes_gdf, edges_gdf = fix_dead_ends(nodes_gdf, edges_gdf, nodes_to_keep_regardless)
+        run("fix_dead_ends", lambda n, e: fix_dead_ends(n, e, keep))
     if remove_islands:
-        nodes_gdf, edges_gdf = remove_disconnected_islands(nodes_gdf, edges_gdf)
+        run("remove_disconnected_islands", remove_disconnected_islands)
 
-    cycle = 0
-    while (
-        (
-            same_vertexes_edges
-            and not _are_edges_simplified(edges_gdf, preserve_direction, same_vertexes_tolerance)
-        )
-        | (
-            not _are_nodes_simplified(
-                nodes_gdf, edges_gdf, nodes_to_keep_regardless, preserve_direction
-            )
-        )
-        | (cycle == 0)
-    ):
-        edges_gdf["length"] = edges_gdf[
-            "geometry"
-        ].length  # recomputing length, to account for small changes
-        cycle += 1
-
-        nodes_gdf, edges_gdf = clean_duplicate_nodes(nodes_gdf, edges_gdf)
-        # eliminate loops
+    # The steps of a pass only remove or merge nodes and edges, never add one: the passes repeat
+    # until one changes nothing, which must come. What a pass leaves is therefore what every step
+    # leaves as it is, with no separate test of when to stop that could disagree with a step.
+    while True:
+        size = (len(nodes_gdf), len(edges_gdf))
+        edges_gdf["length"] = edges_gdf["geometry"].length  # to account for small changes
+        run("clean_duplicate_nodes", clean_duplicate_nodes)
         if self_loops:
-            edges_gdf = edges_gdf[edges_gdf["u"] != edges_gdf["v"]]
-            nodes_gdf = _drop_unused_nodes(nodes_gdf, edges_gdf)
+            run("self_loops", without_self_loops)
         if dead_ends:
-            nodes_gdf, edges_gdf = fix_dead_ends(nodes_gdf, edges_gdf, nodes_to_keep_regardless)
-
-        nodes_gdf, edges_gdf = clean_duplicate_edges(
-            nodes_gdf, edges_gdf, preserve_direction, self_loops=self_loops
+            run("fix_dead_ends", lambda n, e: fix_dead_ends(n, e, keep))
+        run(
+            "clean_duplicate_edges",
+            lambda n, e: clean_duplicate_edges(n, e, preserve_direction, self_loops=self_loops),
         )
-
         # edges with different geometries but same u-v nodes pairs
         if same_vertexes_edges:
-            nodes_gdf, edges_gdf = clean_same_vertexes_edges(
-                nodes_gdf, edges_gdf, preserve_direction, same_vertexes_tolerance
+            run(
+                "clean_same_vertexes_edges",
+                lambda n, e: clean_same_vertexes_edges(
+                    n, e, preserve_direction, same_vertexes_tolerance
+                ),
             )
-
-        # simplify the graph
-        nodes_gdf, edges_gdf = simplify_graph(
-            nodes_gdf, edges_gdf, nodes_to_keep_regardless, preserve_direction
-        )
-
-        # repreat eliminate loops
+        run("simplify_graph", lambda n, e: simplify_graph(n, e, keep, preserve_direction))
         if self_loops:
-            edges_gdf = edges_gdf[edges_gdf["u"] != edges_gdf["v"]]
-            nodes_gdf = _drop_unused_nodes(nodes_gdf, edges_gdf)
+            run("self_loops", without_self_loops)
         if dead_ends:
-            nodes_gdf, edges_gdf = fix_dead_ends(nodes_gdf, edges_gdf, nodes_to_keep_regardless)
+            run("fix_dead_ends", lambda n, e: fix_dead_ends(n, e, keep))
+        if (len(nodes_gdf), len(edges_gdf)) == size:
+            break
 
     # No second island removal here: the loop (node/edge de-duplication, dead-end and pseudo-node
     # removal) can only merge or peel, never split a component, so any islands were already removed
     # before the loop.
     nodes_gdf["x"], nodes_gdf["y"] = nodes_gdf.geometry.x, nodes_gdf.geometry.y
+    before = edges_gdf.geometry.to_wkb()
     edges_gdf = correct_edge_geometries(nodes_gdf, edges_gdf)  # correct edges coordinates
-    return _finalize_dataframes(nodes_gdf, edges_gdf, crs)
+    changes["correct_edge_geometries"][4] += int((edges_gdf.geometry.to_wkb() != before).sum())
+    nodes_gdf, edges_gdf = _finalize_dataframes(nodes_gdf, edges_gdf, crs)
+    return nodes_gdf, edges_gdf, {name: record for name, record in changes.items() if any(record)}
+
+
+def _clean_report(nodes_gdf, edges_gdf, **options):
+    """What clean_network, with these options, would change in the network, one line per step;
+    empty when it would leave the network as it is."""
+    _, _, changes = _clean(nodes_gdf, edges_gdf, **options)
+    lines = []
+    for name, (nodes_out, nodes_in, edges_out, edges_in, moved) in changes.items():
+        parts = [
+            f"{verb} {count} {what}"
+            for verb, count, what in (
+                ("removes", nodes_out, "nodes"),
+                ("adds", nodes_in, "nodes"),
+                ("removes", edges_out, "edges"),
+                ("adds", edges_in, "edges"),
+                ("moves the ends of", moved, "edges"),
+            )
+            if count
+        ]
+        lines.append(f"{name} {', '.join(parts)}")
+    return lines
 
 
 def _prepare_dataframes(nodes_gdf, edges_gdf):
@@ -586,57 +643,6 @@ def _finalize_dataframes(nodes_gdf, edges_gdf, crs):
     return nodes_gdf, edges_gdf
 
 
-def _are_nodes_simplified(
-    nodes_gdf, edges_gdf, nodes_to_keep_regardless=None, preserve_direction=False
-):
-    """
-
-    The function checks the presence of pseudo-junctions, by using the edges_gdf GeoDataFrame,
-    by the rule of simplify_graph.
-
-    Parameters
-    ----------
-    edges_gdf: LineString GeoDataFrame
-        The street segments GeoDataFrame.
-    preserve_direction: bool
-        Whether a pseudo-node where the direction changes is kept (see simplify_graph).
-
-    Returns
-    -------
-    bool
-        Whether the nodes of the network are simplified or not.
-    """
-
-    if nodes_to_keep_regardless is None:
-        nodes_to_keep_regardless = []
-
-    degree = nodes_degree(edges_gdf)
-    to_edit = [node for node, deg in degree.items() if deg == 2]
-
-    # Exclude nodes to keep regardless
-    if nodes_to_keep_regardless:
-        to_edit = [node for node in to_edit if node not in nodes_to_keep_regardless]
-    if not to_edit:
-        return True
-
-    oneway_of = _oneway_of(edges_gdf) if preserve_direction else None
-    incident = defaultdict(list)
-    for eid, u, v in zip(edges_gdf.index, edges_gdf["u"], edges_gdf["v"], strict=True):
-        incident[u].append((eid, True))
-        incident[v].append((eid, False))
-
-    def mergeable(node):
-        (first, first_at_u), (second, second_at_u) = incident[node]
-        if first == second:  # a node whose only edge is a self-loop: nothing to merge with
-            return False
-        return not (
-            preserve_direction
-            and _direction_breaks(oneway_of[first], oneway_of[second], first_at_u, second_at_u)
-        )
-
-    return not any(mergeable(node) for node in to_edit)
-
-
 def _oneway_of(edges_gdf):
     """Each edge's ``oneway`` as 1 or 0 (see graph._oneway_flags), by index; 0 without the column."""
     if "oneway" not in edges_gdf.columns:
@@ -652,33 +658,6 @@ def _direction_breaks(first_oneway, second_oneway, first_at_u, second_at_u):
     if first_oneway != second_oneway:
         return True
     return first_oneway == 1 and first_at_u == second_at_u
-
-
-def _are_edges_simplified(edges_gdf, preserve_direction, same_vertexes_tolerance=5.0):
-    """
-
-    The function checks whether any street is mapped more than once between the same two nodes,
-    by the rule of clean_same_vertexes_edges. Parallel edges that are different streets are
-    simplified.
-
-    Parameters
-    ----------
-    edges_gdf: LineString GeoDataFrame
-        The street segments GeoDataFrame.
-    preserve_direction: bool
-        Whether edges (u, v) and (v, u) are distinct.
-    same_vertexes_tolerance: float
-        See clean_same_vertexes_edges.
-
-    Returns
-    -------
-    simplified: bool
-        Whether the edges of the network are simplified or not.
-    """
-
-    edges_gdf = edges_gdf.copy()
-    edges_gdf["code"] = _pair_codes(edges_gdf, preserve_direction)
-    return not _same_streets(edges_gdf, same_vertexes_tolerance)
 
 
 @network_aware("network")
@@ -793,8 +772,8 @@ def simplify_graph(
     if len(to_edit) == 0:
         return (nodes_gdf, edges_gdf)
 
-    # The same nodes as _are_nodes_simplified considers (the clean_network loop ends on it), so
-    # by the edges' u and v rather than by nodes_gdf, which may lack a node an edge refers to.
+    # Pseudo-nodes by the edges' u and v rather than by nodes_gdf, which may lack a node an edge
+    # refers to.
     if nodes_to_keep_regardless:
         keep = set(nodes_to_keep_regardless)
         to_edit = [node for node in to_edit if node not in keep]
