@@ -251,7 +251,8 @@ def test_lighten_color(rgb, amount):
     assert all(0 - 1e-9 <= c <= 1 + 1e-9 for c in lighter)
     assert ci.lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
     if saturation > 1e-6 and 1e-6 < new_light < 1 - 1e-6:
-        assert new_hue == pytest.approx(hue, abs=1e-6)
+        turn = abs(new_hue - hue) % 1.0  # a hue is an angle: 0 and 1 are the same hue
+        assert min(turn, 1.0 - turn) <= 1e-6
 
 
 @pytest.mark.parametrize("nlabels", [0, 1, 2, 7])
