@@ -29,9 +29,9 @@ from shapely import STRtree
 from shapely.geometry import LineString, Point
 
 from .angles import _round_coord as _coord_key
-from .data_utils import convert_numeric_columns
+from .data_utils import _is_missing_scalar, convert_numeric_columns
 from .geometry import center_line
-from .graph import _is_missing_scalar, _oneway_flags, graph_fromGDF, nodes_degree
+from .graph import _oneway_flags, graph_fromGDF, nodes_degree
 from .street_network import network_aware
 
 
@@ -667,7 +667,9 @@ def clean_duplicate_nodes(nodes_gdf, edges_gdf):
     Removes duplicate nodes in a network based on coincident geometry, updating both nodes and edges GeoDataFrames.
 
     Nodes on the same point (as ``_coord_key`` rounds it, to 1e-10, and at the same ``z``, where
-    there is one) are merged into the first of them. Edges that referred to a merged node refer to
+    there is one) are merged into the first of them. An unknown ``z`` (NaN) is a value of its own:
+    two nodes on one point with no known ``z`` are merged, as in a 2D network, but a node of
+    unknown ``z`` is not merged with one of known ``z``, which may be a bridge over it. Edges that referred to a merged node refer to
     the kept one, and their ends are moved onto its point. Neither input is modified.
 
     Parameters

@@ -8,8 +8,24 @@ Pandas/GeoPandas directly for those operations.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
+
+
+def _is_missing_scalar(value: Any) -> bool:
+    """Whether ``value`` is a missing value: ``None``, NaN, ``pd.NA`` and ``NaT`` are one
+    missing value. A container (list, tuple, set, dict, array, Series) or a geometry is never
+    missing, whatever it holds."""
+    if value is None or value is pd.NA:
+        return True
+    if isinstance(value, (list, tuple, set, dict, np.ndarray, pd.Series)):
+        return False
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
 
 
 def scaling_columnDF(series: pd.Series, inverse: bool = False) -> pd.Series:

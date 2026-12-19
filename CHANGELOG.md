@@ -314,6 +314,19 @@ against oracles written independently. It found the following.
   only or without any (drawn in the grey of a missing category), and frames with no row; they
   failed. `rand_cmap` takes one label (or none).
 
+- A missing value read as text in a few helpers: in land-use tokens NaN, `pd.NA` and `NaT` became
+  the labels `nan`, `na` and `nat` (only `None` was skipped); in `buildings_from_osm` a missing
+  land-use entry got a share (NaN alone gave `[1.0]`) or shortened `land_uses_overlap` against
+  `land_uses`; in `image_of_the_city` a `pd.NA` highway read as a type `NA`; in the district
+  partition's node order a NaN `x`/`y` did not fall back to the geometry. `None`, NaN, `pd.NA` and
+  `NaT` are now one missing value in all of them, tested by one helper (`_is_missing_scalar`, in
+  `data_utils`; it had two copies).
+
+- **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file`: a missing item of a list is
+  written as an empty place (`"retail, "`), whether it was `None` or NaN; it was the text `None`
+  or `nan`, which reads back as a value. The places are kept, so `land_uses` and
+  `land_uses_overlap` stay aligned.
+
 ### Documentation
 
 - *Downloading from OpenStreetMap*: what a run downloads, OSMnx's cache, how to use the public

@@ -43,7 +43,7 @@ import shapely
 from .barriers import _park_areas, _structuring_barriers, assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
-from .data_utils import scaling_columnDF
+from .data_utils import _is_missing_scalar, scaling_columnDF
 from .graph import dual_gdf, dual_graph_fromGDF, graph_fromGDF
 from .network_topology import clean_network
 from .regions import (
@@ -576,8 +576,8 @@ def _district_area(
 def _highway_values(value: Any) -> set[str]:
     """The OSM ``highway`` values of an edge: one, or several on a merged edge."""
     if isinstance(value, list | tuple | set | np.ndarray):
-        return {str(v) for v in value}
-    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return {str(v) for v in value if not _is_missing_scalar(v)}
+    if _is_missing_scalar(value):
         return set()
     return set(re.findall(r"[A-Za-z_]+", str(value)))
 
@@ -853,8 +853,8 @@ def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     - Column names become text, and a name a GeoPackage would take for another (names differ
       only in case there, as OSM's ``fixme`` and ``FIXME``; ``fid`` is its feature ID) gets a
       suffix, ``_2``, ``_3`` ...; each renaming is logged.
-    - List-like values become comma-separated text, dicts their text; durations and integers
-      beyond 64 bits, which it has no type for, become text.
+    - List-like values become comma-separated text (a missing item an empty place), dicts their
+      text; durations and integers beyond 64 bits, which it has no type for, become text.
     """
     out = gdf.copy()
     geometry = out.geometry.name
@@ -895,9 +895,11 @@ def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
 
 
 def _gpkg_value(value: Any) -> Any:
-    """A value of an object column as a GeoPackage can store it."""
+    """A value of an object column as a GeoPackage can store it. A list-like becomes its items
+    joined by ", ", a missing item (None, NaN) an empty place, so that lists read back with their
+    items where they were (``land_uses`` and ``land_uses_overlap`` go by position)."""
     if isinstance(value, (list, tuple, set, np.ndarray)):
-        return ", ".join(map(str, value))
+        return ", ".join("" if _is_missing_scalar(item) else str(item) for item in value)
     if isinstance(value, dict):
         return str(value)
     if isinstance(value, pd.Timedelta):

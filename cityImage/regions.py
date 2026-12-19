@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 from shapely.ops import polygonize_full, unary_union
 
+from .data_utils import _is_missing_scalar
 from .street_network import network_aware
 
 INVALID_DISTRICT = 999999
@@ -80,15 +81,14 @@ def _canonical_graph(graph: Any) -> tuple[Any, dict[Any, int]]:
     centroid), else its geometry's centroid; ties, and nodes without either, go by ``length``,
     then by the node's name.
     """
-    import math
 
     def key(node):
         data = graph.nodes[node]
         x, y = data.get("x"), data.get("y")
-        if (x is None or y is None) and data.get("geometry") is not None:
+        if (_is_missing_scalar(x) or _is_missing_scalar(y)) and data.get("geometry") is not None:
             centroid = data["geometry"].centroid
             x, y = centroid.x, centroid.y
-        located = x is not None and y is not None and not (math.isnan(x) or math.isnan(y))
+        located = not (_is_missing_scalar(x) or _is_missing_scalar(y))
         length = data.get("length")
         length = round(float(length), 6) if length is not None and not pd.isna(length) else 0.0
         if not located:

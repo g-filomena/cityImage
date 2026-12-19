@@ -111,9 +111,11 @@ def assert_valid_network(nodes, edges, crs, *, three_d=False, orphans_allowed=Fa
 
 
 def _node_z(nodes):
-    if "z" in nodes.columns:
-        return nodes["z"].fillna(0.0).to_numpy(float)
-    return np.zeros(len(nodes))
+    """Each node's z as ``clean_duplicate_nodes`` tells points apart: an unknown z (missing, or
+    no z column) is one value, the same as another unknown z and as no known one."""
+    if "z" not in nodes.columns:
+        return [None] * len(nodes)
+    return [None if pd.isna(z) else float(z) for z in nodes["z"]]
 
 
 def assert_index_convention(frame, id_column, *, original=None, always_ids=False):

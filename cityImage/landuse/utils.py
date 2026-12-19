@@ -4,6 +4,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..data_utils import _is_missing_scalar
+
 FALSEY_OSM_TAG_VALUES = {"no", "false", "0"}
 _COLON_RE = re.compile(r":+")
 _WS_RE = re.compile(r"\s+")
@@ -12,15 +14,6 @@ _MULTI_UNDERSCORE_RE = re.compile(r"_+")
 
 # Tokens to drop after normalization.
 _DROP = {"yes", "no", "true", "false", "1", "0", "unknown", "unclassified", "fixme", "none", ""}
-
-
-def _is_missing_scalar(value: Any) -> bool:
-    """True for None/NA/NaN scalars; False for list-like values."""
-    if value is None or value is pd.NA:
-        return True
-    if isinstance(value, (list, tuple, set, dict, np.ndarray, pd.Series)):
-        return False
-    return bool(pd.isna(value))
 
 
 def _is_truthy_osm_tag_value(value: Any) -> bool:
@@ -112,7 +105,7 @@ def _normalize_token(value: object) -> str | None:
       - collapse duplicate underscores
       - strip leading/trailing underscores
     """
-    if value is None:
+    if _is_missing_scalar(value):
         return None
 
     string = str(value).strip().lower()
@@ -139,7 +132,7 @@ def _clean_tokens(raw_tokens: Any) -> list[str]:
     list[str]
         Normalized base tokens (no qualification is applied here).
     """
-    if raw_tokens is None:
+    if _is_missing_scalar(raw_tokens):
         return []
 
     if isinstance(raw_tokens, str):
@@ -158,7 +151,7 @@ def _clean_tokens(raw_tokens: Any) -> list[str]:
             cleaned.append(token)
 
     for item in items:
-        if item is None:
+        if _is_missing_scalar(item):
             continue
 
         text = item.strip() if isinstance(item, str) else str(item).strip()

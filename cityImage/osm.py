@@ -19,6 +19,7 @@ from shapely.geometry import Point
 
 from .adapters import standardize_buildings_gdf
 from .barriers import barrier_osm_feature_tags, barriers_from_osm_features
+from .data_utils import _is_missing_scalar
 from .geometry import gdf_multipolygon_to_polygon
 from .landuse import classify_land_uses_raws_into_OSMgroups, derive_land_uses_raw_fromOSM
 from .network import _resolve_list_edges_gdf, reset_index_graph_gdfs
@@ -93,19 +94,22 @@ def _required_distance(distance: float | None, download_method: str) -> float:
 
 
 def _unit_overlaps_for_land_uses(value):
-    """Return equal overlap weights matching a land-use list (none for no land use)."""
+    """Equal overlap weights, one per entry of a land-use list (none for no land use). A missing
+    entry (None, NaN) is not a land use: it takes no share, so the weights stay aligned with the
+    entries and the known ones share the building."""
     if isinstance(value, tuple | set | list):
-        values = [item for item in value if item is not None]
-    elif value is None:
+        values = list(value)
+    elif _is_missing_scalar(value):
         values = []
     else:
         values = [value]
 
-    if not values:
-        return []
+    known = [not _is_missing_scalar(item) for item in values]
+    if not any(known):
+        return [0.0] * len(values)
 
-    weight = 1.0 / len(values)
-    return [weight] * len(values)
+    weight = 1.0 / sum(known)
+    return [weight if is_known else 0.0 for is_known in known]
 
 
 def _normalise_crs(crs: Any) -> Any:

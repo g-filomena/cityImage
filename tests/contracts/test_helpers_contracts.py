@@ -14,6 +14,8 @@
   the hue, never darkens for an amount in [0, 1] and changes nothing at 1; ``rand_cmap`` has
   ``nlabels`` colours (one at least), the same for the same seed, without touching NumPy's global
   random state; ``random_colors_list`` gives ``nlabels`` colours within their bounds.
+- Missing values: every helper that reads a data value takes ``None``, NaN, ``pd.NA`` and
+  ``NaT`` alike, alone or in a list, as ``None`` (see ``MISSING_READERS``).
 """
 
 from __future__ import annotations
@@ -278,3 +280,40 @@ def test_random_colors_list(nlabels, hsv):
 def test_kindlmann_runs_from_black_to_white():
     cmap = ci.kindlmann()
     assert cmap(0.0)[:3] == pytest.approx((0, 0, 0)) and cmap(1.0)[:3] == pytest.approx((1, 1, 1))
+
+
+# --- None, NaN, pd.NA and NaT are one missing value -------------------------------------------
+
+MISSING = {"None": None, "NaN": np.nan, "pd.NA": pd.NA, "NaT": pd.NaT, "float nan": float("nan")}
+
+
+def _missing_readers():
+    from cityImage.landuse.utils import _clean_tokens, _normalize_token, _to_list
+    from cityImage.osm import _unit_overlaps_for_land_uses
+    from cityImage.pipeline import _gpkg_value, _highway_values
+
+    return {
+        "_clean_tokens": _clean_tokens,
+        "_normalize_token": _normalize_token,
+        "_to_list": _to_list,
+        "_unit_overlaps_for_land_uses": _unit_overlaps_for_land_uses,
+        "_highway_values": _highway_values,
+        "_gpkg_value": _gpkg_value,
+    }
+
+
+MISSING_READERS = list(_missing_readers())
+# Not checked on lists: _normalize_token takes a single value, _to_list hands a list back as given.
+SCALAR_ONLY = {"_normalize_token", "_to_list"}
+# Checked on lists only: a missing value alone goes to the GeoPackage as it is, and is NULL there.
+LIST_ONLY = {"_gpkg_value"}
+
+
+@pytest.mark.parametrize("missing", list(MISSING))
+@pytest.mark.parametrize("reader", MISSING_READERS)
+def test_every_missing_value_reads_as_none(reader, missing):
+    read = _missing_readers()[reader]
+    if reader not in LIST_ONLY:
+        assert read(MISSING[missing]) == read(None)
+    if reader not in SCALAR_ONLY:
+        assert read(["retail", MISSING[missing]]) == read(["retail", None])

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..data_utils import _is_missing_scalar
 from .tags import (
     EXCLUDE_AMENITIES,
     OSM_DOMAIN_GROUPS,
@@ -24,7 +25,6 @@ from .tags import (
 )
 from .utils import (
     _clean_tokens,
-    _is_missing_scalar,
     _is_truthy_osm_tag_value,
     _normalize_token,
 )

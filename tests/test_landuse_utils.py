@@ -8,10 +8,10 @@ import pandas as pd
 from shapely.geometry import Point
 
 import cityImage as ci
+from cityImage.data_utils import _is_missing_scalar
 from cityImage.landuse.utils import (
     _clean_tokens,
     _is_canonical_token,
-    _is_missing_scalar,
     _is_truthy_osm_tag_value,
     _normalize_token,
     _to_list,

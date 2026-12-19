@@ -25,18 +25,8 @@ from shapely.geometry import LineString
 
 from .angles import _round_coord as _coord_key
 from .angles import angle_line_geometries
+from .data_utils import _is_missing_scalar
 from .street_network import network_aware
-
-
-def _is_missing_scalar(value: Any) -> bool:
-    """Return True for scalar missing values, False for list-like/geometries."""
-    if isinstance(value, list):
-        return False
-
-    try:
-        return bool(pd.isna(value))
-    except (TypeError, ValueError):
-        return False
 
 
 def _node_attribute_columns(gdf: pd.DataFrame) -> list[str]:
