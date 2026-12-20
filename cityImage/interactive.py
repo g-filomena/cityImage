@@ -10,8 +10,10 @@ interviewees) are the four Lynch classes of the scores (``lynch_class`` 1, the s
 - nodes: circles, dark, densely dotted, sparsely dotted, hatched;
 - landmarks: a six-pointed star, a large open triangle, a small filled triangle, a small open
   triangle, all pointing down;
-- edges: a band with ticks across it, drawn in screen pixels so that it keeps its spacing at
-  every zoom;
+- edges: a hatched band with a dark outline, ``_EDGE_HALF_WIDTH`` metres to either side of the
+  barriers. The barriers are drawn as one band: two carriageways of a road, or a coast with a
+  road or a railway along it, join instead of overlapping (only the drawing: ``edges`` keeps
+  every barrier);
 - districts: freehand areas of dots or of hatching, a different one for neighbouring districts,
   under everything else. Each is drawn apart from its neighbours, with rounded corners and a
   wavering double outline; where two district polygons overlap, the overlap goes to the
@@ -49,6 +51,9 @@ _LANDMARK_SIDE = {1: 62.0, 2: 50.0, 3: 24.0, 4: 22.0}
 _LANDMARK_WEIGHT = {1: 2.4, 2: 2.2, 3: 1.4, 4: 1.4}
 # Transparency of edges and nodes, so that the paths and the districts under them show.
 _EDGE_OPACITY = 0.6
+# The band of the edges, in metres to either side of a barrier: barriers closer than twice this
+# join in one band.
+_EDGE_HALF_WIDTH = 12.0
 _NODE_OPACITY = 0.75
 # Districts, in metres: the white gap left between neighbours, the rounding of the corners.
 _DISTRICT_GAP = 15.0
@@ -210,22 +215,29 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
         )
 
     if edges is not None:
-        # A black band with a white core gives the two sides of Lynch's edge; a short dash
-        # across the core gives its ticks. Widths and dashes are in pixels, so the symbol keeps
-        # its spacing at every zoom.
+        # One band for all the barriers, its outline the two sides of Lynch's edge and its
+        # hatching the ticks; the barriers themselves, invisible, answer the hover.
         group = layer("Context", "Edges")
-        for style in (
-            {"color": INK, "weight": 7, "opacity": _EDGE_OPACITY},
-            {"color": "#ffffff", "weight": 4.5, "opacity": 1},
-            {
-                "color": INK,
-                "weight": 4.5,
-                "opacity": _EDGE_OPACITY,
-                "dashArray": "1.5 7",
-                "lineCap": "butt",
-            },
-        ):
-            add(edges, group, lambda f, style=style: style, tooltip=["barrier_type"])
+        band = _edge_band(edges)
+        if band is not None:
+            hatch = stripes(45, 3)
+            add(
+                band,
+                group,
+                lambda f: {
+                    "color": INK,
+                    "weight": 1.2,
+                    "opacity": _EDGE_OPACITY,
+                    "fillPattern": hatch,
+                    "fillOpacity": _EDGE_OPACITY,
+                },
+            )
+        add(
+            edges,
+            group,
+            lambda f: {"color": INK, "weight": 10, "opacity": 0},
+            tooltip=["barrier_type"],
+        )
 
     if paths is not None:
         add(
@@ -361,14 +373,29 @@ def _symbol(element: str, name: str) -> str:
     shape = shapes.get((element, lynch_class)) or {
         "Districts": '<path d="M3 11 q1 -8 9 -9 q11 -1 13 5 q1 7 -10 7.5 q-10 1 -12 -3.5z" '
         'fill="url(#ci-district)" stroke="#808080"/>',
-        "Edges": '<line x1="2" y1="8" x2="26" y2="8" stroke="#111" stroke-width="7" '
-        'stroke-opacity="0.6"/><line x1="2" y1="8" x2="26" y2="8" stroke="#fff" '
-        'stroke-width="4.5"/><line x1="2" y1="8" x2="26" y2="8" stroke="#111" '
-        'stroke-width="4.5" stroke-opacity="0.6" stroke-dasharray="1.5 5"/>',
+        "Edges": '<rect x="2" y="4.5" width="24" height="7" fill="url(#ci-hatch)" '
+        'stroke="#111" stroke-opacity="0.6" fill-opacity="0.6"/>',
         "Street network": '<path d="M2 12 L12 6 L26 9 M12 6 L15 1" fill="none" '
         'stroke="#aaa" stroke-width="1"/>',
     }.get(name, "")
     return f'<svg class="ci-symbol" width="28" height="16">{shape}</svg>'
+
+
+def _edge_band(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame | None:
+    """The barriers of ``edges`` as one band, ``_EDGE_HALF_WIDTH`` metres to either side of each
+    (of a water body or a park, of its outline): barriers closer than the band's width join in
+    it. None when there is no barrier to draw. ``edges`` is in a CRS in metres, as every layer of
+    a CityImage."""
+    geometries = edges.geometry[edges.geometry.notna() & ~edges.geometry.is_empty].to_numpy()
+    if len(geometries) == 0:
+        return None
+    polygonal = np.isin(shapely.get_type_id(geometries), (3, 6))  # Polygon, MultiPolygon
+    geometries = np.where(polygonal, shapely.boundary(geometries), geometries)
+    band = shapely.union_all(shapely.buffer(geometries, _EDGE_HALF_WIDTH, quad_segs=4))
+    band = shapely.simplify(band, _EDGE_HALF_WIDTH / 6)
+    if band.is_empty:
+        return None
+    return gpd.GeoDataFrame(geometry=[band], crs=edges.crs)
 
 
 def _sketched_districts(
@@ -564,11 +591,8 @@ _LEGEND = """
           stroke-dasharray="7 4"/>
     <line x1="132" y1="148" x2="172" y2="148" stroke="#111" stroke-width="3"
           stroke-dasharray="0.1 6" stroke-linecap="round"/>
-    <line x1="192" y1="34" x2="232" y2="34" stroke="#111" stroke-width="7"
-          stroke-opacity="0.6"/>
-    <line x1="192" y1="34" x2="232" y2="34" stroke="#fff" stroke-width="4.5"/>
-    <line x1="192" y1="34" x2="232" y2="34" stroke="#111" stroke-width="4.5"
-          stroke-opacity="0.6" stroke-dasharray="1.5 7"/>
+    <rect x="192" y="29" width="40" height="10" fill="url(#ci-hatch)" stroke="#111"
+          stroke-opacity="0.6" fill-opacity="0.6"/>
     <text x="212" y="62" text-anchor="middle" font-style="italic" fill="#666">not ranked</text>
     <circle cx="270" cy="34" r="12" fill="#3a3a3a" stroke="#111"/>
     <circle cx="270" cy="72" r="11" fill="url(#ci-dense)" stroke="#111"/>

@@ -71,6 +71,9 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   margins meet, each point goes to the nearest district. Districts never overlap; on the
   gallery's cities they cover 72-94% of the study area (was 38-62%). Partitions, node
   membership and gateways are unchanged.
+- `explore()` draws the edges as one hatched band around all the barriers: two carriageways of a
+  road, or a coast with a road or a railway along it, join instead of overlapping (only the
+  drawing; `edges` keeps every barrier).
 - **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the
   hull of the nodes). The partition still runs on the wider district network (`district_place`,
   or the study area and `district_margin`); the polygons were returned whole, so a district
