@@ -765,7 +765,8 @@ def simplify_graph(
     are kept (see clean_same_vertexes_edges). Merging the last pseudo-node of a loop street leaves
     a self-loop, which is kept: whether it stays is clean_network's `self_loops`. Each
     attribute of a merged segment takes the non-null value covering the greatest length among the
-    segments merged into it.
+    segments merged into it; a tie goes to the value first by its text, so the result does not
+    depend on the IDs.
 
     With `preserve_direction`, a pseudo-node is kept where merging would lose the direction of a
     one-way street (``oneway`` True, 1 or "yes"): one segment is one-way and the other is not, or
@@ -912,9 +913,9 @@ _STRUCTURAL_EDGE_COLUMNS = frozenset(
 def _merge_attributes(edges_gdf, original, merged):
     """Give each merged edge, per attribute, the non-null value covering the most length.
 
-    ``merged`` maps a surviving edgeID to the edgeIDs of ``original`` merged into it. Ties go to
-    the value met first along that list. Only the merged rows are written, so the other rows and
-    each column's dtype are left as they are.
+    ``merged`` maps a surviving edgeID to the edgeIDs of ``original`` merged into it. A tie goes
+    to the value first by its text (``repr``), whatever the IDs or the order of the pieces. Only
+    the merged rows are written, so the other rows and each column's dtype are left as they are.
     """
     lengths = original.geometry.length
     long = pd.DataFrame(
@@ -932,15 +933,20 @@ def _merge_attributes(edges_gdf, original, merged):
         if frame.empty:
             continue  # no merged edge has a value; each already carries a missing one
         frame["_k"] = [repr(value) for value in frame["_v"]]
-        weight = frame.groupby(["_target", "_k"], sort=False)["_w"].sum()
-        best = weight.groupby(level=0, sort=False).idxmax()
+        # Lengths rounded, so that pieces of equal length tie whatever their float noise.
+        weight = frame.groupby(["_target", "_k"], sort=False)["_w"].sum().round(9).reset_index()
+        best = weight.sort_values(
+            ["_target", "_w", "_k"], ascending=[True, False, True], kind="stable"
+        ).drop_duplicates("_target")
         # The piece each winning value was first met on: taking the value from the column by
         # that piece keeps the column's dtype.
         first_piece = frame.drop_duplicates(["_target", "_k"]).set_index(["_target", "_k"])[
             "_piece"
         ]
-        targets = list(best.index)
-        chosen = original[column].loc[[first_piece.loc[key] for key in best]]
+        targets = list(best["_target"])
+        chosen = original[column].loc[
+            [first_piece.loc[key] for key in zip(best["_target"], best["_k"], strict=True)]
+        ]
         chosen.index = targets
         edges_gdf.loc[targets, column] = chosen
     return edges_gdf

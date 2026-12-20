@@ -66,7 +66,7 @@ removed in 4.0. The top level goes from 175 names to 103.
   `clean_network` always did; `is_clean` took a network whose only problem was an elevator for
   clean.
 
-## [3.2.0] — 2026-12-16
+## [3.2.0] — 2026-12-20
 
 ### Added
 
@@ -280,6 +280,10 @@ against oracles written independently. It found the following.
 - **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`, `clean_same_vertexes_edges`), the one
   kept is the one with the most attributes, then the first by its values; it was the first by ID
   or row order, so the result (e.g. its `oneway`) depended on the order of the rows.
+- **⚠ behaviour** `simplify_graph`: when the pieces of a merged edge tie on an attribute (two
+  names over the same length), the value first by its text is kept; it was the first piece's by
+  ID, so the merged edge's `name` or `oneway`, and through them which copy of a street mapped
+  twice `clean_network` kept, depended on the IDs.
 - `consolidate_edges` keeps real loop streets (it dropped them); `consolidate_nodes` takes an
   empty network, and with `consolidate_edges_too=True` drops a consolidated node left without
   edges (it stayed as an orphan).
