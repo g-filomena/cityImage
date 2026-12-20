@@ -29,12 +29,13 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from shapely.geometry import Point
 
 import cityImage as ci
 from cityImage.landuse.classify import UNCLASSIFIED
+from cityImage.plotting.colors import _rgb_to_hls
 from tests.contracts import catalogue as cat
 from tests.contracts import invariants as inv
 
@@ -245,10 +246,13 @@ def test_normalize(n, a, width1, b, width2):
     rgb=st.tuples(st.floats(0, 1), st.floats(0, 1), st.floats(0, 1)),
     amount=st.floats(0, 1),
 )
+@example(rgb=(1.0, 1.0, 1e-09), amount=0.0)  # colorsys divides by zero on Python 3.10
+@example(rgb=(1.0, 1.0, 1.0 - 2**-52), amount=1.0)
 def test_lighten_color(rgb, amount):
     lighter = ci.plotting.lighten_color(rgb, amount)
-    hue, light, saturation = colorsys.rgb_to_hls(*rgb)
-    new_hue, new_light, _ = colorsys.rgb_to_hls(*lighter)
+    # cityImage's rgb_to_hls: colorsys's divides by zero on Python 3.10 for some light colours.
+    hue, light, saturation = _rgb_to_hls(*rgb)
+    new_hue, new_light, _ = _rgb_to_hls(*lighter)
     assert new_light >= light - 1e-9
     assert all(0 - 1e-9 <= c <= 1 + 1e-9 for c in lighter)
     assert ci.plotting.lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)

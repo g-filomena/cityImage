@@ -159,6 +159,25 @@ def normalize(n, range1, range2):
     return (delta2 * (n - range1[0]) / delta1) + range2[0]
 
 
+def _rgb_to_hls(r, g, b):
+    """``colorsys.rgb_to_hls`` as Python 3.11.5+ computes it: before (3.10), a light colour whose
+    channels sum to just under 2 divides by zero (CPython gh-106498)."""
+    maxc, minc = max(r, g, b), min(r, g, b)
+    sumc, rangec = maxc + minc, maxc - minc
+    lightness = sumc / 2.0
+    if minc == maxc:
+        return 0.0, lightness, 0.0
+    saturation = rangec / sumc if lightness <= 0.5 else rangec / (2.0 - maxc - minc)
+    rc, gc, bc = ((maxc - c) / rangec for c in (r, g, b))
+    if r == maxc:
+        hue = bc - gc
+    elif g == maxc:
+        hue = 2.0 + rc - bc
+    else:
+        hue = 4.0 + gc - rc
+    return (hue / 6.0) % 1.0, lightness, saturation
+
+
 def lighten_color(color, amount=0.5):
     """
     Lightens the given color by multiplying (1-luminosity) by the given amount.
@@ -179,5 +198,5 @@ def lighten_color(color, amount=0.5):
         c = mc.cnames[color]
     except KeyError:
         c = color
-    c = colorsys.rgb_to_hls(*mc.to_rgb(c))
+    c = _rgb_to_hls(*mc.to_rgb(c))
     return colorsys.hls_to_rgb(c[0], 1 - amount * (1 - c[1]), c[2])
