@@ -9,7 +9,9 @@ For every entry of the table:
 - a private name says, in its warning, why it goes;
 - a name that left the top level warns there only, and stays public and quiet in its module;
 - a replaced function warns when called, at the caller's line, and scores as its replacement
-  does with the same weights.
+  does with the same weights;
+- a deprecated argument (no new name) warns once, at the caller's line, and still does what it
+  did.
 
 A submodule is reached from the package (``ci.landuse``) without importing it first.
 """
@@ -188,6 +190,59 @@ def test_a_renamed_argument_warns_at_the_callers_line_and_answers_as_the_new_one
         _same(out, function(**{new: value}))
     with pytest.raises(TypeError, match=new):
         function(**{old: value, new: value})
+
+
+def _deprecated_argument_calls():
+    """For each ``DEPRECATED_ARGUMENTS`` entry, a call with the argument, and what it still does:
+    the buildings without a land use read as ``default_land_use``."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    buildings = gpd.GeoDataFrame(
+        {
+            "buildingID": [0, 1, 2],
+            "land_uses": [["commercial"], [], ["residential"]],
+            "land_uses_overlap": [[1.0], [], [1.0]],
+        },
+        geometry=[box(0, 0, 10, 10), box(20, 0, 30, 10), box(40, 0, 50, 10)],
+        crs="EPSG:32632",
+    )
+    filled = buildings.assign(land_uses=[["commercial"], ["residential"], ["residential"]])
+    filled = filled.assign(land_uses_overlap=[[1.0], [1.0], [1.0]])
+    components = {"compute_visibility": False, "compute_cultural": False}
+    return {
+        "pragmatic_score default_land_use": (
+            lambda: ci.pragmatic_score(buildings, default_land_use="residential"),
+            lambda: ci.pragmatic_score(filled),
+        ),
+        "score_building_components pragmatic_default_land_use": (
+            lambda: ci.score_building_components(
+                buildings, pragmatic_default_land_use="residential", **components
+            ),
+            lambda: ci.score_building_components(filled, **components),
+        ),
+        "LandmarkScoringConfig pragmatic_default_land_use": (
+            lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
+            lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
+        ),
+    }
+
+
+@pytest.mark.parametrize("entry", sorted(_deprecation.DEPRECATED_ARGUMENTS))
+def test_a_deprecated_argument_warns_at_the_callers_line_and_still_works(entry):
+    deprecated, same = _deprecated_argument_calls()[entry]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = deprecated()
+    future = [w for w in caught if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1 and future[0].filename == __file__, [str(w.message) for w in caught]
+    where, name = entry.split()
+    assert repr(name) in str(future[0].message) and where in str(future[0].message)
+    if hasattr(out, "columns"):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            expected = same()
+        assert out["prag"].tolist() == expected["prag"].tolist()
 
 
 def test_a_deprecated_name_is_in_one_table_only():

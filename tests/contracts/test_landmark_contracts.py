@@ -8,7 +8,7 @@
   itself and its neighbours, ``2dvis`` is an area; ``3dvis`` is in [0, 1] where the height is
   known, 0 for a building no sight line reaches; ``cult`` sums the readable scores of the historic
   elements on a building, NaN where all are unreadable, 0 where there is none; ``prag`` is in
-  [0, 1].
+  [0, 1], NaN for a building without a known land use.
 - ``score_buildings_global``: ``gScore`` the sum of the weighted rescaled components, an unknown
   component skipped.
 - ``score_buildings_local`` with a radius that takes in every building is the global score.
@@ -189,7 +189,10 @@ def test_component(component, layout):
     elif component == "cultural":
         assert out["cult"].notna().all() and (out["cult"] >= 0).all()
     else:
-        assert ((out["prag"] >= 0) & (out["prag"] <= 1)).all()
+        known = out["prag"].dropna()
+        assert ((known >= 0) & (known <= 1)).all()
+        no_land_use = ~buildings["land_uses"].map(ci.schema._has_known_land_use)
+        assert out.loc[no_land_use.to_numpy(), "prag"].isna().all()
 
 
 @pytest.mark.parametrize("component", list(COMPONENTS))

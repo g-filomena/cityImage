@@ -46,7 +46,6 @@ THROUGH = {
     "SchemaReport": "validate_nodes_gdf",
     "apply_resolution_rules": "raw_land_uses_from_osm",
     "drop_redundant_group_label": "raw_land_uses_from_osm",
-    "LandmarkScoringConfig": "image_of_the_city",
     "validate_score_weights": "score_buildings_local",
     "Plot": "plot_gdf",
     "MultiPlot": "plot_grid_gdfs_column",

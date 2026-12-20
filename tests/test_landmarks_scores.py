@@ -151,11 +151,11 @@ def test_pragmatic_score_measures_unexpectedness_between_neighbours():
     assert prag[2] >= prag[0]
 
 
-def test_pragmatic_score_defaults_missing_land_use_columns():
+def test_pragmatic_score_without_land_use_columns_is_unknown():
     buildings = _buildings(2)  # no land_uses / overlap columns
     out = ci.pragmatic_score(buildings, search_radius=50)
     assert "prag" in out.columns
-    assert out["prag"].notna().all()
+    assert out["prag"].isna().all()
 
 
 def test_score_buildings_global_produces_component_and_global_scores():

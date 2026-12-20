@@ -12,6 +12,8 @@ submodules' ``__getattr__``.
 - ``RENAMED_PARAMETERS``: a keyword argument that has a new name. The functions marked with
   ``renamed_parameters`` (and ``StreetNetwork``'s cleaning options) take the old one, with a
   ``FutureWarning``.
+- ``DEPRECATED_ARGUMENTS``: a keyword argument that goes, with no new name. Until 4.0 it still does
+  what it did, with a ``FutureWarning`` (``warn_deprecated_argument``).
 
 Every entry is checked by ``tests/contracts/test_deprecations.py``: the old name warns and gives
 the very object of the new one.
@@ -55,6 +57,18 @@ RENAMED: dict[str, tuple[str, str]] = {
 RENAMED_PARAMETERS: dict[str, str] = {
     "same_vertexes_edges": "same_vertices_edges",
     "same_vertexes_tolerance": "same_vertices_tolerance",
+}
+
+# "function argument" -> advice: an argument that goes with no new name (see
+# warn_deprecated_argument); it still works until 4.0
+_UNKNOWN_LAND_USE = (
+    "a building without a known land use has no pragmatic score (NaN); give the buildings their "
+    "land uses instead"
+)
+DEPRECATED_ARGUMENTS: dict[str, str] = {
+    "pragmatic_score default_land_use": _UNKNOWN_LAND_USE,
+    "score_building_components pragmatic_default_land_use": _UNKNOWN_LAND_USE,
+    "LandmarkScoringConfig pragmatic_default_land_use": _UNKNOWN_LAND_USE,
 }
 
 _INTERNAL = "it is internal to cityImage"
@@ -172,7 +186,11 @@ def _first_frame_outside_cityimage() -> int:
     package = os.path.dirname(os.path.abspath(__file__))
     frame: Any = sys._getframe(1)  # the function about to warn: stacklevel 1
     level = 1
-    while frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(package):
+    # code that cityImage generates (a dataclass's __init__) has a file name such as "<string>"
+    while frame is not None and (
+        frame.f_code.co_filename.startswith("<")
+        or os.path.abspath(frame.f_code.co_filename).startswith(package)
+    ):
         frame = frame.f_back
         level += 1
     return level
@@ -195,6 +213,17 @@ def new_parameter_names(options: dict[str, Any], where: str) -> dict[str, Any]:
         )
         out[new] = out.pop(old)
     return out
+
+
+def warn_deprecated_argument(where: str, name: str) -> None:
+    """Warn, at the line that called cityImage, that ``name`` of ``where`` is deprecated
+    (``DEPRECATED_ARGUMENTS``)."""
+    warnings.warn(
+        f"the {name!r} argument of {where} is deprecated and will be removed in cityImage "
+        f"{REMOVED_IN}; {DEPRECATED_ARGUMENTS[f'{where} {name}']}",
+        FutureWarning,
+        stacklevel=_first_frame_outside_cityimage(),
+    )
 
 
 def renamed_parameters(func: Callable[..., Any]) -> Callable[..., Any]:

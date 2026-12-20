@@ -388,7 +388,7 @@ def buildings_from_osm(
     crs: Any = None,
     distance: float | None = 1000,
     min_area: float | None = 200,
-    default_land_use: str = "residential",
+    default_land_use: str | None = None,
     keep_osm_heights: bool = False,
 ) -> gpd.GeoDataFrame:
     """Download OSM buildings and convert them to cityImage building schema.
@@ -396,6 +396,10 @@ def buildings_from_osm(
     The function derives raw OSM land-use candidates, classifies them into
     cityImage land-use groups, removes very small polygons, and standardises
     building identifiers and area.
+
+    A building whose tags give no land use (``building=yes`` alone) has none: an empty
+    ``land_uses`` list, so no pragmatic score. ``default_land_use`` gives such buildings that
+    land use instead (``"residential"`` before 3.2).
 
     OSM ``height`` tags are kept only with ``keep_osm_heights=True``, read as metres (``"12 m"``,
     ``"12,5"``; see ``known_heights``). They usually cover only some buildings: a building
@@ -422,7 +426,7 @@ def buildings_from_osm(
         buildings = ox.projection.project_gdf(buildings)
 
     buildings = multipolygons_to_polygons(buildings)
-    buildings = raw_land_uses_from_osm(buildings, default=default_land_use)
+    buildings = raw_land_uses_from_osm(buildings, default=default_land_use or "")
     buildings = classify_raw_land_uses_into_osm_groups(
         buildings,
         land_uses_raw_column="land_uses_raw",

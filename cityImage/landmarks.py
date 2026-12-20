@@ -18,9 +18,10 @@ import pandas as pd
 import shapely
 from shapely.geometry import Point, Polygon, mapping
 
-from ._deprecation import module_getattr, warn_replaced
+from ._deprecation import module_getattr, warn_deprecated_argument, warn_replaced
 from .buildings import known_heights
-from .data_utils import rescale
+from .data_utils import _is_missing_scalar, rescale
+from .schema import _is_known_land_use
 
 logger = logging.getLogger(__name__)
 
@@ -356,121 +357,127 @@ def pragmatic_score(
     land_uses_column: str = "land_uses",
     overlaps_column: str = "land_uses_overlap",
     search_radius: float = 200,
-    default_land_use: str = "unclassified",
+    default_land_use: str | None = None,
 ):
-    """Compute a pragmatic landmark component from semantic land-use labels.
+    """Compute the pragmatic landmark index ``prag``: how unexpected a building's land use is
+    among its neighbours'.
 
-    Missing or empty land-use labels are treated as ``default_land_use`` and
-    aligned with a full overlap weight of ``[1.0]``. A building with no other building within
-    ``search_radius`` is as unexpected as can be: 1.
+    For each land use of a building, 1 minus its weighted share among the known land uses of the
+    other buildings within ``search_radius``; a building's ``prag`` is the largest over its land
+    uses. The weights are ``overlaps_column``, aligned with the land uses (equal shares where
+    they are missing or do not match), and each building's known land uses share its weight.
+
+    A land use is unknown where the list is missing or empty, and an entry that is missing,
+    empty or ``"unknown"`` (``classify_sparse_land_uses``'s default) is no land use. A building
+    without a known land use has a NaN ``prag`` and adds nothing to its neighbours' shares; a
+    building with neighbours but none with a known land use has NaN too. A building with no other
+    building within ``search_radius`` is as unexpected as can be: 1.
+
+    ``default_land_use`` is deprecated: a label given to the buildings without a land use, read as
+    any other label (``"unknown"`` included), as cityImage did before 3.2.
     """
     gdf = buildings_gdf.copy()
+    if default_land_use is not None:
+        warn_deprecated_argument("pragmatic_score", "default_land_use")
+        is_land_use = _is_any_label
+    else:
+        is_land_use = _is_known_land_use
 
     def _as_list(v):
-        if isinstance(v, list):
-            return v
-        if isinstance(v, tuple):
-            return list(v)
-        if isinstance(v, set):
+        if isinstance(v, list | tuple | set):
             return list(v)
         if isinstance(v, np.ndarray):
             return v.tolist()
-        if v is None:
+        if _is_missing_scalar(v):
             return []
-        try:
-            if pd.isna(v):
-                return []
-        except Exception:
-            pass
         return [v]
 
-    if land_uses_column not in gdf.columns:
-        gdf[land_uses_column] = pd.Series(
-            [[default_land_use] for _ in range(len(gdf))],
-            index=gdf.index,
-            dtype="object",
-        )
+    for column in (land_uses_column, overlaps_column):
+        if column not in gdf.columns:
+            gdf[column] = pd.Series([[] for _ in range(len(gdf))], index=gdf.index, dtype="object")
+    labels = [_as_list(v) for v in gdf[land_uses_column]]
+    if default_land_use is not None:
+        labels = [v or [default_land_use] for v in labels]
+    gdf[land_uses_column] = pd.Series(labels, index=gdf.index, dtype="object")
 
-    if overlaps_column not in gdf.columns:
-        gdf[overlaps_column] = pd.Series(
-            [[] for _ in range(len(gdf))],
-            index=gdf.index,
-            dtype="object",
-        )
+    def _weights_for_row(row_labels, weights):
+        weights = _as_list(weights)
+        if not row_labels:
+            return []
+        try:
+            weights = [float(x) for x in weights]
+        except (TypeError, ValueError):
+            weights = []
+        total = float(np.nansum(weights)) if weights else 0.0
+        if len(weights) != len(row_labels) or not np.isfinite(total) or total <= 0:
+            return [1.0 / len(row_labels)] * len(row_labels)
+        return [x / total for x in weights]
 
-    gdf[land_uses_column] = gdf[land_uses_column].apply(lambda v: _as_list(v) or [default_land_use])
+    weights = [
+        _weights_for_row(row, w) for row, w in zip(labels, gdf[overlaps_column], strict=True)
+    ]
+    gdf[overlaps_column] = pd.Series(weights, index=gdf.index, dtype="object")
 
     if gdf.empty:
         gdf["prag"] = pd.Series(dtype=float, index=gdf.index)
         return gdf
 
-    def _weights_for_row(row):
-        labels = row[land_uses_column]
-        weights = _as_list(row[overlaps_column])
-
-        if len(labels) == 0:
-            return []
-        if len(weights) != len(labels):
-            return [1.0 / len(labels)] * len(labels)
-
-        try:
-            weights = [float(x) for x in weights]
-        except Exception:
-            return [1.0 / len(labels)] * len(labels)
-
-        total = float(np.nansum(weights))
-        if not np.isfinite(total) or total <= 0:
-            return [1.0 / len(labels)] * len(labels)
-
-        return [x / total for x in weights]
-
-    gdf["_ci_row_id"] = np.arange(len(gdf))
-    gdf["_w_list"] = gdf.apply(_weights_for_row, axis=1)
-    gdf[overlaps_column] = pd.Series(gdf["_w_list"].tolist(), index=gdf.index, dtype="object")
-    gdf["_lu_w"] = gdf.apply(
-        lambda r: list(zip(r[land_uses_column], r["_w_list"], strict=False)),
-        axis=1,
-    )
-
-    gdf_exploded = gdf.explode("_lu_w", ignore_index=False)
-    gdf_exploded[land_uses_column] = gdf_exploded["_lu_w"].apply(
-        lambda x: x[0] if isinstance(x, tuple) else x
-    )
-    gdf_exploded["_w"] = gdf_exploded["_lu_w"].apply(
-        lambda x: float(x[1]) if isinstance(x, tuple) else 1.0
-    )
-
-    # Unexpectedness of each (building, land use): 1 - the weighted share of that land use among
-    # the land uses of the other buildings within ``search_radius``; 1 with no such building.
-    # One query of the spatial index pairs each building's buffer with the land-use rows it
-    # meets.
-    row_ids = gdf_exploded["_ci_row_id"].to_numpy()
-    buffers = gdf.geometry.buffer(search_radius)
-    building_pos, row_pos = gdf_exploded.sindex.query(buffers, predicate="intersects")
-    pairs = pd.DataFrame(
+    # The known land uses, one row each, their weights sharing the building's.
+    rows: list[int] = []
+    known_labels: list[Any] = []
+    known_weights: list[float] = []
+    for position, (row_labels, row_weights) in enumerate(zip(labels, weights, strict=True)):
+        known = [
+            (label, w)
+            for label, w in zip(row_labels, row_weights, strict=True)
+            if is_land_use(label)
+        ]
+        total = sum(w for _, w in known if np.isfinite(w))
+        for label, w in known:
+            rows.append(position)
+            known_labels.append(label)
+            known_weights.append(w / total if total > 0 else 1.0 / len(known))
+    known_uses = pd.DataFrame(
         {
-            "building": gdf["_ci_row_id"].to_numpy()[building_pos],
-            "neighbour": row_ids[row_pos],
-            "label": gdf_exploded[land_uses_column].to_numpy()[row_pos],
-            "w": gdf_exploded["_w"].to_numpy()[row_pos],
+            "neighbour": np.asarray(rows, dtype=np.int64),
+            "label": pd.Series(known_labels, dtype=object),
+            "w": np.asarray(known_weights, dtype=float),
         }
     )
-    pairs = pairs[pairs["building"] != pairs["neighbour"]]
-    total_w = pairs.groupby("building")["w"].sum()
-    label_w = pairs.groupby(["building", "label"])["w"].sum()
 
-    own = pd.DataFrame({"building": row_ids, "label": gdf_exploded[land_uses_column].to_numpy()})
-    total = own["building"].map(total_w).fillna(0.0).to_numpy()
-    same = (
-        pd.Series(label_w.reindex(pd.MultiIndex.from_frame(own)).to_numpy()).fillna(0.0).to_numpy()
+    # The pairs of buildings within ``search_radius`` of each other: one query of the index.
+    building_pos, neighbour_pos = gdf.sindex.query(
+        gdf.geometry.buffer(search_radius), predicate="intersects"
     )
+    other = building_pos != neighbour_pos
+    pairs = pd.DataFrame(
+        {
+            "building": building_pos[other].astype(np.int64),
+            "neighbour": neighbour_pos[other].astype(np.int64),
+        }
+    )
+    has_neighbour = np.zeros(len(gdf), dtype=bool)
+    has_neighbour[pairs["building"].to_numpy()] = True
+    shares = pairs.merge(known_uses, on="neighbour")
+    total_w = shares.groupby("building")["w"].sum()
+    label_w = shares.groupby(["building", "label"])["w"].sum()
+
+    own = known_uses.rename(columns={"neighbour": "building"})
+    total = own["building"].map(total_w).fillna(0.0).to_numpy()
+    same = label_w.reindex(pd.MultiIndex.from_frame(own[["building", "label"]])).to_numpy()
+    same = np.nan_to_num(same.astype(float), nan=0.0)
+    alone = ~has_neighbour[own["building"].to_numpy()]
     with np.errstate(divide="ignore", invalid="ignore"):
-        prag = np.where(total > 0, 1.0 - same / total, 1.0)
+        prag = np.where(total > 0, 1.0 - same / total, np.where(alone, 1.0, np.nan))
 
-    scores = pd.Series(prag).groupby(row_ids).max()
-    gdf["prag"] = gdf["_ci_row_id"].map(scores).astype(float)
+    scores = pd.Series(prag, dtype=float).groupby(own["building"].to_numpy()).max()
+    gdf["prag"] = pd.Series(np.arange(len(gdf)), index=gdf.index).map(scores).astype(float)
+    return gdf
 
-    return gdf.drop(columns=["_ci_row_id", "_w_list", "_lu_w"], errors="ignore")
+
+def _is_any_label(label: Any) -> bool:
+    """With the deprecated ``default_land_use``: every entry that is not missing is a label."""
+    return not _is_missing_scalar(label)
 
 
 # The indexes of each component. The visual component is computed only where a building has a

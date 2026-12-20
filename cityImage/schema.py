@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .buildings import known_bases, known_heights
+from .data_utils import _is_missing_scalar
 
 NODE_ID = "nodeID"
 EDGE_ID = "edgeID"
@@ -25,6 +26,9 @@ GEOMETRY = "geometry"
 
 LAND_USES = "land_uses"
 LAND_USES_OVERLAP = "land_uses_overlap"
+# The land use of a building whose land use is not known (``classify_sparse_land_uses``): like a
+# missing or empty entry, it is no land use.
+UNKNOWN_LAND_USE = "unknown"
 LAND_USES_RAW = "land_uses_raw"
 
 AREA = "area"
@@ -95,6 +99,22 @@ def require_geometry(
 
     if not allow_empty and gdf.geometry.is_empty.any():
         raise SchemaError(f"{frame_name} contains empty geometries")
+
+
+def _is_known_land_use(label: Any) -> bool:
+    """Whether ``label``, an entry of a land-use list, is a land use: not missing, not empty and
+    not ``UNKNOWN_LAND_USE``."""
+    if _is_missing_scalar(label):
+        return False
+    text = str(label).strip()
+    return bool(text) and text != UNKNOWN_LAND_USE
+
+
+def _has_known_land_use(value: Any) -> bool:
+    """Whether a land-use cell (a list, a single label or missing) holds a known land use."""
+    if isinstance(value, (list, tuple, set, np.ndarray)):
+        return any(_is_known_land_use(label) for label in value)
+    return _is_known_land_use(value)
 
 
 def _is_list_like_cell(value: Any) -> bool:
@@ -240,6 +260,7 @@ _NAN_WHERE_NO_HEIGHT_OR_ALL = "where the height is unknown, or for every buildin
 _NAN_WHERE_UNKNOWN = "where it is not known"
 _NAN_WHERE_NOTHING_KNOWN = "exactly where every component it sums is unknown"
 _NAN_ONLY_WHERE_NOTHING_KNOWN = "only where every score index is unknown"
+_NAN_WHERE_NO_LAND_USE = "where the land use is unknown, and where every neighbour's is"
 _NAN_NEVER = "never"
 
 _SCORE_NAN_RULES: dict[str, str] = {
@@ -250,15 +271,14 @@ _SCORE_NAN_RULES: dict[str, str] = {
     **dict.fromkeys(("cult", "cult_sc", "cScore", "cScore_sc"), _NAN_WHERE_UNKNOWN),
     **dict.fromkeys(
         (
-            *(
-                f"{index}{sc}"
-                for index in ("area", "road", "2dvis", "neigh", "prag")
-                for sc in ("", "_sc")
-            ),
-            *(f"{component}{sc}" for component in ("sScore", "pScore") for sc in ("", "_sc")),
+            *(f"{index}{sc}" for index in ("area", "road", "2dvis", "neigh") for sc in ("", "_sc")),
+            *(f"sScore{sc}" for sc in ("", "_sc")),
         ),
         _NAN_NEVER,
     ),
+    # A building's prag is unknown without a known land use of its own, or when it has
+    # neighbours and none of them has one.
+    **dict.fromkeys(("prag", "prag_sc", "pScore", "pScore_sc"), _NAN_WHERE_NO_LAND_USE),
     **dict.fromkeys(("gScore", "gScore_sc"), _NAN_WHERE_NOTHING_KNOWN),
     # lScore writes no components, so only one direction can be read off the frame.
     **dict.fromkeys(("lScore", "lScore_sc"), _NAN_ONLY_WHERE_NOTHING_KNOWN),
@@ -284,6 +304,11 @@ def _score_problems(buildings_gdf: pd.DataFrame) -> list[str]:
     indexes = [c for c in _SCORE_INDEXES if c in gdf.columns]
     no_component = gdf[components].isna().all(axis=1).to_numpy() if components else None
     no_index = gdf[indexes].isna().all(axis=1).to_numpy() if indexes else None
+    no_land_use = (
+        ~gdf[LAND_USES].map(_has_known_land_use).to_numpy(dtype=bool)
+        if LAND_USES in gdf.columns
+        else np.ones(len(gdf), dtype=bool)
+    )
     everywhere = np.ones(len(gdf), dtype=bool)
     no_component = everywhere if no_component is None else no_component
     no_index = everywhere if no_index is None else no_index
@@ -307,6 +332,7 @@ def _score_problems(buildings_gdf: pd.DataFrame) -> list[str]:
             _NAN_WHERE_UNKNOWN: everywhere,
             _NAN_WHERE_NOTHING_KNOWN: nan == no_component,
             _NAN_ONLY_WHERE_NOTHING_KNOWN: ~nan | no_index,
+            _NAN_WHERE_NO_LAND_USE: nan | ~no_land_use,
             _NAN_NEVER: ~nan,
         }[rule]
         wrong = ~allowed

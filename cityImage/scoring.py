@@ -7,6 +7,7 @@ score is computed.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib import import_module
@@ -14,6 +15,7 @@ from typing import Any
 
 import geopandas as gpd
 
+from ._deprecation import warn_deprecated_argument
 from .schema import (
     LAND_USES,
     LAND_USES_OVERLAP,
@@ -62,9 +64,14 @@ class LandmarkScoringConfig:
         default_factory=lambda: DEFAULT_LOCAL_COMPONENT_WEIGHTS.copy()
     )
     pragmatic_search_radius: float = 200.0
-    pragmatic_default_land_use: str = "unclassified"
+    # deprecated: see pragmatic_score's default_land_use
+    pragmatic_default_land_use: str | None = None
     local_rescaling_radius: float = 1500.0
     visibility_method: str = "longest"
+
+    def __post_init__(self) -> None:
+        if self.pragmatic_default_land_use is not None:
+            warn_deprecated_argument("LandmarkScoringConfig", "pragmatic_default_land_use")
 
 
 def _landmark_module() -> Any:
@@ -125,7 +132,7 @@ def score_building_components(
     compute_pragmatic: bool = True,
     visibility_method: str = "longest",
     pragmatic_search_radius: float = 200.0,
-    pragmatic_default_land_use: str = "unclassified",
+    pragmatic_default_land_use: str | None = None,
     land_uses_column: str = LAND_USES,
     land_uses_overlap_column: str = LAND_USES_OVERLAP,
     structural_kwargs: Mapping[str, Any] | None = None,
@@ -175,13 +182,24 @@ def score_building_components(
         )
 
     if compute_pragmatic:
-        buildings = impl.pragmatic_score(
-            buildings,
-            search_radius=pragmatic_search_radius,
-            default_land_use=pragmatic_default_land_use,
-            land_uses_column=land_uses_column,
-            overlaps_column=land_uses_overlap_column,
-        )
+        if pragmatic_default_land_use is not None:
+            warn_deprecated_argument("score_building_components", "pragmatic_default_land_use")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)  # warned above, once
+                buildings = impl.pragmatic_score(
+                    buildings,
+                    search_radius=pragmatic_search_radius,
+                    default_land_use=pragmatic_default_land_use,
+                    land_uses_column=land_uses_column,
+                    overlaps_column=land_uses_overlap_column,
+                )
+        else:
+            buildings = impl.pragmatic_score(
+                buildings,
+                search_radius=pragmatic_search_radius,
+                land_uses_column=land_uses_column,
+                overlaps_column=land_uses_overlap_column,
+            )
 
     return buildings
 
@@ -312,13 +330,18 @@ def score_cityimage_buildings(
     """Run the high-level building component/global/local scoring pipeline."""
     config = config or LandmarkScoringConfig()
 
-    buildings = score_building_components(
-        buildings_gdf,
-        visibility_method=config.visibility_method,
-        pragmatic_search_radius=config.pragmatic_search_radius,
-        pragmatic_default_land_use=config.pragmatic_default_land_use,
-        **component_kwargs,
-    )
+    with warnings.catch_warnings():
+        # the config warned when made
+        warnings.filterwarnings(
+            "ignore", message=".*pragmatic_default_land_use", category=FutureWarning
+        )
+        buildings = score_building_components(
+            buildings_gdf,
+            visibility_method=config.visibility_method,
+            pragmatic_search_radius=config.pragmatic_search_radius,
+            pragmatic_default_land_use=config.pragmatic_default_land_use,
+            **component_kwargs,
+        )
 
     if compute_global:
         buildings = score_buildings_global(

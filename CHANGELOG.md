@@ -62,6 +62,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Changed
 
+- **⚠ behaviour** an unknown land use has no pragmatic score. `pragmatic_score` reads a missing
+  or empty `land_uses` list, and an entry that is missing, empty or `"unknown"`, as no land use:
+  such a building's `prag` (and `pScore`) is NaN, and it adds nothing to its neighbours' shares;
+  a building whose neighbours have no known land use is NaN too, an isolated one still 1. An
+  unknown land use was read as `"unclassified"`, so `prag` measured how much of the data had land
+  uses. `buildings_from_osm` no longer gives `"residential"` to a building whose tags give no
+  land use (`building=yes` alone, three buildings in four in Boston): its `land_uses` is empty
+  (`default_land_use="residential"` for the old behaviour). The landmark scores skip the unknown
+  `pScore`, as they skip every unknown component.
 - **⚠ behaviour** `polygonise_partitions(blocks=True)`, and so the districts of
   `image_of_the_city`, are made of the blocks of the whole network: each block, at least
   `min_block_width` wide, goes to the partition owning the longest part of its outline, so that a
@@ -191,6 +200,10 @@ removed in 4.0. The top level goes from 175 names to 103.
   `score_buildings_local` (`index_weights=`, `component_weights=`, `rescaling_radius=`), which
   also validate the weights and take the 2019 weights when none are given. With the same
   weights they score the same.
+- `pragmatic_score(default_land_use=...)`, `score_building_components(pragmatic_default_land_use=...)`
+  and `LandmarkScoringConfig(pragmatic_default_land_use=...)`: a building without a known land use
+  has no pragmatic score; until 4.0 the argument still labels such buildings, with a
+  `FutureWarning`.
 
 ### Fixed
 
