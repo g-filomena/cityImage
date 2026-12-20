@@ -22,6 +22,8 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
+from shapely.geometry import Polygon
 from shapely.ops import polygonize_full, unary_union
 
 from ._deprecation import module_getattr
@@ -295,13 +297,21 @@ def polygonise_partitions(
     By default the streets of each partition, with the blocks they close (``polygonize_full``),
     are buffered by ``buffer`` and, with ``convex_hull``, replaced by their convex hull.
 
-    With ``blocks=True`` a district is the blocks its streets close, at least ``min_block_width``
-    wide, buffered by ``buffer`` and closed (buffered by ``closing`` and back) so that adjacent
-    blocks join. The streets that close no block (dead ends, bridges, a street on its own) and the
-    strips between the two carriageways of a road are left out, so a district does not reach over
-    the water along a bridge or a riverside road; the convex hull would. A partition that closes
-    no block wide enough keeps its buffered streets.
+    With ``blocks=True`` the districts are made of blocks: the blocks that all the streets of
+    ``edges_gdf`` close together, at least ``min_block_width`` wide, each given to the partition
+    owning the longest part of its outline (a tie to the lowest partition). A block on the border
+    of two districts goes to one of them, rather than to neither. A district is its blocks with,
+    outside every block, a margin of ``buffer``, closed (buffered by ``closing`` and back);
+    where the margins of two districts meet (across a river, a park), each point goes to the
+    district whose blocks or streets are nearest. A partition owning no block is its streets,
+    buffered by ``buffer``, cut out of the others. The streets that close no block (dead ends,
+    bridges, a street on its own) and the strips between the two carriageways of a road are left
+    to the margins, so a district does not reach over the water along a bridge or a riverside
+    road; the convex hull would. The districts never overlap.
     """
+    if blocks:
+        return _tiled_partitions(edges_gdf, column, buffer, min_block_width, closing)
+
     polygons = []
     partition_ids = []
 
@@ -309,16 +319,7 @@ def polygonise_partitions(
         partition_edges = edges_gdf[edges_gdf[column] == partition_id]
         streets = _geometry_union(partition_edges.geometry)
         polygonised = polygonize_full(streets)
-        if blocks:
-            half_width = min_block_width / 2
-            wide = [
-                block for block in polygonised[0].geoms if not block.buffer(-half_width).is_empty
-            ]
-            polygon = unary_union(wide).buffer(buffer) if wide else streets.buffer(buffer)
-            if closing:
-                polygon = polygon.buffer(closing).buffer(-closing)
-        else:
-            polygon = unary_union(polygonised).buffer(buffer)
+        polygon = unary_union(polygonised).buffer(buffer)
         polygons.append(polygon.convex_hull if convex_hull else polygon)
         partition_ids.append(partition_id)
 
@@ -327,6 +328,131 @@ def polygonise_partitions(
         geometry=polygons,
         crs=edges_gdf.crs,
     )
+
+
+def _tiled_partitions(
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+    buffer: float,
+    min_block_width: float,
+    closing: float,
+) -> gpd.GeoDataFrame:
+    """``polygonise_partitions(blocks=True)``: the blocks of all the streets, each to the
+    partition owning most of its outline, with margins that never overlap."""
+    edges = edges_gdf[edges_gdf[column].notna() & edges_gdf.geometry.notna()]
+    partition_ids = list(pd.unique(edges[column]))
+    lines = edges.geometry.to_numpy()
+    labels = edges[column].to_numpy()
+
+    # The blocks of the whole network, at least min_block_width wide.
+    half_width = min_block_width / 2
+    blocks = [
+        block
+        for block in shapely.get_parts(polygonize_full(_geometry_union(edges.geometry))[0])
+        if not block.buffer(-half_width).is_empty
+    ]
+    # Each block to the partition owning the longest part of its outline (lowest on a tie).
+    tree = shapely.STRtree(lines)
+    owned: dict[Any, list[Any]] = {partition: [] for partition in partition_ids}
+    order = {partition: rank for rank, partition in enumerate(sorted(partition_ids, key=repr))}
+    for block in blocks:
+        outline = block.boundary.buffer(0.01)
+        lengths: dict[Any, float] = {}
+        for i in tree.query(outline, predicate="intersects"):
+            shared = lines[i].intersection(outline).length
+            lengths[labels[i]] = lengths.get(labels[i], 0.0) + shared
+        if lengths:
+            owner = max(lengths, key=lambda p: (round(lengths[p], 6), -order[p]))
+            owned[owner].append(block)
+
+    streets = {p: shapely.union_all(lines[labels == p]) for p in partition_ids}
+    tiles = {p: shapely.union_all(owned[p]) if owned[p] else None for p in partition_ids}
+    # A partition owning no block is its buffered streets, cut out of the others.
+    bare = {p: streets[p].buffer(buffer) for p in partition_ids if tiles[p] is None}
+    cut = shapely.union_all(list(bare.values())) if bare else Polygon()
+    all_tiles = shapely.union_all([t for t in tiles.values() if t is not None]).union(cut)
+
+    # The margins, outside every block (and every bare partition).
+    margins = {}
+    for p, tile in tiles.items():
+        if tile is None:
+            continue
+        reach = tile.buffer(buffer)
+        if closing:
+            reach = reach.buffer(closing).buffer(-closing)
+        margins[p] = reach.difference(all_tiles)
+    margins = {p: m for p, m in margins.items() if not m.is_empty}
+    contested = _pairwise_overlap(list(margins.values()))
+    if not contested.is_empty:
+        territory = _nearest_territories(
+            {p: tiles[p] if tiles[p] is not None else streets[p] for p in margins},
+            contested,
+            step=max(buffer / 3, 1.0),
+        )
+        margins = {
+            p: m.difference(contested).union(m.intersection(contested).intersection(territory[p]))
+            for p, m in margins.items()
+        }
+
+    polygons = []
+    for p in partition_ids:
+        tile = tiles[p]
+        if tile is None:
+            others = shapely.union_all([g for q, g in bare.items() if q != p] or [Polygon()])
+            polygon = bare[p].difference(others)
+        else:
+            polygon = tile.difference(cut).union(margins.get(p, Polygon()))
+        polygons.append(_polygonal(polygon))
+    return gpd.GeoDataFrame({column: partition_ids}, geometry=polygons, crs=edges_gdf.crs)
+
+
+def _pairwise_overlap(geometries: list[Any]) -> Any:
+    """Where two or more of ``geometries`` overlap."""
+    if len(geometries) < 2:
+        return Polygon()
+    tree = shapely.STRtree(geometries)
+    left, right = tree.query(geometries, predicate="intersects")
+    pieces = [
+        geometries[a].intersection(geometries[b]) for a, b in zip(left, right, strict=True) if a < b
+    ]
+    return _polygonal(shapely.union_all(pieces)) if pieces else Polygon()
+
+
+def _nearest_territories(cores: dict[Any, Any], area: Any, step: float) -> dict[Any, Any]:
+    """For each key, the part of ``area`` nearer its core than any other core: the Voronoi cells
+    of points along the cores' outlines, ``step`` apart, merged by core."""
+    near = area.buffer(step)
+    sites, owners = [], []
+    for key, core in cores.items():
+        outline = core.boundary if core.geom_type.endswith("Polygon") else core
+        points = shapely.get_coordinates(
+            shapely.segmentize(outline.intersection(near.buffer(4 * step)), step)
+        )
+        sites.append(points)
+        owners += [key] * len(points)
+    coordinates = np.vstack([s for s in sites if len(s)]) if owners else np.empty((0, 2))
+    coordinates, first = np.unique(coordinates, axis=0, return_index=True)
+    owners_array = np.asarray(owners, dtype=object)[first]
+    territories = {key: Polygon() for key in cores}
+    if len(coordinates) == 0:
+        return territories
+    if len(coordinates) == 1:
+        territories[owners_array[0]] = area
+        return territories
+    points = shapely.points(coordinates)
+    cells = shapely.get_parts(shapely.voronoi_polygons(shapely.multipoints(points), extend_to=near))
+    cell_of, site = shapely.STRtree(points).query(cells, predicate="contains")
+    for cell, point in zip(cell_of, site, strict=True):
+        key = owners_array[point]
+        territories[key] = territories[key].union(cells[cell].intersection(near))
+    return territories
+
+
+def _polygonal(geometry: Any) -> Any:
+    """The polygonal part of ``geometry``, valid."""
+    geometry = shapely.make_valid(geometry)
+    parts = [g for g in shapely.get_parts(geometry) if g.geom_type in ("Polygon", "MultiPolygon")]
+    return shapely.union_all(parts) if parts else Polygon()
 
 
 @network_aware("nodes")

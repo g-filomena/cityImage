@@ -62,6 +62,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Changed
 
+- **⚠ behaviour** `polygonise_partitions(blocks=True)`, and so the districts of
+  `image_of_the_city`, are made of the blocks of the whole network: each block, at least
+  `min_block_width` wide, goes to the partition owning the longest part of its outline, so that a
+  block on the border of two districts belongs to one of them. A district drawn from the blocks
+  its own streets close left out every border block (a third of the study area in Freiburg) and
+  districts overlapped. Outside the blocks a district has a margin of `buffer`; where two
+  margins meet, each point goes to the nearest district. Districts never overlap; on the
+  gallery's cities they cover 72-94% of the study area (was 38-62%). Partitions, node
+  membership and gateways are unchanged.
 - **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the
   hull of the nodes). The partition still runs on the wider district network (`district_place`,
   or the study area and `district_margin`); the polygons were returned whole, so a district

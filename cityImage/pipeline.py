@@ -10,8 +10,9 @@ existing cityImage function, so the pipeline adds no method of its own:
   links are weighted by the angle between two streets;
 - **districts**: modularity partitions of the dual graph of the drive network of the city the
   study area belongs to (``district_place``), or of the study area and a margin, without its
-  motorways, weighted by angle (``identify_regions``), as the blocks their streets close
-  (``polygonise_partitions(blocks=True)``), cut to the study area, and on the street nodes,
+  motorways, weighted by angle (``identify_regions``), drawn as blocks, each block to the
+  district owning most of its outline (``polygonise_partitions(blocks=True)``), cut to the
+  study area, and on the street nodes,
   with their gateways
   (``amend_nodes_membership``, ``find_gateways``);
 - **edges**: the barriers (``barriers_from_osm``), and the streets crossing them

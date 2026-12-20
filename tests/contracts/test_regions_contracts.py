@@ -5,7 +5,9 @@
   sets of streets, does not depend on the input's IDs, index or row order.
 - ``identify_regions_primal``: the same, for nodes.
 - ``polygonise_partitions``: one valid polygon per district, covering its streets (with the
-  convex hull) or lying within reach of them (``blocks=True``).
+  convex hull) or lying within reach of them (``blocks=True``); with ``blocks=True`` the
+  districts do not overlap and every block of the network at least ``min_block_width`` wide
+  lies in one of them.
 - ``districts_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
 - ``districts_to_edges_from_nodes``: ``_u``/``_v`` are the ends' districts, ``_uv`` theirs when
   they agree and ``INVALID_DISTRICT`` otherwise.
@@ -22,6 +24,8 @@ from collections import defaultdict
 import networkx as nx
 import numpy as np
 import pytest
+import shapely
+from shapely.ops import polygonize_full
 
 import cityImage as ci
 from cityImage.regions import INVALID_DISTRICT
@@ -119,6 +123,13 @@ def test_polygonise_partitions(layout, blocks):
             assert polygon.distance(streets) == 0
         else:
             assert polygon.buffer(1e-6).covers(streets), f"district {district} leaves out a street"
+    if blocks:
+        union = polygons.geometry.union_all()
+        assert union.area == pytest.approx(polygons.geometry.area.sum(), rel=1e-9, abs=1e-3)
+        network = regions.loc[regions["p_topo"].notna()].geometry.union_all()
+        for block in shapely.get_parts(polygonize_full(network)[0]):
+            if not block.buffer(-10).is_empty:  # min_block_width 20
+                assert union.buffer(1e-6).covers(block), "a block is in no district"
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
