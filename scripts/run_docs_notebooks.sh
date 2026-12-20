@@ -1,10 +1,14 @@
 #!/bin/bash
-# Execute the docs notebooks in place, one after the other, against the Overpass of
-# CITYIMAGE_OVERPASS_URL (default: gdsl1's local one, 127.0.0.1:12346). No retries: a notebook
-# that fails is logged and the next one runs.
-# usage: scripts/run_docs_notebooks.sh <run dir> [notebook ...]   (names without .ipynb)
-# e.g. on gdsl1: scripts/run_docs_notebooks.sh ~/runs/cityImage/<date>_notebooks
+# Execute the docs notebooks in place, one after the other, against the Overpass instance of
+# CITYIMAGE_OVERPASS_URL, which must be set (there is no default). No retries: a notebook that
+# fails is logged and the next one runs.
+# usage: CITYIMAGE_OVERPASS_URL=<url> scripts/run_docs_notebooks.sh <run dir> [notebook ...]
+#        (notebook names without .ipynb)
 set -u
+if [ -z "${CITYIMAGE_OVERPASS_URL:-}" ]; then
+  echo "set CITYIMAGE_OVERPASS_URL to the Overpass API the notebooks should use" >&2
+  exit 2
+fi
 RUN=$1; shift
 mkdir -p "$RUN/data" "$RUN/logs"
 REPO=$(cd "$(dirname "$0")/.." && pwd)

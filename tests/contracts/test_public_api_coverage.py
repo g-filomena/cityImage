@@ -9,7 +9,7 @@ is:
 - a constant (data, not behaviour);
 - in ``THROUGH``: a helper that a public function with contracts calls, so its contracts run it
   (measured with coverage on 17 December 2026; ``compute_3d_sight_lines`` needs dask, so its
-  helpers run on gdsl1);
+  helpers run where dask is installed);
 - in ``EXEMPT``, with the reason.
 
 A new public function therefore needs a contract, or an entry here, before the suite passes.

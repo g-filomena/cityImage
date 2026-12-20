@@ -2,9 +2,9 @@
 
 usage: python scripts/run_docs_notebook.py <notebook.ipynb> <scratch_dir>
 
-The setup cell points OSMnx at ``CITYIMAGE_OVERPASS_URL`` (default: the local Overpass on gdsl1,
-http://127.0.0.1:12346/api) and registers Liberation Serif as Times New Roman, which the
-cityImage plots ask for and Linux lacks. A failing notebook is written to the scratch folder
+The setup cell points OSMnx at ``CITYIMAGE_OVERPASS_URL``, which must be set (there is no
+default), and registers Liberation Serif as Times New Roman, which the cityImage plots ask for
+and Linux lacks. A failing notebook is written to the scratch folder
 and left unchanged in place. Run by ``scripts/run_docs_notebooks.sh``.
 """
 
@@ -20,7 +20,7 @@ from nbclient.exceptions import CellExecutionError
 SETUP = """\
 import osmnx as ox
 import os
-ox.settings.overpass_url = os.environ.get("CITYIMAGE_OVERPASS_URL", "http://127.0.0.1:12346/api")
+ox.settings.overpass_url = os.environ["CITYIMAGE_OVERPASS_URL"]
 ox.settings.overpass_rate_limit = True
 ox.settings.requests_timeout = 300
 %matplotlib inline
@@ -33,6 +33,9 @@ for _f in glob.glob('/usr/share/fonts/truetype/liberation2/LiberationSerif-*.ttf
 
 
 def main(notebook: str, scratch_dir: str) -> int:
+    if not os.environ.get("CITYIMAGE_OVERPASS_URL"):
+        print("set CITYIMAGE_OVERPASS_URL to the Overpass API the notebook should use")
+        return 2
     # The environment may not be activated: point GDAL/PROJ at its data, as activation would.
     os.environ.setdefault("PROJ_DATA", os.path.join(sys.prefix, "share", "proj"))
     os.environ.setdefault("GDAL_DATA", os.path.join(sys.prefix, "share", "gdal"))

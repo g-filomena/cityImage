@@ -1,5 +1,5 @@
 """Hypothesis profiles: ``default`` for every run, ``thorough`` (HYPOTHESIS_PROFILE=thorough) for a
-long search, e.g. on gdsl1 before a release, ``noshrink`` to replay a seed without shrinking."""
+long search, e.g. before a release, ``noshrink`` to replay a seed without shrinking."""
 
 from __future__ import annotations
 
