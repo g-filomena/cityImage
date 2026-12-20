@@ -110,10 +110,10 @@ Submodules marked *(extra: X)* need the corresponding optional install (see
 - `cityImage.graph` and `cityImage.angles`: primal/dual graph semantics and
   angular relationships. Each dual edge records whether the move between two
   segments is allowed both ways or one way (`oneway`), and
-  `dual_graph_fromGDF` keeps it, with the edge's `u` and `v`, on each edge.
+  `dual_graph_from_gdf` keeps it, with the edge's `u` and `v`, on each edge.
 - `cityImage.centrality`: node/edge centrality wrappers (iGraph-based measures;
   iGraph is a core dependency). `append_edges_metrics` takes edge measures
-  computed on a `Graph` (`graph_fromGDF`) or a `MultiGraph` (`multiGraph_fromGDF`).
+  computed on a `Graph` (`graph_from_gdf`) or a `MultiGraph` (`multigraph_from_gdf`).
 - `cityImage.barriers`: natural and artificial barriers such as rivers,
   railways, parks, and major roads.
 - `cityImage.regions`: districts and gateways from network partitions

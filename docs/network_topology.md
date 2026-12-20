@@ -176,12 +176,12 @@ same street** only when both tests pass:
   different points are not compared until pseudo-node merging gives them the same end nodes. This
   is one reason the loop repeats.
 
-> Converting to a graph: `graph_fromGDF` builds an `nx.Graph`, which holds one edge per node
+> Converting to a graph: `graph_from_gdf` builds an `nx.Graph`, which holds one edge per node
 > pair, so it keeps the **shortest** of parallel edges (the one a shortest path would use). A
 > two-way street mapped as two opposing one-ways between the same nodes then keeps only one
-> direction: for one-way routing, use `multiGraph_fromGDF`. Both graphs keep each edge's `u`, `v`
+> direction: for one-way routing, use `multigraph_from_gdf`. Both graphs keep each edge's `u`, `v`
 > and `oneway` as attributes.
-> `multiGraph_fromGDF` keeps them all. For edge measures such as betweenness, weighted by
+> `multigraph_from_gdf` keeps them all. For edge measures such as betweenness, weighted by
 > `length`, the two give the same values: `append_edges_metrics` gives the parallel streets a
 > `Graph` leaves out 0, and networkx gives them 0 on a `MultiGraph` too, since no shortest path
 > takes them. Unweighted, a `MultiGraph` splits a value evenly between parallel streets.
@@ -347,8 +347,8 @@ nodes, edges = ci.clean_network(nodes, edges, fix_topology=True, dead_ends=True,
 - **`highway=elevator` edges are dropped** when there is a `highway` column.
 - **End points are snapped at the end.** `correct_edge_geometries` sets each edge's first and last
   coordinate to its `u` and `v` node; internal vertices are not touched.
-- **Parallel edges and graphs.** `graph_fromGDF` keeps the shortest of parallel edges;
-  `multiGraph_fromGDF` keeps all of them. `append_edges_metrics` on a `Graph` gives the parallel
+- **Parallel edges and graphs.** `graph_from_gdf` keeps the shortest of parallel edges;
+  `multigraph_from_gdf` keeps all of them. `append_edges_metrics` on a `Graph` gives the parallel
   streets it leaves out 0, the exact value for shortest-path measures and the value a weighted
   `MultiGraph` gives them.
 - **Row lookups need the ID index.** Standalone helpers look rows up with `.loc[ID]`. Keep frames
