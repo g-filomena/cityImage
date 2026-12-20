@@ -1,4 +1,4 @@
-"""Names deprecated in 3.3 and removed in 4.0: one table, read by the package's and the
+"""Names deprecated in 3.2 and removed in 4.0: one table, read by the package's and the
 submodules' ``__getattr__``.
 
 - ``RENAMED``: a public name that has a new one (PEP 8). The old name works, at the top level and

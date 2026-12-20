@@ -1,4 +1,4 @@
-"""Contracts of the names deprecated in 3.3 (``cityImage._deprecation``).
+"""Contracts of the names deprecated in 3.2 (``cityImage._deprecation``).
 
 For every entry of the table:
 

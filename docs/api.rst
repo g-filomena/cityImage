@@ -412,5 +412,5 @@ Colours: ``cityImage.plotting``
 Deprecated names
 ----------------
 
-Names renamed, made private or replaced in 3.3 work until 4.0 with a ``FutureWarning`` that
+Names renamed, made private or replaced in 3.2 work until 4.0 with a ``FutureWarning`` that
 says what to use; the CHANGELOG lists them.
