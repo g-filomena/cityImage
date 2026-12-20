@@ -39,7 +39,7 @@ CLEAN_OPTIONS = {
     },
     "keep_all_streets": {"remove_islands": False, "self_loops": False, "fix_topology": True},
     "preserve_direction": {"preserve_direction": True, "fix_topology": True},
-    "no_same_vertexes": {"same_vertexes_edges": False},
+    "no_same_vertices": {"same_vertices_edges": False},
 }
 
 # One step at a time: name -> call(nodes, edges) -> (nodes, edges).
@@ -49,7 +49,7 @@ STEPS = {
     "simplify_graph": ci.simplify_graph,
     "clean_duplicate_nodes": ci.clean_duplicate_nodes,
     "clean_duplicate_edges": ci.clean_duplicate_edges,
-    "clean_same_vertexes_edges": ci.clean_same_vertexes_edges,
+    "clean_same_vertices_edges": ci.clean_same_vertices_edges,
     "fix_dead_ends": ci.fix_dead_ends,
     "remove_disconnected_islands": ci.remove_disconnected_islands,
     "correct_edge_geometries": lambda nodes, edges: (

@@ -42,12 +42,12 @@ nodes, edges = ci.clean_network(
     nodes, edges,
     dead_ends=False,               # peel dead-end streets
     remove_islands=True,           # keep the largest connected component
-    same_vertexes_edges=True,      # collapse a street mapped twice
+    same_vertices_edges=True,      # collapse a street mapped twice
     self_loops=True,               # remove loop streets
     fix_topology=False,            # node ways crossing at a shared vertex
     preserve_direction=False,      # treat u→v and v→u as different edges
     nodes_to_keep_regardless=None, # nodeIDs never peeled or merged
-    same_vertexes_tolerance=5.0,   # CRS units (metres in a projected CRS)
+    same_vertices_tolerance=5.0,   # CRS units (metres in a projected CRS)
 )
 ```
 
@@ -60,8 +60,8 @@ Dashed boxes are optional and run only when their flag is on.
 | `fix_topology` | `False` | 3 | Splits ways that cross at a shared vertex without a node there. |
 | `dead_ends` | `False` | 4, 6b, 6f | Removes dead-end streets back to the junction they hang from. |
 | `remove_islands` | `True` | 5 | Keeps only the largest connected component. |
-| `same_vertexes_edges` | `True` | 6d, loop exit | Reduces a street mapped more than once between the same nodes to one edge. |
-| `same_vertexes_tolerance` | `5.0` | 6d | Largest Hausdorff distance between two copies of one street. |
+| `same_vertices_edges` | `True` | 6d, loop exit | Reduces a street mapped more than once between the same nodes to one edge. |
+| `same_vertices_tolerance` | `5.0` | 6d | Largest Hausdorff distance between two copies of one street. |
 | `self_loops` | `True` | 6b, 6c, 6f | **`True` removes** self-loops (loop streets); `False` keeps them. |
 | `preserve_direction` | `False` | 6c, 6d, 6e | Treats `u→v` and `v→u` as different edges, never duplicates of each other, and keeps a pseudo-node where a one-way street's direction would be lost. |
 | `nodes_to_keep_regardless` | `[]` | 4, 6b, 6e, 6f | Nodes that are never peeled as dead ends or merged as pseudo-nodes. |
@@ -136,7 +136,7 @@ The loop runs **at least once**, recomputing `length` at the start of each pass,
 while either of these holds:
 
 - some node has degree 2, other than a protected node or a node whose only edge is a self-loop;
-- `same_vertexes_edges` is on and some pair of nodes still has a street mapped twice.
+- `same_vertices_edges` is on and some pair of nodes still has a street mapped twice.
 
 ### Duplicate nodes and edges (steps 6a, 6c)
 
@@ -151,9 +151,9 @@ while either of these holds:
 - Called **on its own**, `clean_duplicate_edges` keeps self-loops (`self_loops=False` by
   default). Inside `clean_network` it follows `clean_network`'s `self_loops`.
 
-### A street mapped twice: `clean_same_vertexes_edges` (step 6d)
+### A street mapped twice: `clean_same_vertices_edges` (step 6d)
 
-![Four pairs of edges between the same two junctions: two near-identical copies (replaced by their centre line), a crescent and a straight road (both kept), two sides of a block (both kept), and a copy with a detour more than 10% longer (both kept)](_static/topology/same_vertexes.svg)
+![Four pairs of edges between the same two junctions: two near-identical copies (replaced by their centre line), a crescent and a straight road (both kept), two sides of a block (both kept), and a copy with a detour more than 10% longer (both kept)](_static/topology/same_vertices.svg)
 
 Edges that join the **same pair of nodes** are compared two at a time. Two edges count as **the
 same street** only when both tests pass:
@@ -161,7 +161,7 @@ same street** only when both tests pass:
 | Test | Threshold | Keeps apart |
 | --- | --- | --- |
 | Length | the longer is at most **10 %** longer than the shorter | a crescent and the straight road it bows away from |
-| Distance | Hausdorff distance ≤ **`same_vertexes_tolerance`** (5 m) | two sides of a block, which have the same length but lie far apart |
+| Distance | Hausdorff distance ≤ **`same_vertices_tolerance`** (5 m) | two sides of a block, which have the same length but lie far apart |
 
 - **Matches chain.** If A matches B and B matches C, all three are one street, even when A and C
   do not match directly. The result does not depend on row order.
@@ -179,9 +179,9 @@ same street** only when both tests pass:
 > Converting to a graph: `graph_from_gdf` builds an `nx.Graph`, which holds one edge per node
 > pair, so it keeps the **shortest** of parallel edges (the one a shortest path would use). A
 > two-way street mapped as two opposing one-ways between the same nodes then keeps only one
-> direction: for one-way routing, use `multigraph_from_gdf`. Both graphs keep each edge's `u`, `v`
+> direction: for one-way routing, use `graph_from_gdf(..., multi=True)`, a `MultiGraph`. Both graphs keep each edge's `u`, `v`
 > and `oneway` as attributes.
-> `multigraph_from_gdf` keeps them all. For edge measures such as betweenness, weighted by
+> The `MultiGraph` keeps them all. For edge measures such as betweenness, weighted by
 > `length`, the two give the same values: `append_edges_metrics` gives the parallel streets a
 > `Graph` leaves out 0, and networkx gives them 0 on a `MultiGraph` too, since no shortest path
 > takes them. Unweighted, a `MultiGraph` splits a value evenly between parallel streets.
@@ -245,7 +245,7 @@ same place:
 
 ## How the steps depend on each other
 
-![simplify_graph is at the centre. Dropping duplicate copies lowers degrees, and peeling dead ends leaves degree-2 junctions, both of which create pseudo-nodes. Merging can join an already-joined pair, which clean_same_vertexes_edges must check, and dropping a copy there can leave a degree-2 node. The last merge on a loop closes a self-loop; dropping it leaves degree 2, or degree 1, which is a new dead end](_static/topology/interactions.svg)
+![simplify_graph is at the centre. Dropping duplicate copies lowers degrees, and peeling dead ends leaves degree-2 junctions, both of which create pseudo-nodes. Merging can join an already-joined pair, which clean_same_vertices_edges must check, and dropping a copy there can leave a degree-2 node. The last merge on a loop closes a self-loop; dropping it leaves degree 2, or degree 1, which is a new dead end](_static/topology/interactions.svg)
 
 No single step can finish on its own, because each one can create work for another:
 
@@ -254,7 +254,7 @@ No single step can finish on its own, because each one can create work for anoth
 | a duplicate node is merged | two identical edges | `clean_duplicate_edges` |
 | a duplicate or a copy of a street is dropped | a degree-2 node | `simplify_graph` |
 | a dead end is peeled | a degree-2 junction | `simplify_graph` |
-| two segments are merged | a second edge between an already-joined pair | `clean_same_vertexes_edges` |
+| two segments are merged | a second edge between an already-joined pair | `clean_same_vertices_edges` |
 | the last pseudo-node of a loop street is merged | a self-loop | `self_loops` |
 | a self-loop is removed | a degree-2 junction, or a degree-1 one | `simplify_graph` / `fix_dead_ends` |
 
@@ -338,8 +338,8 @@ nodes, edges = ci.clean_network(nodes, edges, fix_topology=True, dead_ends=True,
   dead-end peeling and pseudo-node merging, but a protected node on a component other than the
   largest is removed with it. Pass `remove_islands=False` to keep it.
 - **Dual carriageways between the same two junctions** are two streets at the default
-  `same_vertexes_tolerance=5`; raise it (e.g. to 10) to collapse them into one edge.
-- **Tolerances are in CRS units.** `same_vertexes_tolerance=5` means 5 metres only in a metric
+  `same_vertices_tolerance=5`; raise it (e.g. to 10) to collapse them into one edge.
+- **Tolerances are in CRS units.** `same_vertices_tolerance=5` means 5 metres only in a metric
   projected CRS. In EPSG:4326 it means 5 degrees.
 - **Coordinates are matched, not measured.** Splitting compares coordinates to 10 decimal places
   and duplicate nodes need identical geometry. Nodes that are close but not
@@ -348,7 +348,7 @@ nodes, edges = ci.clean_network(nodes, edges, fix_topology=True, dead_ends=True,
 - **End points are snapped at the end.** `correct_edge_geometries` sets each edge's first and last
   coordinate to its `u` and `v` node; internal vertices are not touched.
 - **Parallel edges and graphs.** `graph_from_gdf` keeps the shortest of parallel edges;
-  `multigraph_from_gdf` keeps all of them. `append_edges_metrics` on a `Graph` gives the parallel
+  `graph_from_gdf(..., multi=True)` keeps all of them. `append_edges_metrics` on a `Graph` gives the parallel
   streets it leaves out 0, the exact value for shortest-path measures and the value a weighted
   `MultiGraph` gives them.
 - **Row lookups need the ID index.** Standalone helpers look rows up with `.loc[ID]`. Keep frames
@@ -372,7 +372,7 @@ edges frame it is given.
 | `fix_dead_ends` | `nodes, edges` | Takes `nodes_to_keep_regardless`. |
 | `clean_duplicate_nodes` | `nodes, edges` | Exact geometry (and `z`). |
 | `clean_duplicate_edges` | `nodes, edges` | Keeps self-loops unless `self_loops=True`. |
-| `clean_same_vertexes_edges` | `nodes, edges` | Takes `preserve_direction`, `same_vertexes_tolerance`. |
+| `clean_same_vertices_edges` | `nodes, edges` | Takes `preserve_direction`, `same_vertices_tolerance`. |
 | `simplify_graph` | `nodes, edges` | Takes `nodes_to_keep_regardless`; keeps self-loops. |
 | `correct_edge_geometries` | `edges` | Snaps end points to nodes. |
 | `consolidate_nodes` | `nodes` or `nodes, edges` | `consolidate_edges_too=True` returns edges too. |

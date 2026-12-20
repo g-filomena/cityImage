@@ -44,13 +44,13 @@ def test_graph_from_gdf_keeps_the_shortest_of_parallel_edges():
         assert graph[1][2]["edgeID"] == 101
 
 
-def test_multigraph_from_gdf_preserves_parallel_edge_keys_when_present():
+def test_graph_from_gdf_multi_preserves_parallel_edge_keys_when_present():
     nodes, edges = minimal_network()
     edges = edges.iloc[[0, 0]].copy()
     edges["edgeID"] = [1, 2]
     edges["key"] = [0, 1]
 
-    graph = ci.multigraph_from_gdf(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges, multi=True)
 
     assert isinstance(graph, nx.MultiGraph)
     assert graph.number_of_edges(1, 2) == 2
@@ -114,7 +114,7 @@ def test_graph_edges_keep_their_u_and_v():
         crs="EPSG:32632",
     )
 
-    for graph in (ci.graph_from_gdf(nodes, edges), ci.multigraph_from_gdf(nodes, edges)):
+    for graph in (ci.graph_from_gdf(nodes, edges), ci.graph_from_gdf(nodes, edges, multi=True)):
         data = next(iter(graph.edges(data=True)))[2]
         assert (data["u"], data["v"], data["oneway"]) == (7, 5, True)
 

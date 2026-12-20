@@ -229,7 +229,7 @@ CLEAN_OPTIONS = {
     },
     "keep_all_streets": {"remove_islands": False, "self_loops": False, "fix_topology": True},
     "preserve_direction": {"preserve_direction": True, "fix_topology": True},
-    "no_same_vertexes": {"same_vertexes_edges": False},
+    "no_same_vertices": {"same_vertices_edges": False},
 }
 
 
@@ -289,7 +289,7 @@ CALLS = {
     "simplify_graph": (ci.simplify_graph, {"preserve_direction": True}, "network"),
     "clean_duplicate_nodes": (ci.clean_duplicate_nodes, {}, "network"),
     "clean_duplicate_edges": (ci.clean_duplicate_edges, {}, "network"),
-    "clean_same_vertexes_edges": (ci.clean_same_vertexes_edges, {}, "network"),
+    "clean_same_vertices_edges": (ci.clean_same_vertices_edges, {}, "network"),
     "fix_dead_ends": (ci.fix_dead_ends, {}, "network"),
     "remove_disconnected_islands": (ci.remove_disconnected_islands, {}, "network"),
     "clean_network": (ci.clean_network, {"dead_ends": True}, "network"),
@@ -319,7 +319,7 @@ CALLS = {
 # The graph functions answer the same, whichever they are given.
 GRAPH_CALLS = {
     "graph_from_gdf": (ci.graph_from_gdf, {}),
-    "multigraph_from_gdf": (ci.multigraph_from_gdf, {}),
+    "graph_from_gdf multi": (ci.graph_from_gdf, {"multi": True}),
 }
 # amend_nodes_membership needs one connected network.
 CONNECTED_ONLY = {"amend_nodes_membership"}

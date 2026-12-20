@@ -32,7 +32,7 @@ def _graphs(shape):
     nodes, edges = cat.network_in(shape, "sparse_ids")
     return {
         "graph": ci.graph_from_gdf(nodes, edges),
-        "multigraph": ci.multigraph_from_gdf(nodes, edges),
+        "multigraph": ci.graph_from_gdf(nodes, edges, multi=True),
     }
 
 
@@ -177,7 +177,9 @@ def test_dual_betweenness_with_collinear_streets_is_finite_and_complete(shape):
 def test_append_edges_metrics_gives_every_street_one_value(shape, kind):
     nodes, edges = cat.network_in(shape, "shuffled")
     graph = (
-        ci.graph_from_gdf(nodes, edges) if kind == "graph" else ci.multigraph_from_gdf(nodes, edges)
+        ci.graph_from_gdf(nodes, edges)
+        if kind == "graph"
+        else ci.graph_from_gdf(nodes, edges, multi=True)
     )
     values = ci.edge_betweenness_centrality(graph, weight="length")
     out = ci.append_edges_metrics(edges, graph, [values], ["Eb"])

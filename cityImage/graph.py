@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString
 
-from ._deprecation import module_getattr
+from ._deprecation import module_getattr, warn_replaced
 from .angles import _round_coord as _coord_key
 from .angles import angle_line_geometries
 from .data_utils import _is_missing_scalar
@@ -68,19 +68,28 @@ def _edge_attributes(row: pd.Series, exclude: set[str]) -> dict[str, Any]:
 def graph_from_gdf(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
-) -> nx.Graph:
+    *,
+    multi: bool = False,
+) -> nx.Graph | nx.MultiGraph:
     """Create an undirected NetworkX graph from cityImage node/edge GeoDataFrames.
 
     A ``nx.Graph`` holds one edge per pair of nodes. Where parallel edges (different streets
     between the same two nodes) join a pair, the shortest is the one kept: the only one a
-    shortest path uses, so shortest-path measures are exact. Use ``multigraph_from_gdf`` to keep
-    all of them.
+    shortest path uses, so shortest-path measures are exact.
+
+    With ``multi=True`` the answer is a ``nx.MultiGraph``, where every street is an edge,
+    parallel streets between the same two nodes included, so edge measures
+    (``networkx.edge_betweenness_centrality``, ``append_edges_metrics``) give each its own value.
+    An edge takes its ``key`` column value as key, or a fresh key when that one is taken or
+    absent.
 
     An edge keeps its row's ``u`` and ``v`` as attributes, since an undirected edge does not keep
     its order: with a ``oneway`` column, a one-way street runs ``u -> v``. A two-way street mapped
-    as two opposing one-ways between the same nodes keeps only its shorter direction here; for
-    one-way routing use ``multigraph_from_gdf``.
+    as two opposing one-ways between the same nodes keeps only its shorter direction in a
+    ``Graph``; for one-way routing use ``multi=True``.
     """
+    if multi:
+        return _multigraph_from_gdf(nodes_gdf, edges_gdf)
     nodes = nodes_gdf.copy()
     edges = edges_gdf.copy()
 
@@ -106,18 +115,15 @@ def graph_from_gdf(
     return graph
 
 
-@network_aware("other")
-def multigraph_from_gdf(
-    nodes_gdf: gpd.GeoDataFrame,
-    edges_gdf: gpd.GeoDataFrame,
-) -> nx.MultiGraph:
-    """Create an undirected NetworkX MultiGraph from cityImage graph GeoDataFrames.
+def multiGraph_fromGDF(*args, **kwargs):
+    """Deprecated: use :func:`~cityImage.graph_from_gdf` with ``multi=True``; removed in
+    cityImage 4.0. Answers as it does."""
+    warn_replaced("multiGraph_fromGDF", "graph_from_gdf(..., multi=True)")
+    return graph_from_gdf(*args, multi=True, **kwargs)
 
-    Every street is an edge, parallel streets between the same two nodes included, so edge
-    measures (``networkx.edge_betweenness_centrality``, ``append_edges_metrics``) give each its
-    own value. An edge takes its ``key`` column value as key, or a fresh key when that one is
-    taken or absent, and keeps its row's ``u`` and ``v`` as attributes (see ``graph_from_gdf``).
-    """
+
+def _multigraph_from_gdf(nodes_gdf: gpd.GeoDataFrame, edges_gdf: gpd.GeoDataFrame) -> nx.MultiGraph:
+    """graph_from_gdf's MultiGraph (``multi=True``)."""
     nodes = nodes_gdf.copy()
     edges = edges_gdf.copy()
 

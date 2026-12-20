@@ -28,7 +28,7 @@ OPTIONS = {
         "self_loops": True,
         "remove_islands": True,
     },
-    "keep_islands_no_same_vertex": {"remove_islands": False, "same_vertexes_edges": False},
+    "keep_islands_no_same_vertex": {"remove_islands": False, "same_vertices_edges": False},
     "preserve_direction": {"fix_topology": True, "preserve_direction": True},
 }
 
@@ -58,7 +58,7 @@ def cleaned(request, raw):
 
 def test_no_vertex_is_invented_except_on_centre_lines(raw, cleaned):
     # A new vertex only comes from the centre line of a street mapped an even number of times,
-    # so it lies within half of same_vertexes_tolerance (5 m) of the input.
+    # so it lies within half of same_vertices_tolerance (5 m) of the input.
     _, _, edges = cleaned
     raw_lines = raw[1].geometry
     raw_vertices = {_key(c) for line in raw_lines for c in line.coords}
@@ -105,7 +105,7 @@ def test_no_street_is_left_mapped_twice(cleaned):
     # same-street rule (within 10 % in length and 5 m Hausdorff). With preserve_direction, u->v and
     # v->u are different edges, such as the two directions of a street mapped as one-way ways.
     options, _, edges = cleaned
-    if options.get("same_vertexes_edges") is False:
+    if options.get("same_vertices_edges") is False:
         pytest.skip("same-vertex cleaning is off")
     by_pair = {}
     for u, v, line in zip(edges["u"], edges["v"], edges.geometry, strict=True):
@@ -160,7 +160,7 @@ def test_nothing_is_lost_when_nothing_is_asked_to_remove_it(raw):
         raw_nodes.copy(),
         raw_edges.copy(),
         remove_islands=False,
-        same_vertexes_edges=False,
+        same_vertices_edges=False,
         self_loops=False,
     )
     assert edges.geometry.length.sum() == pytest.approx(raw_edges.geometry.length.sum())
@@ -204,7 +204,7 @@ def test_a_wider_tolerance_collapses_the_two_carriageways_of_a_parkway():
 
     def parkway_pairs(tolerance):
         _, edges = ci.clean_network(
-            raw_nodes.copy(), raw_edges.copy(), same_vertexes_tolerance=tolerance
+            raw_nodes.copy(), raw_edges.copy(), same_vertices_tolerance=tolerance
         )
         parkway = edges[edges["name"] == "Murray Ross Parkway"]
         pairs = Counter(frozenset(p) for p in zip(parkway["u"], parkway["v"], strict=True))

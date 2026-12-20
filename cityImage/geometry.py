@@ -107,7 +107,7 @@ def _areas(geometries: gpd.GeoSeries) -> pd.Series:
 def center_line(line_geometries: list[LineString]) -> LineString:
     """Compute a centre line from consistently oriented LineStrings.
 
-    clean_same_vertexes_edges uses it when a street mapped an even number of times between the
+    clean_same_vertices_edges uses it when a street mapped an even number of times between the
     same two nodes is collapsed to the centre line of its two middle copies.
 
     Parameters

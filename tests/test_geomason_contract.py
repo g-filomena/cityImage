@@ -34,7 +34,7 @@ PATHS = {
         "clean": {
             "dead_ends": True,
             "remove_islands": True,
-            "same_vertexes_edges": True,
+            "same_vertices_edges": True,
             "self_loops": True,
             "fix_topology": True,
         },

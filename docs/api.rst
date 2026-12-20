@@ -91,7 +91,6 @@ Graph semantics
    :toctree: api/
 
    graph_from_gdf
-   multigraph_from_gdf
    dual_gdf
    dual_graph_from_gdf
    gdfs_from_graph
@@ -107,7 +106,7 @@ Network topology
    simplify_graph
    clean_duplicate_nodes
    clean_duplicate_edges
-   clean_same_vertexes_edges
+   clean_same_vertices_edges
    fix_dead_ends
    fix_fake_self_loops
    fix_network_topology

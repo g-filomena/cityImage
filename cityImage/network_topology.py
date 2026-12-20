@@ -28,6 +28,7 @@ import pandas as pd
 from shapely import STRtree
 from shapely.geometry import LineString, Point
 
+from ._deprecation import module_getattr, renamed_parameters
 from .angles import _round_coord as _coord_key
 from .data_utils import _is_missing_scalar, convert_numeric_columns
 from .geometry import center_line
@@ -382,17 +383,18 @@ def _largest_component(graph, nodes_gdf, edges_gdf):
 # Network cleaning
 # -----------------------------------------------------------------------------
 @network_aware("network")
+@renamed_parameters
 def clean_network(
     nodes_gdf,
     edges_gdf,
     dead_ends=False,
     remove_islands=True,
-    same_vertexes_edges=True,
+    same_vertices_edges=True,
     self_loops=True,
     fix_topology=False,
     preserve_direction=False,
     nodes_to_keep_regardless=None,
-    same_vertexes_tolerance=5.0,
+    same_vertices_tolerance=5.0,
 ):
     """
     Cleans a street network by applying a series of topology and geometry corrections to nodes and edges GeoDataFrames.
@@ -402,7 +404,7 @@ def clean_network(
         - Remove pseudo-nodes
         - Remove duplicate nodes and edges (by geometry or node pairing)
         - Remove disconnected islands (optional)
-        - Remove edges with the same vertexes but different geometry (optional)
+        - Remove edges with the same vertices but different geometry (optional)
         - Remove dead-ends (optional)
         - Remove self-loops (optional)
         - Fix topology by breaking lines at intersections (optional)
@@ -422,14 +424,14 @@ def clean_network(
         If True, removes dead-end nodes and corresponding edges. Default is False.
     remove_islands : bool, optional
         If True, removes disconnected components ("islands") in the network. Default is True.
-    same_vertexes_edges : bool, optional
+    same_vertices_edges : bool, optional
         If True, resolves multiple edges between the same pair of nodes: a street mapped more
-        than once (within 10% in length and `same_vertexes_tolerance` in distance) is reduced to
+        than once (within 10% in length and `same_vertices_tolerance` in distance) is reduced to
         its most central edge, and different streets are kept as parallel edges (see
-        clean_same_vertexes_edges). Default is True.
-    same_vertexes_tolerance : float, optional
+        clean_same_vertices_edges). Default is True.
+    same_vertices_tolerance : float, optional
         Largest distance, in CRS units, between two edges joining the same nodes for them to be
-        taken as one street mapped twice (see clean_same_vertexes_edges). Default is 5.
+        taken as one street mapped twice (see clean_same_vertices_edges). Default is 5.
     self_loops : bool, optional
         If True, removes self-loop edges (where start and end node are the same). A loop street,
         which leaves a junction and returns to it, is one such edge once its pseudo-nodes are
@@ -458,12 +460,12 @@ def clean_network(
         edges_gdf,
         dead_ends=dead_ends,
         remove_islands=remove_islands,
-        same_vertexes_edges=same_vertexes_edges,
+        same_vertices_edges=same_vertices_edges,
         self_loops=self_loops,
         fix_topology=fix_topology,
         preserve_direction=preserve_direction,
         nodes_to_keep_regardless=nodes_to_keep_regardless,
-        same_vertexes_tolerance=same_vertexes_tolerance,
+        same_vertices_tolerance=same_vertices_tolerance,
     )
     return nodes_gdf, edges_gdf
 
@@ -474,12 +476,12 @@ def _clean(
     *,
     dead_ends=False,
     remove_islands=True,
-    same_vertexes_edges=True,
+    same_vertices_edges=True,
     self_loops=True,
     fix_topology=False,
     preserve_direction=False,
     nodes_to_keep_regardless=None,
-    same_vertexes_tolerance=5.0,
+    same_vertices_tolerance=5.0,
     first_change_only=False,
 ):
     """clean_network's work, with what each step changed: (nodes, edges, changes), where
@@ -542,11 +544,11 @@ def _clean(
             lambda n, e: clean_duplicate_edges(n, e, preserve_direction, self_loops=self_loops),
         )
         # edges with different geometries but same u-v nodes pairs
-        if same_vertexes_edges:
+        if same_vertices_edges:
             run(
-                "clean_same_vertexes_edges",
-                lambda n, e: clean_same_vertexes_edges(
-                    n, e, preserve_direction, same_vertexes_tolerance
+                "clean_same_vertices_edges",
+                lambda n, e: clean_same_vertices_edges(
+                    n, e, preserve_direction, same_vertices_tolerance
                 ),
             )
         run("simplify_graph", lambda n, e: simplify_graph(n, e, keep, preserve_direction))
@@ -763,7 +765,7 @@ def simplify_graph(
     The function identify pseudo-nodes, namely nodes that represent intersection between only 2 segments.
     The segments geometries are merged and the node is removed from the nodes_gdf GeoDataFrame.
     The merged segment may join two nodes already joined by another segment: parallel segments
-    are kept (see clean_same_vertexes_edges). Merging the last pseudo-node of a loop street leaves
+    are kept (see clean_same_vertices_edges). Merging the last pseudo-node of a loop street leaves
     a self-loop, which is kept: whether it stays is clean_network's `self_loops`. Each
     attribute of a merged segment takes the non-null value covering the greatest length among the
     segments merged into it; a tie goes to the value first by its text, so the result does not
@@ -1054,17 +1056,18 @@ def _drop_unused_nodes(nodes_gdf, edges_gdf):
 
 
 @network_aware("network")
+@renamed_parameters
 @_index_as_given
-def clean_same_vertexes_edges(
-    nodes_gdf, edges_gdf, preserve_direction=False, same_vertexes_tolerance=5.0
+def clean_same_vertices_edges(
+    nodes_gdf, edges_gdf, preserve_direction=False, same_vertices_tolerance=5.0
 ):
     """
-    Resolves edges that share the same start and end nodes (same vertexes).
+    Resolves edges that share the same start and end nodes (same vertices).
 
     Edges joining the same pair of nodes are either one street mapped more than once, or different
     streets between the same two junctions (a crescent, a loop round a block). Two edges are taken
     as the same street when the longer is at most 10% longer than the shorter and they lie within
-    `same_vertexes_tolerance` of each other (Hausdorff distance). A street is every edge linked to
+    `same_vertices_tolerance` of each other (Hausdorff distance). A street is every edge linked to
     another through a chain of such matches, so the grouping does not depend on edge order.
 
     Each street mapped more than once becomes one edge, the middle of its copies, ranked by their
@@ -1087,7 +1090,7 @@ def clean_same_vertexes_edges(
         GeoDataFrame of street segments (edges), must include 'u', 'v', 'geometry', and 'length' columns.
     preserve_direction : bool
         Whether to preserve edge direction (see above).
-    same_vertexes_tolerance : float
+    same_vertices_tolerance : float
         Largest distance, in CRS units, between two edges taken as the same street (default: 5).
         It keeps apart distinct streets of similar length, such as the two sides of a block.
 
@@ -1101,7 +1104,7 @@ def clean_same_vertexes_edges(
     edges_gdf = edges_gdf.copy()
     edges_gdf["code"] = _pair_codes(edges_gdf, preserve_direction)
     edges_gdf["length"] = edges_gdf.geometry.length
-    streets = _same_streets(edges_gdf, same_vertexes_tolerance)
+    streets = _same_streets(edges_gdf, same_vertices_tolerance)
     if not streets:
         return nodes_gdf, edges_gdf
 
@@ -1571,3 +1574,6 @@ def _same_line_twice(edges_gdf):
         coords = tuple(tuple(coord) for coord in line.coords)
         keys.append(min(coords, coords[::-1]))
     return pd.Series(_copies_to_drop(edges_gdf, keys), index=edges_gdf.index)
+
+
+__getattr__ = module_getattr(__name__)

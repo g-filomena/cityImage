@@ -113,7 +113,7 @@ Submodules marked *(extra: X)* need the corresponding optional install (see
   `dual_graph_from_gdf` keeps it, with the edge's `u` and `v`, on each edge.
 - `cityImage.centrality`: node/edge centrality wrappers (iGraph-based measures;
   iGraph is a core dependency). `append_edges_metrics` takes edge measures
-  computed on a `Graph` (`graph_from_gdf`) or a `MultiGraph` (`multigraph_from_gdf`).
+  computed on a `Graph` (`graph_from_gdf`) or a `MultiGraph` (`graph_from_gdf(..., multi=True)`).
 - `cityImage.barriers`: natural and artificial barriers such as rivers,
   railways, parks, and major roads.
 - `cityImage.regions`: districts and gateways from network partitions

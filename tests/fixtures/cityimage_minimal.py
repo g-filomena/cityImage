@@ -60,7 +60,7 @@ def _york_clean_cached() -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
         edges,
         dead_ends=True,
         remove_islands=True,
-        same_vertexes_edges=True,
+        same_vertices_edges=True,
         self_loops=True,
         fix_topology=True,
     )

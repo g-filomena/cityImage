@@ -9,6 +9,9 @@ submodules' ``__getattr__``.
   module and at the top level, and warns when called (``warn_replaced``).
 - ``MOVED``: a name that leaves the top level and stays public in its module
   (``cityImage.landuse.AMENITY_GROUPS``). Only the top-level name warns.
+- ``RENAMED_PARAMETERS``: a keyword argument that has a new name. The functions marked with
+  ``renamed_parameters`` (and ``StreetNetwork``'s cleaning options) take the old one, with a
+  ``FutureWarning``.
 
 Every entry is checked by ``tests/contracts/test_deprecations.py``: the old name warns and gives
 the very object of the new one.
@@ -16,6 +19,8 @@ the very object of the new one.
 
 from __future__ import annotations
 
+import functools
+import os
 import sys
 import warnings
 from collections.abc import Callable
@@ -27,7 +32,6 @@ REMOVED_IN = "4.0"
 # old name -> (module, new name); the module is the one that defines the object
 RENAMED: dict[str, tuple[str, str]] = {
     "graph_fromGDF": ("graph", "graph_from_gdf"),
-    "multiGraph_fromGDF": ("graph", "multigraph_from_gdf"),
     "dual_graph_fromGDF": ("graph", "dual_graph_from_gdf"),
     "from_nx_to_gdf": ("graph", "gdfs_from_graph"),
     "nodes_degree": ("graph", "node_degrees"),
@@ -44,6 +48,13 @@ RENAMED: dict[str, tuple[str, str]] = {
     "find_unclassified_tokens_OSM_groups": ("landuse.classify", "find_unclassified_osm_tokens"),
     "district_to_nodes_from_edges": ("regions", "districts_to_nodes_from_edges"),
     "district_to_nodes_from_polygons": ("regions", "districts_to_nodes_from_polygons"),
+    "clean_same_vertexes_edges": ("network_topology", "clean_same_vertices_edges"),
+}
+
+# old keyword argument -> new one (see renamed_parameters)
+RENAMED_PARAMETERS: dict[str, str] = {
+    "same_vertexes_edges": "same_vertices_edges",
+    "same_vertexes_tolerance": "same_vertices_tolerance",
 }
 
 _INTERNAL = "it is internal to cityImage"
@@ -66,6 +77,7 @@ PRIVATE: dict[str, tuple[str, str, str]] = {
 REPLACED: dict[str, tuple[str, str]] = {
     "compute_global_scores": ("landmarks", "score_buildings_global"),
     "compute_local_scores": ("landmarks", "score_buildings_local"),
+    "multiGraph_fromGDF": ("graph", "graph_from_gdf"),
 }
 
 _MOVED_BY_MODULE: dict[str, tuple[str, ...]] = {
@@ -152,6 +164,47 @@ def _warn(old: str, advice: str, stacklevel: int) -> None:
         FutureWarning,
         stacklevel=stacklevel,
     )
+
+
+def _first_frame_outside_cityimage() -> int:
+    """The ``stacklevel``, for a ``warnings.warn`` in the function calling this one, of the first
+    frame outside cityImage: the line that called cityImage, whatever the decorators between."""
+    package = os.path.dirname(os.path.abspath(__file__))
+    frame: Any = sys._getframe(1)  # the function about to warn: stacklevel 1
+    level = 1
+    while frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(package):
+        frame = frame.f_back
+        level += 1
+    return level
+
+
+def new_parameter_names(options: dict[str, Any], where: str) -> dict[str, Any]:
+    """``options`` with the new name of each renamed keyword argument (``RENAMED_PARAMETERS``),
+    warning for each old one; a TypeError when both names are given."""
+    out = dict(options)
+    for old, new in RENAMED_PARAMETERS.items():
+        if old not in out:
+            continue
+        if new in out:
+            raise TypeError(f"{where}() got both {old!r} and {new!r}; use {new!r} only")
+        warnings.warn(
+            f"the {old!r} argument of {where} is deprecated and will be removed in cityImage "
+            f"{REMOVED_IN}; use {new!r}",
+            FutureWarning,
+            stacklevel=_first_frame_outside_cityimage(),
+        )
+        out[new] = out.pop(old)
+    return out
+
+
+def renamed_parameters(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Let ``func`` take the old names of its renamed keyword arguments, with a warning."""
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        return func(*args, **new_parameter_names(kwargs, func.__name__))
+
+    return wrapper
 
 
 def _entries() -> dict[str, tuple[str, str, str]]:

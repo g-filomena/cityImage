@@ -421,7 +421,7 @@ def _crescent_beside_a_straight_road():
 def test_multigraph_keeps_parallel_streets_sharing_a_key():
     nodes, edges = _crescent_beside_a_straight_road()
 
-    multigraph = ci.multigraph_from_gdf(nodes, edges)
+    multigraph = ci.graph_from_gdf(nodes, edges, multi=True)
 
     assert multigraph.number_of_edges(0, 1) == 2
     assert {data["edgeID"] for data in multigraph[0][1].values()} == {7, 8}
@@ -429,7 +429,7 @@ def test_multigraph_keeps_parallel_streets_sharing_a_key():
 
 def test_edge_metrics_on_a_multigraph_give_every_street_a_value():
     nodes, edges = _crescent_beside_a_straight_road()
-    multigraph = ci.multigraph_from_gdf(nodes, edges)
+    multigraph = ci.graph_from_gdf(nodes, edges, multi=True)
     betweenness = nx.edge_betweenness_centrality(multigraph, weight="length", normalized=False)
 
     out = centrality.append_edges_metrics(edges, multigraph, [betweenness], ["Eb"])
@@ -443,7 +443,7 @@ def test_edge_metrics_on_a_multigraph_give_every_street_a_value():
 def test_edge_metrics_on_a_graph_match_the_multigraph():
     nodes, edges = _crescent_beside_a_straight_road()
     graph = ci.graph_from_gdf(nodes, edges)
-    multigraph = ci.multigraph_from_gdf(nodes, edges)
+    multigraph = ci.graph_from_gdf(nodes, edges, multi=True)
 
     on_graph = centrality.append_edges_metrics(
         edges, graph, [nx.edge_betweenness_centrality(graph, weight="length")], ["Eb"]
@@ -460,7 +460,9 @@ def test_node_centrality_on_a_multigraph_matches_the_graph():
     nodes, edges = _crescent_beside_a_straight_road()
 
     on_graph = ci.calculate_centrality(ci.graph_from_gdf(nodes, edges), weight="length")
-    on_multigraph = ci.calculate_centrality(ci.multigraph_from_gdf(nodes, edges), weight="length")
+    on_multigraph = ci.calculate_centrality(
+        ci.graph_from_gdf(nodes, edges, multi=True), weight="length"
+    )
 
     assert on_multigraph == on_graph
 

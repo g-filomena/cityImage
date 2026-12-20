@@ -126,6 +126,70 @@ def test_a_replaced_scorer_warns_and_scores_as_its_replacement(old, new, kwargs)
     pd.testing.assert_frame_equal(out, expected)
 
 
+def test_the_replaced_multigraph_warns_and_answers_as_graph_from_gdf_with_multi():
+    import networkx as nx
+
+    from tests.contracts import catalogue as cat
+
+    module, replacement = _deprecation.REPLACED["multiGraph_fromGDF"]
+    deprecated = _quiet_access(ci, "multiGraph_fromGDF")
+    assert deprecated is import_module(f"cityImage.{module}").multiGraph_fromGDF
+    nodes, edges = cat.network_in("crescent", "id_index")  # parallel streets
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = deprecated(nodes, edges)
+    future = [w for w in caught if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1 and future[0].filename == __file__
+    assert f"cityImage.{replacement}" in str(future[0].message)
+    assert nx.utils.graphs_equal(out, ci.graph_from_gdf(nodes, edges, multi=True))
+
+
+def _renamed_parameter_calls():
+    from tests.contracts import catalogue as cat
+
+    def network():
+        return cat.network_in("mapped_twice", "id_index")
+
+    return {
+        "clean_network": lambda **kw: ci.clean_network(*network(), **kw),
+        "clean_same_vertices_edges": lambda **kw: ci.clean_same_vertices_edges(*network(), **kw),
+        "StreetNetwork.is_clean": lambda **kw: ci.StreetNetwork(*network()).is_clean(**kw),
+        "StreetNetwork.clean_problems": lambda **kw: ci.StreetNetwork(*network()).clean_problems(
+            **kw
+        ),
+    }
+
+
+def _same(a, b):
+    import pandas as pd
+
+    if isinstance(a, tuple):
+        for x, y in zip(a, b, strict=True):
+            pd.testing.assert_frame_equal(x, y)
+    else:
+        assert a == b
+
+
+@pytest.mark.parametrize("call", list(_renamed_parameter_calls()))
+@pytest.mark.parametrize(("old", "new"), sorted(_deprecation.RENAMED_PARAMETERS.items()))
+def test_a_renamed_argument_warns_at_the_callers_line_and_answers_as_the_new_one(call, old, new):
+    function = _renamed_parameter_calls()[call]
+    if call == "clean_same_vertices_edges" and old == "same_vertexes_edges":
+        pytest.skip("not an argument of this function")
+    value = 3.0 if "tolerance" in old else True
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = function(**{old: value})
+    future = [w for w in caught if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1 and future[0].filename == __file__, [str(w.message) for w in caught]
+    assert repr(old) in str(future[0].message) and repr(new) in str(future[0].message)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        _same(out, function(**{new: value}))
+    with pytest.raises(TypeError, match=new):
+        function(**{old: value, new: value})
+
+
 def test_a_deprecated_name_is_in_one_table_only():
     tables = (
         set(_deprecation.RENAMED),

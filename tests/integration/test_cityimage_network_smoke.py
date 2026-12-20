@@ -251,7 +251,7 @@ def test_loadFile_clean():
         edges_gdf_y,
         dead_ends=True,
         remove_islands=True,
-        same_vertexes_edges=True,
+        same_vertices_edges=True,
         self_loops=True,
         fix_topology=True,
     )
@@ -265,7 +265,7 @@ def test_graph():
     global crs_susa
 
     graph = ci.graph_from_gdf(nodes_gdf, edges_gdf)
-    _ = ci.multigraph_from_gdf(nodes_gdf, edges_gdf)
+    _ = ci.graph_from_gdf(nodes_gdf, edges_gdf, multi=True)
     nodes_dual, edges_dual = ci.dual_gdf(
         nodes_gdf, edges_gdf, crs=crs_susa, oneway=False, angle="degree"
     )
@@ -307,7 +307,7 @@ def test_regions():
         edges_gdf,
         dead_ends=True,
         remove_islands=True,
-        same_vertexes_edges=False,
+        same_vertices_edges=False,
         self_loops=False,
         fix_topology=False,
     )

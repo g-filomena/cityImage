@@ -126,7 +126,7 @@ options = st.fixed_dictionaries(
     {
         "dead_ends": st.booleans(),
         "remove_islands": st.booleans(),
-        "same_vertexes_edges": st.booleans(),
+        "same_vertices_edges": st.booleans(),
         "self_loops": st.booleans(),
         "fix_topology": st.booleans(),
         "preserve_direction": st.booleans(),
@@ -206,7 +206,7 @@ def test_clean_network_on_random_networks(lines, opts, layout):
     opts={
         "dead_ends": False,
         "remove_islands": False,
-        "same_vertexes_edges": True,
+        "same_vertices_edges": True,
         "self_loops": False,
         "fix_topology": False,
         "preserve_direction": True,

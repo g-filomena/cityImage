@@ -448,7 +448,7 @@ def append_edges_metrics(
     A ``Graph`` (``graph_from_gdf``) holds one edge per pair of nodes, the shortest, so the other
     parallel streets in ``edges_gdf`` are missing from it: they get 0, the exact value for
     shortest-path measures such as betweenness, which no shortest path takes them into. A
-    ``MultiGraph`` (``multigraph_from_gdf``) holds every street; weighted by length, networkx gives
+    ``MultiGraph`` (``graph_from_gdf(..., multi=True)``) holds every street; weighted by length, networkx gives
     the longer parallel streets 0 there too, and unweighted it splits a value evenly between
     them.
     """

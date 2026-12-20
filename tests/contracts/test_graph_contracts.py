@@ -1,7 +1,7 @@
 """Contracts of the graph conversions and of the dual graph, over the catalogue.
 
 - ``graph_from_gdf``: one node per ``nodeID``, one edge per pair of joined nodes, the shortest of
-  parallel streets; ``multigraph_from_gdf``: one edge per street; ``node_degrees`` agrees with it.
+  parallel streets; ``graph_from_gdf(..., multi=True)``: one edge per street; ``node_degrees`` agrees with it.
 - ``dual_gdf``: one dual node per street, at its centroid, one dual edge per pair of streets
   sharing a junction (each pair once), lengths the mean of the two, angles in [0, 180] degrees
   and the same in radians; with ``oneway`` only the moves one-way streets allow.
@@ -59,10 +59,10 @@ def _pairs_mask(edges, u, v):
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 @pytest.mark.parametrize("shape", SHAPES)
-def test_multiGraph_fromGDF(shape, layout):
+def test_graph_from_gdf_multi(shape, layout):
     nodes, edges = cat.network_in(shape, layout)
     copies = inv.snapshot(nodes, edges)
-    graph = ci.multigraph_from_gdf(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges, multi=True)
     inv.assert_unchanged([nodes, edges], copies)
     assert set(graph.nodes) == set(nodes["nodeID"])
     assert graph.number_of_edges() == len(edges), "a street was lost or added"
@@ -75,17 +75,17 @@ def test_multiGraph_fromGDF(shape, layout):
 def test_graphs_do_not_depend_on_the_layout(shape):
     reference = cat.network_in(shape, "id_index")
     simple = _edge_geometries(ci.graph_from_gdf(*reference))
-    multi = _edge_geometries(ci.multigraph_from_gdf(*reference))
+    multi = _edge_geometries(ci.graph_from_gdf(*reference, multi=True))
     for layout in LAYOUTS[1:]:
         nodes, edges = cat.network_in(shape, layout)
         assert _edge_geometries(ci.graph_from_gdf(nodes, edges)) == simple, layout
-        assert _edge_geometries(ci.multigraph_from_gdf(nodes, edges)) == multi, layout
+        assert _edge_geometries(ci.graph_from_gdf(nodes, edges, multi=True)) == multi, layout
 
 
 @pytest.mark.parametrize("shape", SHAPES)
 def test_from_nx_to_gdf_round_trip(shape):
     nodes, edges = cat.network_in(shape, "range_index")
-    graph = ci.multigraph_from_gdf(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges, multi=True)
     nodes_back, edges_back = ci.gdfs_from_graph(graph, cat.CRS)
     assert sorted(nodes_back["nodeID"]) == sorted(nodes["nodeID"])
     assert sorted(edges_back["edgeID"]) == sorted(edges["edgeID"])
@@ -101,7 +101,7 @@ def test_from_nx_to_gdf_round_trip(shape):
 def test_graphs_of_an_empty_network():
     nodes, edges = cat.empty_network()
     assert ci.graph_from_gdf(nodes, edges).number_of_nodes() == 0
-    assert ci.multigraph_from_gdf(nodes, edges).number_of_nodes() == 0
+    assert ci.graph_from_gdf(nodes, edges, multi=True).number_of_nodes() == 0
     assert ci.node_degrees(edges) == {}
 
 

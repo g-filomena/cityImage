@@ -80,7 +80,7 @@ def _default_clean_kwargs() -> dict[str, Any]:
     return {
         "dead_ends": False,
         "remove_islands": True,
-        "same_vertexes_edges": True,
+        "same_vertices_edges": True,
         "self_loops": True,
     }
 

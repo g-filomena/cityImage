@@ -192,7 +192,7 @@ def test_correct_edge_geometries_forces_linestring_endpoints_to_node_coordinates
     ]
 
 
-def test_clean_same_vertexes_edges_takes_the_centre_line_of_a_street_mapped_twice():
+def test_clean_same_vertices_edges_takes_the_centre_line_of_a_street_mapped_twice():
     nodes_gdf = _nodes(
         [
             {"nodeID": 1, "x": 0.0, "y": 0.0},
@@ -206,7 +206,7 @@ def test_clean_same_vertexes_edges_takes_the_centre_line_of_a_street_mapped_twic
         ]
     )
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     # No middle copy of two: their centre line, on the row of the shorter (then lower edgeID).
     assert clean_nodes["nodeID"].tolist() == [1, 2]
@@ -215,7 +215,7 @@ def test_clean_same_vertexes_edges_takes_the_centre_line_of_a_street_mapped_twic
     assert clean_edges.iloc[0]["length"] == 10.0
 
 
-def test_clean_same_vertexes_edges_takes_the_centre_line_of_the_two_middle_of_four_copies():
+def test_clean_same_vertices_edges_takes_the_centre_line_of_the_two_middle_of_four_copies():
     # Copies at y = -3, -1, 1 and 4: the two most central are at -1 and 1.
     nodes_gdf = _nodes([{"nodeID": 1, "x": 0.0, "y": 0.0}, {"nodeID": 2, "x": 100.0, "y": 0.0}])
     edges_gdf = _edges(
@@ -225,13 +225,13 @@ def test_clean_same_vertexes_edges_takes_the_centre_line_of_the_two_middle_of_fo
         ]
     )
 
-    _, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    _, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     assert len(clean_edges) == 1
     assert list(clean_edges.iloc[0].geometry.coords) == [(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]
 
 
-def test_clean_same_vertexes_edges_orients_the_centre_line_as_the_kept_edge():
+def test_clean_same_vertices_edges_orients_the_centre_line_as_the_kept_edge():
     nodes_gdf = _nodes([{"nodeID": 1, "x": 0.0, "y": 0.0}, {"nodeID": 2, "x": 10.0, "y": 0.0}])
     edges_gdf = _edges(
         [
@@ -240,7 +240,7 @@ def test_clean_same_vertexes_edges_orients_the_centre_line_as_the_kept_edge():
         ]
     )
 
-    _, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    _, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     edge = clean_edges.iloc[0]
     assert (edge["edgeID"], edge["u"], edge["v"]) == (10, 2, 1)
@@ -272,10 +272,10 @@ def _crescent():
     return nodes_gdf, edges_gdf
 
 
-def test_clean_same_vertexes_edges_keeps_both_streets_as_parallel_edges():
+def test_clean_same_vertices_edges_keeps_both_streets_as_parallel_edges():
     nodes_gdf, edges_gdf = _crescent()
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     # The straight street and the crescent both join nodes 1 and 2, unchanged; no node is added.
     assert sorted(clean_edges["edgeID"].tolist()) == [10, 11, 12, 13, 14, 15]
@@ -288,7 +288,7 @@ def test_clean_network_keeps_a_crescent_and_terminates():
     nodes_gdf, edges_gdf = _crescent()
 
     _, clean_edges = nt.clean_network(
-        nodes_gdf, edges_gdf, remove_islands=False, same_vertexes_edges=True
+        nodes_gdf, edges_gdf, remove_islands=False, same_vertices_edges=True
     )
 
     assert round(clean_edges.geometry.length.sum(), 6) == round(edges_gdf.geometry.length.sum(), 6)
@@ -542,7 +542,7 @@ def test_clean_network_full_pass_yields_consistent_topology():
         edges_gdf,
         dead_ends=True,
         remove_islands=True,
-        same_vertexes_edges=True,
+        same_vertices_edges=True,
         self_loops=True,
         fix_topology=True,
     )
@@ -571,7 +571,7 @@ def test_clean_network_keeps_a_street_joined_only_at_an_unnoded_crossing():
     nodes, edges = network_from_lines(lines, "EPSG:32632")
 
     clean_nodes, clean_edges = nt.clean_network(
-        nodes, edges, remove_islands=True, fix_topology=True, same_vertexes_edges=False
+        nodes, edges, remove_islands=True, fix_topology=True, same_vertices_edges=False
     )
 
     assert abs(clean_edges.geometry.length.sum() - 300.0) < 1e-6
@@ -687,11 +687,11 @@ def _pair_with_detour(detour_coords, detour_u=1, detour_v=2):
     return nodes_gdf, edges_gdf
 
 
-def test_clean_same_vertexes_edges_keeps_a_parallel_edge_as_mapped():
+def test_clean_same_vertices_edges_keeps_a_parallel_edge_as_mapped():
     # Edge 11 runs from node 1 to node 2, its geometry drawn from node 2 to node 1.
     nodes_gdf, edges_gdf = _pair_with_detour([(10, 0), (5, 10), (0, 0)])
 
-    _, clean_edges = nt.clean_same_vertexes_edges(
+    _, clean_edges = nt.clean_same_vertices_edges(
         nodes_gdf.copy(), edges_gdf.copy(), preserve_direction=True
     )
 
@@ -701,18 +701,18 @@ def test_clean_same_vertexes_edges_keeps_a_parallel_edge_as_mapped():
     assert parallel.geometry.equals(edges_gdf.loc[11].geometry)
 
 
-def test_clean_same_vertexes_edges_keeps_an_edge_more_than_10_percent_longer():
+def test_clean_same_vertices_edges_keeps_an_edge_more_than_10_percent_longer():
     # The detour is about 10.5% longer than the straight street: a different street, kept.
     nodes_gdf, edges_gdf = _pair_with_detour([(0, 0), (5, 2.35), (10, 0)])
     assert 1.1 < edges_gdf.geometry.length.loc[11] / 10 < 1.11
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     assert len(clean_edges) == 2
     assert len(clean_nodes) == 2
 
 
-def test_clean_same_vertexes_edges_leaves_self_loops_alone():
+def test_clean_same_vertices_edges_leaves_self_loops_alone():
     nodes_gdf = _nodes([{"nodeID": 1, "x": 0.0, "y": 0.0}, {"nodeID": 2, "x": 10.0, "y": 0.0}])
     edges_gdf = _edges(
         [
@@ -732,17 +732,17 @@ def test_clean_same_vertexes_edges_leaves_self_loops_alone():
         ]
     )
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     assert sorted(clean_edges["edgeID"].tolist()) == [10, 11, 12]
     assert sorted(clean_nodes["nodeID"].tolist()) == [1, 2]
 
 
-def test_clean_same_vertexes_and_duplicate_edges_do_not_modify_their_input():
+def test_clean_same_vertices_and_duplicate_edges_do_not_modify_their_input():
     nodes_gdf, edges_gdf = _crescent()
     columns = list(edges_gdf.columns)
 
-    nt.clean_same_vertexes_edges(nodes_gdf, edges_gdf)
+    nt.clean_same_vertices_edges(nodes_gdf, edges_gdf)
     nt.clean_duplicate_edges(nodes_gdf, edges_gdf)
 
     assert list(edges_gdf.columns) == columns
@@ -802,7 +802,7 @@ def test_simplify_graph_merges_into_an_int32_column():
     assert simplified.iloc[0]["lanes"] == 2
 
 
-def test_clean_same_vertexes_edges_collapses_a_longer_street_mapped_twice():
+def test_clean_same_vertices_edges_collapses_a_longer_street_mapped_twice():
     # A straight street, and one crescent mapped twice about 1 m apart.
     nodes_gdf, edges_gdf = _pair_with_detour([(0, 0), (5, 10), (10, 0)])
     extra = _edges(
@@ -810,14 +810,14 @@ def test_clean_same_vertexes_edges_collapses_a_longer_street_mapped_twice():
     )
     edges_gdf = pd.concat([edges_gdf, extra])
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     # The straight street, and the crescent once.
     assert sorted(clean_edges["edgeID"].tolist()) in ([10, 11], [10, 12])
     assert len(clean_nodes) == 2
 
 
-def test_clean_same_vertexes_edges_keeps_two_sides_of_a_block_apart():
+def test_clean_same_vertices_edges_keeps_two_sides_of_a_block_apart():
     # Two streets of equal length between opposite corners of a block, 10 m apart.
     nodes_gdf = _nodes([{"nodeID": 1, "x": 0.0, "y": 0.0}, {"nodeID": 2, "x": 10.0, "y": 10.0}])
     edges_gdf = _edges(
@@ -827,18 +827,18 @@ def test_clean_same_vertexes_edges_keeps_two_sides_of_a_block_apart():
         ]
     )
 
-    clean_nodes, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    clean_nodes, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     assert sorted(clean_edges["edgeID"].tolist()) == [10, 11]  # both sides, as parallel edges
 
     # Within a larger tolerance they are taken as one street.
-    _, merged = nt.clean_same_vertexes_edges(
-        nodes_gdf.copy(), edges_gdf.copy(), same_vertexes_tolerance=15
+    _, merged = nt.clean_same_vertices_edges(
+        nodes_gdf.copy(), edges_gdf.copy(), same_vertices_tolerance=15
     )
     assert len(merged) == 1
 
 
-def test_clean_same_vertexes_edges_keeps_the_central_of_three_copies():
+def test_clean_same_vertices_edges_keeps_the_central_of_three_copies():
     # A centreline with a copy 4 m either side. The outer copies are the shortest and 8 m apart,
     # so only through the centreline are they the same street; the centreline is what is kept.
     nodes_gdf = _nodes([{"nodeID": 1, "x": 0.0, "y": 0.0}, {"nodeID": 2, "x": 100.0, "y": 0.0}])
@@ -852,7 +852,7 @@ def test_clean_same_vertexes_edges_keeps_the_central_of_three_copies():
     )
     assert edges_gdf.geometry.length.loc[12] > edges_gdf.geometry.length.loc[10]
 
-    _, clean_edges = nt.clean_same_vertexes_edges(nodes_gdf.copy(), edges_gdf.copy())
+    _, clean_edges = nt.clean_same_vertices_edges(nodes_gdf.copy(), edges_gdf.copy())
 
     assert clean_edges["edgeID"].tolist() == [12]
 

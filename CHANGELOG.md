@@ -46,10 +46,10 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - The network functions take a `StreetNetwork` in place of `(nodes_gdf, edges_gdf)` and then
   answer with a `StreetNetwork`: the cleaning steps (`clean_network`, `simplify_graph`,
   `fix_network_topology`, `fix_fake_self_loops`, `clean_duplicate_nodes`, `clean_duplicate_edges`,
-  `clean_same_vertexes_edges`, `fix_dead_ends`, `remove_disconnected_islands`,
+  `clean_same_vertices_edges`, `fix_dead_ends`, `remove_disconnected_islands`,
   `correct_edge_geometries`, `consolidate_nodes`, which then consolidates the edges too) and the
   district steps (`districts_to_nodes_from_edges`, `districts_to_edges_from_nodes`,
-  `amend_nodes_membership`, `find_gateways`). `graph_from_gdf`, `multigraph_from_gdf` and
+  `amend_nodes_membership`, `find_gateways`). `graph_from_gdf` and
   `dual_gdf` take one too and answer as for the pair. Calls with the pair are unchanged.
 
 - `CityImage.from_file`: the image written by `CityImage.to_file`, each element from its layer
@@ -57,6 +57,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   its `metadata`. Its `config` is `None`: a configuration cannot always be stored whole
   (`district_place` may be a polygon); the text of the one used is in the layer metadata
   (`cityImage_config`). `StreetNetwork.from_file` reads lists back too.
+- `graph_from_gdf(..., multi=True)`: a `MultiGraph`, every street an edge, parallel streets
+  included (what `multiGraph_fromGDF` gave).
 
 ### Changed
 
@@ -142,7 +144,6 @@ removed in 4.0. The top level goes from 175 names to 103.
 
 - Renamed after PEP 8 (old names at the top level and in their module):
   - `graph_fromGDF` → `graph_from_gdf`
-  - `multiGraph_fromGDF` → `multigraph_from_gdf`
   - `dual_graph_fromGDF` → `dual_graph_from_gdf`
   - `from_nx_to_gdf` → `gdfs_from_graph`
   - `nodes_degree` → `node_degrees`
@@ -156,6 +157,11 @@ removed in 4.0. The top level goes from 175 names to 103.
   - `find_unclassified_tokens_OSM_groups` → `find_unclassified_osm_tokens`
   - `district_to_nodes_from_edges` → `districts_to_nodes_from_edges`
   - `district_to_nodes_from_polygons` → `districts_to_nodes_from_polygons`
+  - `clean_same_vertexes_edges` → `clean_same_vertices_edges`, and its argument
+    `same_vertexes_tolerance` → `same_vertices_tolerance`; in `clean_network`,
+    `StreetNetwork.is_clean`/`clean_problems` and `CityImageConfig.clean_kwargs` also
+    `same_vertexes_edges` → `same_vertices_edges` (the old argument names work, with a
+    `FutureWarning`; both at once are a TypeError)
 - Internal, now private: `Settings`, `get_coord_angle`, `assert_all_polygons`, `downsample_coords`, `filter_distance`, `merge_gpkg_chunks_to_gdf`, `obstructions_2d`, `columnError`, `nameError`. `columnError` and `nameError` were never raised.
 - Out of the top level, public in their module (`ci.schema.NODE_ID`,
   `ci.landuse.AMENITY_GROUPS`); `cityImage.<module>` is reached without importing it:
@@ -167,6 +173,8 @@ removed in 4.0. The top level goes from 175 names to 103.
   - `cityImage.network`: `reset_index_graph_gdfs`
   - `cityImage.angles`: `AngleError`, `angle_line_geometries`
   - `cityImage.plotting`: `kindlmann`, `lighten_color`, `normalize`, `random_colors_list`
+- `multiGraph_fromGDF`: use `graph_from_gdf(..., multi=True)`, which answers the same
+  `MultiGraph`.
 - `compute_global_scores` and `compute_local_scores`: use `score_buildings_global` and
   `score_buildings_local` (`index_weights=`, `component_weights=`, `rescaling_radius=`), which
   also validate the weights and take the 2019 weights when none are given. With the same
@@ -289,7 +297,7 @@ against oracles written independently. It found the following.
   gaps), the index name included.
 - **⚠ behaviour** `remove_disconnected_islands` keeps, of components of the same size, the
   longest, then the one with the lowest point; it kept the one with the lowest IDs.
-- **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`, `clean_same_vertexes_edges`), the one
+- **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`, `clean_same_vertices_edges`), the one
   kept is the one with the most attributes, then the first by its values; it was the first by ID
   or row order, so the result (e.g. its `oneway`) depended on the order of the rows.
 - **⚠ behaviour** `simplify_graph`: when the pieces of a merged edge tie on an attribute (two
