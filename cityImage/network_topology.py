@@ -32,6 +32,7 @@ from .angles import _round_coord as _coord_key
 from .data_utils import _is_missing_scalar, convert_numeric_columns
 from .geometry import center_line
 from .graph import _oneway_flags, graph_from_gdf, node_degrees
+from .network import JOINED_COLUMNS, _all_values, _value_parts
 from .street_network import network_aware
 
 
@@ -766,7 +767,8 @@ def simplify_graph(
     a self-loop, which is kept: whether it stays is clean_network's `self_loops`. Each
     attribute of a merged segment takes the non-null value covering the greatest length among the
     segments merged into it; a tie goes to the value first by its text, so the result does not
-    depend on the IDs.
+    depend on the IDs. ``name``, ``maxspeed``, ``lit`` and ``surface`` keep every value of the
+    segments instead, as one text separated by ``"; "`` (as for edges OSMnx merges).
 
     With `preserve_direction`, a pseudo-node is kept where merging would lose the direction of a
     one-way street (``oneway`` True, 1 or "yes"): one segment is one-way and the other is not, or
@@ -911,11 +913,15 @@ _STRUCTURAL_EDGE_COLUMNS = frozenset(
 
 
 def _merge_attributes(edges_gdf, original, merged):
-    """Give each merged edge, per attribute, the non-null value covering the most length.
+    """Give each merged edge, per attribute, the non-null value covering the most length; for
+    ``name``, ``maxspeed``, ``lit`` and ``surface`` (``JOINED_COLUMNS``) every value of its pieces
+    instead, as OSMnx's merges keep them: one text separated by ``"; "`` (``_all_values``), or the
+    value itself when the pieces have only one.
 
     ``merged`` maps a surviving edgeID to the edgeIDs of ``original`` merged into it. A tie goes
     to the value first by its text (``repr``), whatever the IDs or the order of the pieces. Only
-    the merged rows are written, so the other rows and each column's dtype are left as they are.
+    the merged rows are written, so the other rows are left as they are, and so is each column's
+    dtype unless a joined text goes into a column of another type (it becomes ``object``).
     """
     lengths = original.geometry.length
     long = pd.DataFrame(
@@ -926,6 +932,9 @@ def _merge_attributes(edges_gdf, original, merged):
     edges_gdf = edges_gdf.copy()
     for column in original.columns:
         if column in _STRUCTURAL_EDGE_COLUMNS or column == original.geometry.name:
+            continue
+        if column in JOINED_COLUMNS:
+            edges_gdf = _join_values(edges_gdf, original[column], merged, column)
             continue
         values = original[column].reindex(long["_piece"]).to_numpy(dtype=object)
         present = np.array([not _is_missing_scalar(value) for value in values], dtype=bool)
@@ -949,6 +958,24 @@ def _merge_attributes(edges_gdf, original, merged):
         ]
         chosen.index = targets
         edges_gdf.loc[targets, column] = chosen
+    return edges_gdf
+
+
+def _join_values(edges_gdf, values, merged, column):
+    """Write on each merged edge every value of its pieces in ``values`` (see _merge_attributes)."""
+    by_piece = values.to_dict()
+    joined = {}
+    for target, group in merged.items():
+        known = [by_piece[piece] for piece in group if _value_parts(by_piece[piece])]
+        if not known:
+            continue
+        parts = {part for value in known for part in _value_parts(value)}
+        single = len(parts) == 1 and not isinstance(known[0], (list, tuple, set, np.ndarray))
+        joined[target] = known[0] if single else _all_values(known)
+    if any(isinstance(v, str) for v in joined.values()) and edges_gdf[column].dtype != object:
+        edges_gdf[column] = edges_gdf[column].astype(object)
+    for target, value in joined.items():
+        edges_gdf.at[target, column] = value
     return edges_gdf
 
 

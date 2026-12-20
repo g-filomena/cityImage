@@ -66,6 +66,11 @@ removed in 4.0. The top level goes from 175 names to 103.
   project input in such a CRS to its UTM zone (they did so for longitude/latitude only).
   Building areas are no longer computed on an empty frame, which made GeoPandas warn of a
   geographic CRS.
+- **⚠ behaviour** `simplify_graph` (and so `clean_network`) keeps every `name`, `maxspeed`,
+  `lit` and `surface` of the segments it merges, as one text separated by `"; "`
+  (`"Via Roma; Via Po"`), as `network_from_osm` does for the ways OSMnx merges; it kept the
+  value covering the most length. A value already joined counts as its parts, so a name is never
+  repeated. The other columns keep the value covering the most length.
 - **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON
   (`["retail", null]`, `[0.6, 0.4]`); it was comma-separated text, which could not tell `[]` from
   `[None]`, turned numbers into text and split an item holding a comma. Files written before

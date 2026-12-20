@@ -140,8 +140,10 @@ def test_ids_are_kept_and_new_ones_come_after_the_input(raw, cleaned):
 
 def test_attributes_come_from_the_input(raw, cleaned):
     _, _, edges = cleaned
-    for column in ("name", "highway"):
-        assert set(edges[column].dropna()) <= set(raw[1][column].dropna())
+    # a merged segment keeps every name of its pieces, joined by "; "
+    names = {part for value in edges["name"].dropna() for part in value.split("; ")}
+    assert names <= set(raw[1]["name"].dropna())
+    assert set(edges["highway"].dropna()) <= set(raw[1]["highway"].dropna())
 
 
 def test_cleaning_twice_changes_nothing(cleaned):

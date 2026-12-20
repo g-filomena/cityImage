@@ -228,6 +228,19 @@ def test_clean_network_on_random_networks_does_not_depend_on_the_layout(lines, o
         )
 
 
+@given(lines=street_lines(), preserve_direction=st.booleans())
+def test_simplify_graph_loses_no_name(lines, preserve_direction):
+    # merging joins names (every one, once, with "; "), never drops one: it removes no street
+    nodes, edges = _build(lines)
+    _, out = ci.simplify_graph(nodes, edges, preserve_direction=preserve_direction)
+
+    def names(frame):
+        return sorted(part for value in frame["name"].dropna() for part in value.split("; "))
+
+    assert names(out) == names(edges)
+    assert all(len(set(v.split("; "))) == len(v.split("; ")) for v in out["name"].dropna())
+
+
 @given(lines=street_lines())
 def test_clean_network_keeping_everything_loses_no_street(lines):
     nodes, edges = _build(lines)

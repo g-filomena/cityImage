@@ -19,6 +19,7 @@ import pandas as pd
 from shapely.geometry import LineString, Point
 
 from .angles import _round_coord as _coord_key
+from .data_utils import _is_missing_scalar
 from .geometry import _metric_crs, fix_multilinestrings
 
 # OSM road types from the most important to the least; a type not listed comes after them all.
@@ -64,16 +65,32 @@ def _leading_number(value: Any) -> float | None:
     return float(match.group(1)) if match else None
 
 
+# Tags whose different values on the pieces of one edge are all kept, as one text separated by
+# "; " (_all_values): by OSMnx's merges and by simplify_graph's.
+JOINED_COLUMNS = ("name", "maxspeed", "lit", "surface")
+
+
+def _value_parts(value: Any) -> list[str]:
+    """The parts of a tag value: the items of a list (OSMnx's merged ways), each split at
+    ``"; "`` (an already joined value); none for a missing value."""
+    if isinstance(value, (list, tuple, set, np.ndarray)):
+        return [part for item in value for part in _value_parts(item)]
+    if _is_missing_scalar(value):
+        return []
+    return str(value).split("; ")
+
+
 def _all_values(values: list[Any]) -> Any:
-    """The values of an edge merged by OSMnx as one text, separated by ``"; "`` (OSM's way of
-    giving several values), whatever their order: those starting with a number by that number
-    (``"5; 30; 50"``), then the others in alphabetical order."""
+    """The values of a merged edge as one text, separated by ``"; "`` (OSM's way of giving
+    several values), each once and whatever their order: those starting with a number by that
+    number (``"5; 30; 50"``), then the others in alphabetical order. A value already joined
+    (``"a; b"``) counts as its parts."""
 
     def order(value: str) -> tuple[float, str]:
         number = _leading_number(value)
         return (math.inf if number is None else number, value)
 
-    texts = sorted({str(value) for value in values if not pd.isna(value)}, key=order)
+    texts = sorted({part for value in values for part in _value_parts(value)}, key=order)
     return "; ".join(texts) if texts else np.nan
 
 
@@ -106,7 +123,7 @@ def _resolve_list_edges_gdf(edges_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         edges_gdf["highway"] = [
             _most_important_highway(x) if isinstance(x, list) else x for x in edges_gdf["highway"]
         ]
-    for column in ["name", "maxspeed", "lit", "surface"]:
+    for column in JOINED_COLUMNS:
         if column in edges_gdf.columns:
             edges_gdf[column] = [
                 _all_values(x) if isinstance(x, list) else x for x in edges_gdf[column]
