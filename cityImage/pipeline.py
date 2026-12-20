@@ -110,6 +110,17 @@ class CityImageConfig:
     straightness
         Also compute the straightness centrality of the nodes (``Sc``). It holds every
         shortest-path distance in memory: on a large city it is slow and memory-hungry.
+    centrality_margin
+        Metres added around the study area for the centralities of the nodes and the paths
+        (``Bc``, ``Sc``, ``Ab``): computed on the street network of the study area alone, they
+        are inflated in its centre and deflated at its edge, since no route crosses it from
+        outside. With a margin, the network of the wider area is downloaded and cleaned too, the
+        centralities are computed on it, and each node of the study area takes the value of the
+        node at its point (within 0.5 m), each path the value of the wider network's street
+        covering most of its length; NaN where there is none. The study area's network, and so
+        every other element, is unchanged, and the scores are rescaled and ranked over the study
+        area only. A distance grows by the margin; a place or a polygon is buffered by it. Needs
+        a place to download from. 0 (the default): the study area alone.
     district_network
         ``"drive"`` partitions the drive network (downloaded from the same place) into districts,
         as the paper partitions a wider network for districts; ``"same"`` partitions the street network of the paths. Without a place
@@ -184,6 +195,7 @@ class CityImageConfig:
     clean_kwargs: Mapping[str, Any] = field(default_factory=_default_clean_kwargs)
     lynch_bins: tuple[float, ...] = LYNCH_BINS
     straightness: bool = False
+    centrality_margin: float = 0.0
     district_network: str = "drive"
     district_weight: str | None = "rad"
     min_district_size: int = 10
@@ -211,6 +223,8 @@ class CityImageConfig:
             raise ValueError("district_network must be 'drive' or 'same'")
         if not self.district_margin >= 0:
             raise ValueError("district_margin must be 0 or more")
+        if not self.centrality_margin >= 0:
+            raise ValueError("centrality_margin must be 0 or more")
         if not self.district_resolution > 0:
             raise ValueError("district_resolution must be positive")
 
@@ -368,6 +382,12 @@ def image_of_the_city(
         raise ValueError("nodes and edges must be given together")
     if place is None and nodes is None:
         raise ValueError("give a place to download, or nodes and edges")
+    wider_centrality = config.centrality_margin > 0 and bool({"nodes", "paths"} & set(requested))
+    if wider_centrality and place is None:
+        raise ValueError(
+            "centrality_margin needs a place to download the wider network from; with nodes and "
+            "edges of your own, give the wider network and keep the study area's part"
+        )
 
     from . import __version__
 
@@ -408,15 +428,24 @@ def image_of_the_city(
     # Nodes: betweenness on the primal graph. Paths: angular betweenness on the dual graph, which
     # the districts also partition when they are drawn on the paths network. Each is computed
     # only when an element asks for it: they are the slowest steps.
+    # With centrality_margin, the centralities are computed on the wider network and taken
+    # over by the study area's nodes and paths (see CityImageConfig.centrality_margin).
+    centrality_nodes, centrality_edges = nodes, edges
+    if wider_centrality:
+        centrality_nodes, centrality_edges = _wider_network(
+            place, download_method, distance, crs, config
+        )
+        metadata["centrality_network"] = (
+            f"OSM ({config.network_type}), study area + {config.centrality_margin:g} m"
+        )
     nodes = nodes.copy()
     if "nodes" in requested:
-        graph = graph_from_gdf(nodes, edges)
-        nodes["Bc"] = nodes["nodeID"].map(
-            calculate_centrality(graph, "betweenness", weight="length")
-        )
+        graph = graph_from_gdf(centrality_nodes, centrality_edges)
+        bc = calculate_centrality(graph, "betweenness", weight="length")
+        nodes["Bc"] = _node_values(nodes, centrality_nodes, bc, wider_centrality)
         if config.straightness:
             sc = calculate_centrality(graph, "straightness", weight="length")
-            nodes["Sc"] = nodes["nodeID"].map(sc)
+            nodes["Sc"] = _node_values(nodes, centrality_nodes, sc, wider_centrality)
         nodes = _rank(nodes, "Bc", config.lynch_bins)
     districts_on_paths = "districts" in requested and not (
         config.district_network == "drive" and place is not None
@@ -427,9 +456,12 @@ def image_of_the_city(
         dual_graph = dual_graph_from_gdf(nodes_dual, edges_dual)
     edges = edges.copy()
     if "paths" in requested:
-        edges["Ab"] = edges["edgeID"].map(
-            calculate_centrality(dual_graph, "betweenness", weight="rad")
-        )
+        centrality_dual = dual_graph
+        if wider_centrality:
+            wider_dual_nodes, wider_dual_edges = dual_gdf(centrality_nodes, centrality_edges, crs)
+            centrality_dual = dual_graph_from_gdf(wider_dual_nodes, wider_dual_edges)
+        ab = calculate_centrality(centrality_dual, "betweenness", weight="rad")
+        edges["Ab"] = _edge_values(edges, centrality_edges, ab, wider_centrality)
         edges = _rank(edges, "Ab", config.lynch_bins)
 
     result_edges = None
@@ -606,7 +638,80 @@ def _district_area(
     area widened by ``district_margin``."""
     if config.district_place is not None:
         return config.district_place, config.district_download_method, config.district_distance
-    margin = config.district_margin
+    return _widened_area(place, download_method, distance, config.district_margin)
+
+
+def _wider_network(
+    place: Any, download_method: str, distance: float | None, crs: Any, config: CityImageConfig
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+    """The street network of the study area widened by ``centrality_margin``, downloaded and
+    cleaned as the study area's, in its CRS."""
+    from .osm import network_from_osm
+
+    query, method, wider_distance = _widened_area(
+        place, download_method, distance, config.centrality_margin
+    )
+    nodes, edges = network_from_osm(
+        query,
+        download_method=method,
+        network_type=config.network_type,
+        crs=crs,
+        distance=wider_distance,
+    )
+    return clean_network(nodes, edges, **dict(config.clean_kwargs))
+
+
+def _node_values(
+    nodes: gpd.GeoDataFrame, source: gpd.GeoDataFrame, values: Any, matched: bool
+) -> pd.Series:
+    """The value of each of ``nodes``: by ``nodeID`` when ``source`` is ``nodes`` itself,
+    otherwise the value of the ``source`` node at its point (within 0.5 m), NaN where none is."""
+    values = pd.Series(values, dtype=float)
+    if not matched:
+        return nodes["nodeID"].map(values).astype(float)
+    position, found = source.sindex.nearest(nodes.geometry, max_distance=0.5, return_all=False)
+    out = np.full(len(nodes), np.nan)
+    out[position] = source["nodeID"].iloc[found].map(values).to_numpy(dtype=float)
+    return pd.Series(out, index=nodes.index)
+
+
+def _edge_values(
+    edges: gpd.GeoDataFrame, source: gpd.GeoDataFrame, values: Any, matched: bool
+) -> pd.Series:
+    """The value of each of ``edges``: by ``edgeID`` when ``source`` is ``edges`` itself,
+    otherwise the value of the ``source`` street covering most of its length (within 0.5 m;
+    on a tie, the lower ``edgeID``), NaN where none covers any."""
+    values = pd.Series(values, dtype=float)
+    if not matched:
+        return edges["edgeID"].map(values).astype(float)
+    corridors = edges.geometry.buffer(0.5, cap_style="flat")
+    edge_pos, source_pos = source.sindex.query(corridors, predicate="intersects")
+    if len(edge_pos) == 0:
+        return pd.Series(np.nan, index=edges.index)
+    shared = shapely.intersection(
+        source.geometry.to_numpy()[source_pos], corridors.to_numpy()[edge_pos]
+    )
+    covers = pd.DataFrame(
+        {
+            "edge": edge_pos,
+            "length": shapely.length(shared),
+            "source_id": source["edgeID"].to_numpy()[source_pos],
+        }
+    )
+    covers = covers[covers["length"] > 0].sort_values(
+        ["edge", "length", "source_id"], ascending=[True, False, True]
+    )
+    best = covers.drop_duplicates("edge")
+    out = np.full(len(edges), np.nan)
+    out[best["edge"].to_numpy()] = best["source_id"].map(values).to_numpy(dtype=float)
+    return pd.Series(out, index=edges.index)
+
+
+def _widened_area(
+    place: Any, download_method: str, distance: float | None, margin: float
+) -> tuple[Any, str, float | None]:
+    """The query of the area of ``place`` widened by ``margin`` metres: a distance grows by it,
+    a place or a polygon is buffered by it."""
     if margin == 0:
         return place, download_method, distance
     if download_method in {"distance_from_point", "distance_from_address"} and distance:

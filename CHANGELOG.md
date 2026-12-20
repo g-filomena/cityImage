@@ -12,6 +12,13 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Added
 
+- `CityImageConfig(centrality_margin=...)`: metres added around the study area for the
+  centralities of nodes and paths (`Bc`, `Sc`, `Ab`). Computed on the study area alone they are
+  inflated in its centre and deflated at its edge (Boston, study area within a 4 km network: nodes
+  Spearman 0.73 with the wider network's values, same Lynch class for 62%). With a margin the
+  wider network is downloaded and cleaned too, the centralities are computed on it and taken over
+  by the study area's nodes and paths, which are unchanged; scores are rescaled and ranked over
+  the study area. 0 by default (the study area alone, as before).
 - `edge_betweenness_centrality`: the betweenness of the edges of a NetworkX graph, computed with
   igraph, with the values and keys of `networkx.edge_betweenness_centrality` (so it goes straight
   to `append_edges_metrics`). On the docs' Boston network it takes 2 s instead of over a minute.

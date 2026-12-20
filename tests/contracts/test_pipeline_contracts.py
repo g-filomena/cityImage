@@ -10,6 +10,9 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
 - every building comes back, with its ID, and its scores are NaN only where the schema's rules
   allow (``schema._SCORE_NAN_RULES``);
 - the result does not depend on the order of the rows or on the IDs of nodes and streets;
+- with ``centrality_margin``, the study area's paths and nodes are those of no margin, and each
+  takes its centrality from the wider network's image (the node at its point, the street over it;
+  NaN where there is none); when the wider network is the study area's, nothing changes;
 - ``to_file`` writes every column of every layer and reads back as many rows.
 """
 
@@ -227,3 +230,89 @@ def test_to_file_of_points_and_polygons(tmp_path):
     img.to_file(str(path))
     assert len(gpd.read_file(path, layer="nodes")) == 1
     assert len(gpd.read_file(path, layer="landmarks")) == 1
+
+
+# --- centrality_margin --------------------------------------------------------------------
+
+
+def _study_part(nodes, edges, share=0.6):
+    """The streets with both ends in the middle ``share`` of the network's extent, and their
+    nodes: a study area within the wider network."""
+    xmin, ymin, xmax, ymax = edges.total_bounds
+    dx, dy = (xmax - xmin) * (1 - share) / 2, (ymax - ymin) * (1 - share) / 2
+    inside = nodes[nodes.within(box(xmin + dx, ymin + dy, xmax - dx, ymax - dy))]["nodeID"]
+    part = edges[edges["u"].isin(inside) & edges["v"].isin(inside)]
+    kept = set(part["u"]) | set(part["v"])
+    return nodes[nodes["nodeID"].isin(kept)].copy(), part.copy()
+
+
+def _downloaded(monkeypatch, study, wider, margin):
+    """``image_of_the_city`` on a place whose study-area download is ``study`` and whose download
+    widened by ``margin`` is ``wider`` (no live OSM)."""
+
+    def fake(query, *, download_method, network_type, crs, distance):
+        nodes, edges = wider if distance > 500 else study
+        return nodes.copy(), edges.copy()
+
+    monkeypatch.setattr(ci.osm, "network_from_osm", fake)
+    config = ci.CityImageConfig(min_district_size=5, centrality_margin=margin)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return ci.image_of_the_city(
+            (0.0, 0.0),
+            download_method="distance_from_point",
+            distance=500,
+            crs=cat.CRS,
+            elements=("nodes", "paths"),
+            config=config,
+        )
+
+
+def _same_network(a, b):
+    for frame in ("nodes", "paths"):
+        x, y = getattr(a, frame), getattr(b, frame)
+        key = "nodeID" if frame == "nodes" else "edgeID"
+        assert list(x[key]) == list(y[key]), f"{frame} IDs differ"
+        assert x.geometry.geom_equals_exact(y.geometry, 1e-9).all(), f"{frame} geometry differs"
+
+
+def test_centrality_margin_with_the_same_network_changes_nothing(monkeypatch):
+    city = cat.network("city")
+    plain = _downloaded(monkeypatch, city, city, 0)
+    margin = _downloaded(monkeypatch, city, city, 300)
+    _same_network(plain, margin)
+    for frame, columns in (("nodes", ["Bc", "Bc_sc", "lynch_class"]), ("paths", ["Ab", "Ab_sc"])):
+        pd.testing.assert_frame_equal(
+            getattr(plain, frame)[columns], getattr(margin, frame)[columns], check_exact=False
+        )
+
+
+def test_centrality_margin_takes_the_wider_networks_values(monkeypatch):
+    city = cat.network("city")
+    study = _study_part(*city)
+    plain = _downloaded(monkeypatch, study, city, 0)
+    margin = _downloaded(monkeypatch, study, city, 300)
+    wide = _downloaded(monkeypatch, city, city, 0)  # the wider network's own image
+    _same_network(plain, margin)
+
+    at_point = {
+        (round(p.x, 6), round(p.y, 6)): bc
+        for p, bc in zip(wide.nodes.geometry, wide.nodes["Bc"], strict=True)
+    }
+    for point, bc in zip(margin.nodes.geometry, margin.nodes["Bc"], strict=True):
+        expected = at_point.get((round(point.x, 6), round(point.y, 6)), np.nan)
+        assert (np.isnan(bc) and np.isnan(expected)) or np.isclose(bc, expected), (point, bc)
+    known = margin.paths["Ab"].dropna()
+    assert known.isin(wide.paths["Ab"]).all(), "a path's Ab is none of the wider network's"
+    for frame, score in (("nodes", "Bc"), ("paths", "Ab")):
+        out = getattr(margin, frame)
+        scaled = out[f"{score}_sc"].dropna()
+        assert scaled.between(0, 1).all() and np.isclose(scaled.max(), 1.0)
+        assert (out["lynch_class"] == lynch_classes(out[f"{score}_sc"], LYNCH_BINS)).all()
+
+
+def test_centrality_margin_needs_a_place():
+    nodes, edges = cat.network("city")
+    config = ci.CityImageConfig(centrality_margin=100)
+    with pytest.raises(ValueError, match="centrality_margin"):
+        ci.image_of_the_city(nodes=nodes, edges=edges, elements=("nodes",), config=config)
