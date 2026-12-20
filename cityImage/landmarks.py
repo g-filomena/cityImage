@@ -16,7 +16,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import shapely
-from shapely.geometry import Point, Polygon, mapping
+from shapely.geometry import Polygon
 
 from ._deprecation import module_getattr, warn_deprecated_argument, warn_replaced
 from .buildings import known_heights
@@ -170,12 +170,15 @@ def _numbers_neighbours(geometries, obstructions_gdf, radius):
     return np.bincount(positions, minlength=len(buffers)).astype(int)
 
 
-def visibility_score(buildings_gdf, sight_lines=None, method="longest"):
+def visibility_score(buildings_gdf, sight_lines=None, method="longest", edges_gdf=None):
     """Calculate visibility landmark sub-scores.
 
     Adds:
 
-    - fac: approximate facade area;
+    - fac: the area of the facade facing the street, its width times the height. The width is a
+      side of the building's minimum rotated rectangle: the side facing the street of
+      ``edges_gdf`` nearest the building or, without ``edges_gdf``, the shorter side. It does not
+      depend on how the building is oriented on the map;
     - 3dvis: 3D visibility score, derived from sight-line lengths; 0 for a building no sight
       line reaches (not visible, or too short to be a target) when another building is reached.
       When no building with a height is reached (``sight_lines`` None or empty, or matching none
@@ -196,12 +199,13 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest"):
 
     buildings_gdf["fac"] = np.nan
     if known.any():
-        buildings_gdf.loc[known, "fac"] = [
-            _facade_area(geometry, height)
-            for geometry, height in zip(
-                buildings_gdf.geometry[known], buildings_gdf.loc[known, "height"], strict=True
-            )
-        ]
+        streets = None
+        if edges_gdf is not None:
+            streets = edges_gdf.geometry
+            if streets.crs is not None and buildings_gdf.crs is not None:
+                streets = streets.to_crs(buildings_gdf.crs)
+        widths = _facade_widths(buildings_gdf.geometry[known], streets)
+        buildings_gdf.loc[known, "fac"] = widths * buildings_gdf.loc[known, "height"].to_numpy()
 
     buildings_gdf["3dvis"] = np.nan
     if not known.any() or sight_lines.empty:
@@ -239,30 +243,39 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest"):
     return buildings_gdf
 
 
-def _facade_area(building_geometry, building_height):
-    """
-    Compute the approximate facade area of a building given its geometry and height.
-
-    Parameters
-    ----------
-    building_geometry: Polygon
-        The geometry of the building.
-    building_height: float
-        The height of the building.
-
-    Returns
-    -------
-    float
-        The computed approximate facade area of the building.
-    """
-    envelope = building_geometry.envelope
-    coords = mapping(envelope)["coordinates"][0]
-    d = [
-        (Point(coords[0])).distance(Point(coords[1])),
-        (Point(coords[1])).distance(Point(coords[2])),
-    ]
-    width = min(d)
-    return width * building_height
+def _facade_widths(geometries, streets=None):
+    """The width of each building's facade, in its CRS: a side of its minimum rotated rectangle,
+    the one facing the street nearest the building (its midpoint nearest that street, or those
+    streets when several are as near; between sides as near, the longer). Without ``streets`` (a GeoSeries of lines), the shorter side.
+    A building whose rectangle is a line has that line's length; an empty one, 0."""
+    geometries = np.asarray(geometries, dtype=object)
+    rectangles = shapely.minimum_rotated_rectangle(geometries)
+    nearest = np.full(len(geometries), None, dtype=object)
+    if streets is not None and len(streets):
+        # every street as near as the nearest one, together: the choice does not depend on the
+        # order of the streets
+        lines = np.asarray(streets, dtype=object)
+        building, street = shapely.STRtree(lines).query_nearest(geometries, all_matches=True)
+        for k in np.unique(building):
+            nearest[k] = shapely.union_all(lines[street[building == k]])
+    widths = []
+    for rectangle, street in zip(rectangles, nearest, strict=True):
+        if rectangle is None or rectangle.is_empty:
+            widths.append(0.0)
+            continue
+        if rectangle.geom_type != "Polygon":
+            widths.append(float(rectangle.length))
+            continue
+        corners = np.asarray(rectangle.exterior.coords)[:5, :2]
+        sides = [shapely.LineString(corners[k : k + 2]) for k in range(4)]
+        lengths = [side.length for side in sides]
+        if street is None:
+            widths.append(float(min(lengths)))
+            continue
+        distances = [side.interpolate(0.5, normalized=True).distance(street) for side in sides]
+        facing = min(range(4), key=lambda k: (round(distances[k], 6), -lengths[k]))
+        widths.append(float(lengths[facing]))
+    return np.asarray(widths, dtype=float)
 
 
 def _is_historic(value: Any) -> bool:

@@ -6,7 +6,9 @@
   (``schema._SCORE_NAN_RULES``: NaN, never 0, and only where the rule allows), over hard inputs.
 - The components: ``road`` is the distance to the nearest street, ``neigh`` counts the building
   itself and its neighbours, ``2dvis`` is an area; ``3dvis`` is in [0, 1] where the height is
-  known, 0 for a building no sight line reaches; ``cult`` sums the readable scores of the historic
+  known, 0 for a building no sight line reaches; ``fac`` is the height times the side of the
+  building's minimum rotated rectangle facing its nearest street (the shorter side without
+  streets), the same however the buildings and streets are turned; ``cult`` sums the readable scores of the historic
   elements on a building, NaN where all are unreadable, 0 where there is none; ``prag`` is in
   [0, 1], NaN for a building without a known land use.
 - ``score_buildings_global``: ``gScore`` the sum of the weighted rescaled components, an unknown
@@ -155,12 +157,16 @@ def _same(a, b):
 COMPONENTS = {
     "structural": lambda b: ci.structural_score(b, None, _streets()),
     "visibility": lambda b: ci.visibility_score(b, _sight_lines(_buildings())),
+    "visibility_streets": lambda b: ci.visibility_score(
+        b, _sight_lines(_buildings()), edges_gdf=_streets()
+    ),
     "cultural": lambda b: ci.cultural_score(b, _historic()),
     "pragmatic": lambda b: ci.pragmatic_score(b),
 }
 WRITES = {
     "structural": ["road", "2dvis", "neigh"],
     "visibility": ["fac", "3dvis"],
+    "visibility_streets": ["fac", "3dvis"],
     "cultural": ["cult"],
     "pragmatic": ["prag"],
 }
@@ -182,7 +188,7 @@ def test_component(component, layout):
         streets = _streets().geometry.union_all()
         assert np.allclose(out["road"], buildings.geometry.distance(streets))
         assert (out["neigh"] >= 1).all() and (out["2dvis"] >= 0).all()
-    elif component == "visibility":
+    elif component.startswith("visibility"):
         known = ci.buildings.known_heights(buildings["height"]).notna()
         vis = out.loc[known, "3dvis"]
         assert vis.notna().all() and ((vis >= 0) & (vis <= 1)).all()
@@ -193,6 +199,43 @@ def test_component(component, layout):
         assert ((known >= 0) & (known <= 1)).all()
         no_land_use = ~buildings["land_uses"].map(ci.schema._has_known_land_use)
         assert out.loc[no_land_use.to_numpy(), "prag"].isna().all()
+
+
+@pytest.mark.parametrize("streets", [True, False])
+@pytest.mark.parametrize("angle", [17.0, 45.0, 90.0, 161.0])
+def test_facade_does_not_depend_on_the_orientation(angle, streets):
+    """Turning the buildings, and their streets with them, leaves ``fac`` as it was."""
+    buildings, edges = _buildings(), (_streets() if streets else None)
+
+    def turned(frame):
+        return frame.assign(geometry=frame.geometry.rotate(angle, origin=(0, 0)))
+
+    before = _by_id(ci.visibility_score(buildings, edges_gdf=edges), "fac")
+    after = _by_id(
+        ci.visibility_score(turned(buildings), edges_gdf=None if edges is None else turned(edges)),
+        "fac",
+    )
+    assert before.keys() == after.keys()
+    for key in before:
+        x, y = before[key], after[key]
+        assert (pd.isna(x) and pd.isna(y)) or np.isclose(x, y, rtol=1e-7), (key, x, y)
+
+
+def test_facade_is_the_side_facing_the_street():
+    """A 10 x 40 m building, 10 m high: 400 m² facing a street along its long side, 100 m²
+    facing one along its short side, 100 m² without streets."""
+    building = gpd.GeoDataFrame(
+        {"buildingID": [0], "height": [10.0]}, geometry=[box(0, 0, 40, 10)], crs=cat.CRS
+    )
+
+    def street(line):
+        return gpd.GeoDataFrame({"edgeID": [0]}, geometry=[line], crs=cat.CRS)
+
+    along_long = street(LineString([(-20, -8), (60, -8)]))
+    along_short = street(LineString([(-8, -30), (-8, 40)]))
+    assert ci.visibility_score(building, edges_gdf=along_long)["fac"].iloc[0] == pytest.approx(400)
+    assert ci.visibility_score(building, edges_gdf=along_short)["fac"].iloc[0] == pytest.approx(100)
+    assert ci.visibility_score(building)["fac"].iloc[0] == pytest.approx(100)
 
 
 @pytest.mark.parametrize("component", list(COMPONENTS))

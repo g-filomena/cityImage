@@ -62,6 +62,13 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Changed
 
+- **⚠ behaviour** `fac` (the facade area of the visual score) is the height times the side of the
+  building's minimum rotated rectangle facing the street nearest it: `visibility_score` takes
+  `edges_gdf`, and `score_building_components` and `image_of_the_city` pass it their streets.
+  Without streets, the shorter side of that rectangle. It was the shorter side of the building's
+  bounding box on the map's axes, so the same 10 x 40 m building measured 10, 20, 29 or 35 m as
+  it turned by 0, 15, 30 or 45 degrees (in Boston the bounding box was over twice the rotated
+  rectangle for one building in five).
 - **⚠ behaviour** an unknown land use has no pragmatic score. `pragmatic_score` reads a missing
   or empty `land_uses` list, and an entry that is missing, empty or `"unknown"`, as no land use:
   such a building's `prag` (and `pScore`) is NaN, and it adds nothing to its neighbours' shares;

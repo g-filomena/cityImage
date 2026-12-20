@@ -171,6 +171,7 @@ def score_building_components(
             buildings,
             sight_lines=sight_lines,
             method=visibility_method,
+            edges_gdf=edges_gdf,
         )
 
     if compute_cultural:

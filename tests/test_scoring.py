@@ -28,7 +28,7 @@ class _FakeLandmarkModule:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def visibility_score(self, buildings_gdf, sight_lines=None, method="longest"):
+    def visibility_score(self, buildings_gdf, sight_lines=None, method="longest", edges_gdf=None):
         self.calls.append(f"visibility:{method}")
         out = buildings_gdf.copy()
         out["3dvis"] = 0.0
