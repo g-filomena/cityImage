@@ -144,7 +144,7 @@ jobs:
           python-version: "3.10"
 
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2  # setup-uv publishes no major-version tag (v10)
 
       - name: Install package with the lowest direct dependencies
         run: uv pip install --system --resolution lowest-direct -e ".[all,test]"
