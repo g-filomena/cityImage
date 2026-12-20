@@ -230,22 +230,27 @@ def test_center_line_does_not_depend_on_the_vertex_count(line, cuts):
     assert _hausdorff(ci.center_line([line, denser]), line) < 1e-6
 
 
-@given(lines=st.lists(polylines(z=True), min_size=2, max_size=4))
-def test_center_line_ends_are_the_means_of_the_ends(lines):
-    # all from the same start region, so none is reversed against the first
-    start = lines[0].coords[0]
-    lines = [
-        LineString([start] + list(line.coords[1:])) if k else line for k, line in enumerate(lines)
-    ]
-    lines = [line for line in lines if line.length > 0]
-    assume(len(lines) >= 2)
-    end = lines[0].coords[-1]
-    assume(
-        all(
-            math.dist(line.coords[-1][:2], end[:2]) < math.dist(line.coords[-1][:2], start[:2])
-            for line in lines[1:]
+@given(
+    lines=st.lists(polylines(z=True), min_size=2, max_size=4),
+    offsets=st.lists(
+        st.tuples(st.floats(-1, 1), st.floats(-1, 1), st.floats(-5, 5)), min_size=3, max_size=3
+    ),
+)
+def test_center_line_ends_are_the_means_of_the_ends(lines, offsets):
+    # All from the first line's start and ending within a third of its start-end distance from
+    # its end, so nearer that end than the start: none is reversed against the first.
+    start, end = lines[0].coords[0], lines[0].coords[-1]
+    reach = math.dist(start[:2], end[:2])
+    assume(reach > 1)
+    scale = reach / 3 / math.sqrt(2) * 0.99
+    lines = [lines[0]] + [
+        LineString(
+            [start]
+            + list(line.coords[1:-1])
+            + [(end[0] + dx * scale, end[1] + dy * scale, end[2] + dz)]
         )
-    )
+        for line, (dx, dy, dz) in zip(lines[1:], offsets, strict=False)
+    ]
     center = ci.center_line(lines)
     ends = np.array([line.coords[-1] for line in lines])
     assert center.coords[0] == pytest.approx(start)
