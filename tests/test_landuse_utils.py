@@ -77,8 +77,12 @@ def test_find_land_use_values_matching_counts_and_unique():
         crs="EPSG:3857",
     )
 
-    counts = ci.find_land_use_values_matching(buildings, pattern="^shop", return_counts=True)
+    counts = ci.landuse.find_land_use_values_matching(
+        buildings, pattern="^shop", return_counts=True
+    )
     assert counts["shop_bakery"] == 2
 
-    unique = ci.find_land_use_values_matching(buildings, pattern="^shop", return_counts=False)
+    unique = ci.landuse.find_land_use_values_matching(
+        buildings, pattern="^shop", return_counts=False
+    )
     assert unique == ["shop_bakery"]

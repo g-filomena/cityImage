@@ -9,7 +9,7 @@ import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 
-from ..data_utils import scaling_columnDF
+from ..data_utils import rescale
 from .colors import kindlmann, rand_cmap
 
 _SERIF_FAMILIES = ("Times New Roman", "Liberation Serif", "DejaVu Serif")
@@ -772,7 +772,7 @@ def _plot_on_ax(
     if geometry_type in ("Point", "MultiPoint"):
         if geometry_size_factor is not None:
             if "_sc" not in value_column:
-                gdf[value_column + "_sc"] = scaling_columnDF(gdf[value_column])
+                gdf[value_column + "_sc"] = rescale(gdf[value_column])
                 geometry_factor_column = value_column + "_sc"
             else:
                 geometry_factor_column = value_column

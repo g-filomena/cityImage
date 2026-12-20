@@ -192,13 +192,51 @@ def score_buildings_global(
     index_weights: Mapping[str, float] | None = None,
     component_weights: Mapping[str, float] | None = None,
 ) -> gpd.GeoDataFrame:
-    """Compute global cityImage landmarkness scores from component columns."""
+    """Global landmark scores, ``gScore`` and ``gScore_sc``, from the component columns
+    (``score_building_components``).
+
+    Indexes and components are rescaled over the whole city; ``gScore`` is the sum of the
+    rescaled components, each by its weight, and ``gScore_sc`` its rescaled value. A building
+    without a height has no visual score and gets nothing from that component.
+
+    A score that is not known is NaN, never 0 (a 0 is a known value), and only here:
+
+    - ``height``, ``fac``, their ``_sc``, ``vScore`` and ``vScore_sc``: exactly where the
+      height is unknown;
+    - ``3dvis`` and ``3dvis_sc``: where the height is unknown, or for every building when no
+      sight line reaches any;
+    - ``cult``, ``cult_sc``, ``cScore`` and ``cScore_sc``: where the cultural value is not known
+      (see ``cultural_score``);
+    - ``gScore`` and ``gScore_sc``: exactly where every component is unknown; the sum skips an
+      unknown component, which adds nothing;
+    - ``area``, ``road``, ``2dvis``, ``neigh``, ``prag``, their ``_sc``, ``sScore`` and
+      ``pScore``: never.
+
+    A component of which nothing is known is not written (no ``vScore`` without heights).
+
+    Parameters
+    ----------
+    buildings_gdf : GeoDataFrame
+        Buildings with their component columns; not changed.
+    index_weights : mapping, optional
+        Index name -> weight within its component; ``DEFAULT_GLOBAL_INDEX_WEIGHTS`` (Filomena,
+        Verstegen & Manley 2019, Table 1) when not given.
+    component_weights : mapping, optional
+        Component (``vScore``, ``sScore``, ``cScore``, ``pScore``) -> weight, non-negative and
+        summing to 1; ``DEFAULT_GLOBAL_COMPONENT_WEIGHTS`` when not given.
+
+    Returns
+    -------
+    GeoDataFrame
+        A copy of ``buildings_gdf`` with the rescaled indexes, the components and ``gScore``,
+        ``gScore_sc``.
+    """
     index_weights = dict(index_weights or DEFAULT_GLOBAL_INDEX_WEIGHTS)
     component_weights = validate_score_weights(
         component_weights or DEFAULT_GLOBAL_COMPONENT_WEIGHTS,
         name="component_weights",
     )
-    return _landmark_module().compute_global_scores(
+    return _landmark_module()._compute_global_scores(
         buildings_gdf,
         index_weights,
         component_weights,
@@ -212,13 +250,50 @@ def score_buildings_local(
     component_weights: Mapping[str, float] | None = None,
     rescaling_radius: float = 1500.0,
 ) -> gpd.GeoDataFrame:
-    """Compute local cityImage landmarkness scores from component columns."""
+    """Local landmark scores, ``lScore`` and ``lScore_sc``: each building's indexes and
+    components rescaled over the buildings within ``rescaling_radius`` of it, then weighted and
+    summed as in :func:`score_buildings_global`; ``lScore_sc`` is the rescaled ``lScore``. Its
+    weights may differ from the global ones. With a radius that takes in every building, the
+    local score is the global one.
+
+    Parameters
+    ----------
+    buildings_gdf : GeoDataFrame
+        Buildings with their component columns; not changed.
+    index_weights : mapping, optional
+        Index name -> weight within its component; ``DEFAULT_LOCAL_INDEX_WEIGHTS`` when not given.
+    component_weights : mapping, optional
+        Component -> weight, non-negative and summing to 1; ``DEFAULT_LOCAL_COMPONENT_WEIGHTS``
+        when not given.
+    rescaling_radius : float, optional
+        Radius, in CRS units, of a building's neighbourhood. Default 1500.
+
+    Returns
+    -------
+    GeoDataFrame
+        A copy of ``buildings_gdf`` with ``lScore`` and ``lScore_sc``.
+
+    Examples
+    --------
+    >>> index_weights = {
+    ...     "3dvis": 0.50,
+    ...     "fac": 0.30,
+    ...     "height": 0.20,
+    ...     "area": 0.40,
+    ...     "2dvis": 0.00,
+    ...     "neigh": 0.30,
+    ...     "road": 0.30,
+    ... }
+    >>> component_weights = {"vScore": 0.25, "sScore": 0.35, "cScore": 0.10, "pScore": 0.30}
+    >>> # ci.score_buildings_local(buildings, index_weights=index_weights,
+    >>> #                          component_weights=component_weights)
+    """
     index_weights = dict(index_weights or DEFAULT_LOCAL_INDEX_WEIGHTS)
     component_weights = validate_score_weights(
         component_weights or DEFAULT_LOCAL_COMPONENT_WEIGHTS,
         name="component_weights",
     )
-    return _landmark_module().compute_local_scores(
+    return _landmark_module()._compute_local_scores(
         buildings_gdf,
         index_weights,
         component_weights,

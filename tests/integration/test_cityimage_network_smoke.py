@@ -48,7 +48,7 @@ def _graph_to_cityimage_gdfs(G, crs):
 
     nodes = ci.standardize_nodes_gdf(nodes, validate=False)
     edges = ci.standardize_edges_gdf(edges, validate=False)
-    return ci.reset_index_graph_gdfs(nodes, edges, nodeID="nodeID", edgeID="edgeID")
+    return ci.network.reset_index_graph_gdfs(nodes, edges, nodeID="nodeID", edgeID="edgeID")
 
 
 def _network_from_osmnx_place(query, crs):
@@ -83,9 +83,9 @@ def _buildings_from_osmnx(query, method="place", crs=None, distance=1000):
     if crs is not None:
         buildings = buildings.to_crs(crs)
     buildings = buildings[buildings.geometry.notna() & ~buildings.geometry.is_empty].copy()
-    buildings = ci.derive_land_uses_raw_fromOSM(buildings, default="residential")
-    buildings = ci.classify_land_uses_raws_into_OSMgroups(buildings)
-    buildings = ci.gdf_multipolygon_to_polygon(buildings)
+    buildings = ci.raw_land_uses_from_osm(buildings, default="residential")
+    buildings = ci.classify_raw_land_uses_into_osm_groups(buildings)
+    buildings = ci.multipolygons_to_polygons(buildings)
     return ci.standardize_buildings_gdf(buildings, add_area=True, validate=False)
 
 
@@ -104,7 +104,7 @@ def _ensure_graph():
 
     _ensure_osm_network()
     if graph is None:
-        graph = ci.graph_fromGDF(nodes_gdf, edges_gdf)
+        graph = ci.graph_from_gdf(nodes_gdf, edges_gdf)
 
 
 def _ensure_centrality_metrics():
@@ -264,12 +264,12 @@ def test_graph():
     global graph
     global crs_susa
 
-    graph = ci.graph_fromGDF(nodes_gdf, edges_gdf)
-    _ = ci.multiGraph_fromGDF(nodes_gdf, edges_gdf)
+    graph = ci.graph_from_gdf(nodes_gdf, edges_gdf)
+    _ = ci.multigraph_from_gdf(nodes_gdf, edges_gdf)
     nodes_dual, edges_dual = ci.dual_gdf(
         nodes_gdf, edges_gdf, crs=crs_susa, oneway=False, angle="degree"
     )
-    _ = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    _ = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
 
 def test_angles():
@@ -281,13 +281,13 @@ def test_angles():
     line_geometryA = tmp.iloc[0].geometry
     line_geometryB = tmp.iloc[1].geometry
 
-    _ = ci.angle_line_geometries(
+    _ = ci.angles.angle_line_geometries(
         line_geometryA, line_geometryB, degree=True, calculation_type="vectors"
     )
-    _ = ci.angle_line_geometries(
+    _ = ci.angles.angle_line_geometries(
         line_geometryA, line_geometryB, degree=True, calculation_type="deflection"
     )
-    _ = ci.angle_line_geometries(
+    _ = ci.angles.angle_line_geometries(
         line_geometryA, line_geometryB, degree=True, calculation_type="angular_change"
     )
 
@@ -311,11 +311,11 @@ def test_regions():
         self_loops=False,
         fix_topology=False,
     )
-    graph_susa = ci.graph_fromGDF(nodes_gdf, edges_gdf)
+    graph_susa = ci.graph_from_gdf(nodes_gdf, edges_gdf)
     nodes_dual, edges_dual = ci.dual_gdf(
         nodes_gdf, edges_gdf, crs=crs_susa, oneway=False, angle="degree"
     )
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     dual_regions = ci.identify_regions(dual_graph, edges_gdf, weight=None)
     primal_regions = ci.identify_regions_primal(graph_susa, nodes_gdf, weight=None)
@@ -323,9 +323,9 @@ def test_regions():
     polygons_gdf = ci.polygonise_partitions(dual_regions, "p_topo", convex_hull=False, buffer=30)
     polygons_gdf = ci.polygonise_partitions(dual_regions, "p_topo", convex_hull=True, buffer=30)
     _ = ci.districts_to_edges_from_nodes(primal_regions, edges_gdf, "p_topo")
-    _ = ci.district_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
+    _ = ci.districts_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
 
-    nodes_gdf = ci.district_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
+    nodes_gdf = ci.districts_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
     min_size_district = 10
     nodes_gdf = ci.amend_nodes_membership(
         nodes_gdf, edges_gdf, "p_topo", min_size_district=min_size_district
@@ -413,11 +413,16 @@ def test_landmarks():
     buildings_gdf = ci.pragmatic_score(buildings_gdf, search_radius=200)
     buildings_gdf = ci.visibility_score(buildings_gdf, sight_lines)
 
-    buildings_gdf = ci.compute_global_scores(
-        buildings_gdf, global_indexes_weights, global_components_weights
+    buildings_gdf = ci.score_buildings_global(
+        buildings_gdf,
+        index_weights=global_indexes_weights,
+        component_weights=global_components_weights,
     )
-    buildings_gdf = ci.compute_local_scores(
-        buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius=1500
+    buildings_gdf = ci.score_buildings_local(
+        buildings_gdf,
+        index_weights=local_indexes_weights,
+        component_weights=local_components_weights,
+        rescaling_radius=1500,
     )
 
 
@@ -439,7 +444,7 @@ def test_plot():
         "base_map_geometry_size": 1.1,
         "base_map_zorder": 0,
     }
-    tmp_nodes["Bc_sc"] = ci.scaling_columnDF(tmp_nodes["Bc"])
+    tmp_nodes["Bc_sc"] = ci.rescale(tmp_nodes["Bc"])
 
     # Lynch's bins - only for variables from 0 to 1
     scheme_dict = {
@@ -447,7 +452,7 @@ def test_plot():
         "bins": [0.125, 0.25, 0.5, 0.75, 1.00],
         "scheme": "User_Defined",
     }
-    cmap = ci.kindlmann()
+    cmap = ci.plotting.kindlmann()
     _ = ci.plot_gdf(
         title="Example",
         gdf=tmp_nodes,

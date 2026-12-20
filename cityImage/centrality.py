@@ -24,6 +24,8 @@ from typing import Any
 
 import pandas as pd
 
+from ._deprecation import module_getattr
+
 
 def _import_igraph():
     """Import igraph lazily, keeping it out of module import so ``import cityImage`` stays light."""
@@ -404,7 +406,7 @@ def weight_nodes(
 ) -> Any:
     """Assign local opportunity counts to nodes and to the NetworkX graph.
 
-    Graph nodes are matched by ``nodeID`` (as ``graph_fromGDF`` keys them), whatever the index of
+    Graph nodes are matched by ``nodeID`` (as ``graph_from_gdf`` keys them), whatever the index of
     ``nodes_gdf``; the counts are also written to ``nodes_gdf[field_name]``.
     """
     import numpy as np
@@ -443,10 +445,10 @@ def append_edges_metrics(
     ``Graph``, ``(u, v, key)`` for a ``MultiGraph`` - the keys
     ``networkx.edge_betweenness_centrality`` returns for each.
 
-    A ``Graph`` (``graph_fromGDF``) holds one edge per pair of nodes, the shortest, so the other
+    A ``Graph`` (``graph_from_gdf``) holds one edge per pair of nodes, the shortest, so the other
     parallel streets in ``edges_gdf`` are missing from it: they get 0, the exact value for
     shortest-path measures such as betweenness, which no shortest path takes them into. A
-    ``MultiGraph`` (``multiGraph_fromGDF``) holds every street; weighted by length, networkx gives
+    ``MultiGraph`` (``multigraph_from_gdf``) holds every street; weighted by length, networkx gives
     the longer parallel streets 0 there too, and unweighted it splits a value evenly between
     them.
     """
@@ -477,9 +479,12 @@ class Error(Exception):
     """Base class for centrality exceptions."""
 
 
-class columnError(Error):
+class _ColumnError(Error):
     """Raised when a column name is not provided."""
 
 
-class nameError(Error):
+class _NameError(Error):
     """Raised when an unsupported or missing centrality name is requested."""
+
+
+__getattr__ = module_getattr(__name__)

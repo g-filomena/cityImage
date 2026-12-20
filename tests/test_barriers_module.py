@@ -31,7 +31,7 @@ def test_road_barriers_from_osm_features_filters_major_roads_and_tunnels():
         crs=CRS,
     )
 
-    barriers = ci.road_barriers_from_osm_features(
+    barriers = ci.barriers.road_barriers_from_osm_features(
         roads,
         crs=CRS,
         include_primary=True,
@@ -55,8 +55,8 @@ def test_tunnel_no_is_not_a_tunnel():
     )
     railways = roads.rename(columns={"highway": "railway"}).assign(railway="rail")
 
-    assert len(ci.road_barriers_from_osm_features(roads, crs=CRS)) == 2
-    railway = ci.railway_barriers_from_osm_features(railways, crs=CRS).geometry.union_all()
+    assert len(ci.barriers.road_barriers_from_osm_features(roads, crs=CRS)) == 2
+    railway = ci.barriers.railway_barriers_from_osm_features(railways, crs=CRS).geometry.union_all()
     assert railway.distance(LineString([(0, 100), (1, 100)])) < 11
     assert railway.distance(LineString([(0, 200), (1, 200)])) > 11
 
@@ -65,7 +65,7 @@ def test_park_barrier_stays_on_the_park_edge():
     # A street running 5 m outside a park is along it, not within it.
     park = Polygon([(0, 0), (500, 0), (500, 500), (0, 500)])
     parks = gpd.GeoDataFrame({"leisure": ["park"]}, geometry=[park], crs=CRS)
-    barriers = ci.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
+    barriers = ci.barriers.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
     barriers["barrierID"] = range(len(barriers))
     edges = gpd.GeoDataFrame(
         {"edgeID": [1, 2]},
@@ -85,7 +85,7 @@ def test_parks_closer_than_twenty_metres_merge_into_one_barrier():
     ]
     parks = gpd.GeoDataFrame({"leisure": ["park", "park"]}, geometry=halves, crs=CRS)
 
-    barriers = ci.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
+    barriers = ci.barriers.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
 
     assert len(barriers) == 1
 
@@ -109,7 +109,7 @@ def test_water_barriers_from_osm_features_combines_rivers_and_large_lakes():
         crs=CRS,
     )
 
-    barriers = ci.water_barriers_from_osm_features(
+    barriers = ci.barriers.water_barriers_from_osm_features(
         waterways_gdf=waterways,
         water_gdf=water,
         crs=CRS,
@@ -189,14 +189,14 @@ def test_along_water_indexes_edges_by_edgeid_with_non_contiguous_ids():
 
 
 def test_barrier_osm_feature_tags_request_only_the_values_the_extractors_keep():
-    tags = ci.barrier_osm_feature_tags()
+    tags = ci.barriers.barrier_osm_feature_tags()
     assert all(value is not True for query in tags.values() for value in query.values())
     assert set(tags["roads_gdf"]["highway"]) == {"motorway", "trunk", "primary"}
     assert set(tags["railways_gdf"]["railway"]) == {"rail"}
     assert set(tags["parks_gdf"]["leisure"]) == {"park"}
     assert set(tags["waterways_gdf"]["waterway"]) == {"river", "canal"}
 
-    wider = ci.barrier_osm_feature_tags(
+    wider = ci.barriers.barrier_osm_feature_tags(
         include_primary=False, include_secondary=True, keep_light_rail=True
     )
     assert set(wider["roads_gdf"]["highway"]) == {"motorway", "trunk", "secondary"}

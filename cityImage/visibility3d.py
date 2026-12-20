@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
+from ._deprecation import module_getattr
 from .buildings import known_bases, known_heights
 from .network_topology import consolidate_nodes
 
@@ -315,7 +316,7 @@ def compute_3d_sight_lines(
         num_chunks = int(np.ceil(num_observers / observers_per_chunk))
         # Split by row position and index back with .iloc so each chunk stays a GeoDataFrame.
         # np.array_split(observers, ...) would coerce the frame to bare ndarrays, which later
-        # break in filter_distance (chunk.drop(columns="geometry")).
+        # break in _filter_distance (chunk.drop(columns="geometry")).
         observer_chunks = [
             observers.iloc[positions]
             for positions in np.array_split(np.arange(num_observers), num_chunks)
@@ -361,7 +362,7 @@ def compute_3d_sight_lines(
         tmp_sight_lines = _no_sight_lines(obstructions_gdf.crs)
         if out_files:
             with progress.step(" -- Merging chunk files"):
-                tmp_sight_lines = merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
+                tmp_sight_lines = _merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
                 tmp_sight_lines = tmp_sight_lines.drop(["visible"], axis=1, errors="ignore")
         else:
             LOGGER.info("No visible sight-lines")
@@ -411,7 +412,7 @@ def _chunk_sight_lines(chunk, context):
         The visible lines (None when there are none), the number of candidates, and the 2D and
         3D times in seconds.
     """
-    potential_sight_lines = filter_distance(
+    potential_sight_lines = _filter_distance(
         chunk, context["targets"], context["min_distance"], context["max_distance"]
     )
     n_lines = len(potential_sight_lines)
@@ -420,7 +421,7 @@ def _chunk_sight_lines(chunk, context):
 
     visibles = []
     t0 = time.perf_counter()
-    visible_2d, obstructed_2d = obstructions_2d(
+    visible_2d, obstructed_2d = _obstructions_2d(
         potential_sight_lines,
         context["obstructions_gdf"],
         context["obstructions_sindex"],
@@ -732,7 +733,7 @@ def _prepare_targets(target_buildings_gdf, distance_along):
         lambda row: extrude_roof(row.geometry, row.base, row.height), axis=1
     )
     target_buildings["target_geo"] = [
-        downsample_coords(line, distance_along) for line in building_tops
+        _downsample_coords(line, distance_along) for line in building_tops
     ]
 
     # 3. explode into individual vertices → Points
@@ -741,7 +742,7 @@ def _prepare_targets(target_buildings_gdf, distance_along):
     return target_points
 
 
-def downsample_coords(line, distance_along):
+def _downsample_coords(line, distance_along):
     """Sample representative coordinates along a LineString.
 
     Parameters
@@ -775,7 +776,7 @@ def downsample_coords(line, distance_along):
     return selected
 
 
-def merge_gpkg_chunks_to_gdf(out_files, potential_obstructions_column):
+def _merge_gpkg_chunks_to_gdf(out_files, potential_obstructions_column):
     """Merge temporary GeoPackage sight-line chunks.
 
     Parameters
@@ -807,7 +808,7 @@ def _points_xy(point_series):
 
 
 ## Step 0 ###########################
-def filter_distance(
+def _filter_distance(
     chunk, targets, min_observer_target_distance, max_observer_target_distance=None
 ):
     """
@@ -884,7 +885,7 @@ def filter_distance(
 
 
 ## Step 1 ###########################
-def obstructions_2d(potential_sight_lines, obstructions_gdf, obstructions_sindex, num_workers=20):
+def _obstructions_2d(potential_sight_lines, obstructions_gdf, obstructions_sindex, num_workers=20):
     """Split candidate sight lines by 2D planimetric obstruction status.
 
     Parameters
@@ -1369,3 +1370,6 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
     sight_lines["nodeID"] = sight_lines["nodeID"].astype(int)
     sight_lines["buildingID"] = sight_lines["buildingID"].astype(int)
     return sight_lines
+
+
+__getattr__ = module_getattr(__name__)

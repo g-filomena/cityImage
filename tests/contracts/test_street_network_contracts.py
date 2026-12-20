@@ -299,8 +299,8 @@ CALLS = {
         "network",
     ),
     "correct_edge_geometries": (ci.correct_edge_geometries, {}, "edges"),
-    "district_to_nodes_from_edges": (
-        ci.district_to_nodes_from_edges,
+    "districts_to_nodes_from_edges": (
+        ci.districts_to_nodes_from_edges,
         {"column": "district"},
         "nodes",
     ),
@@ -318,8 +318,8 @@ CALLS = {
 }
 # The graph functions answer the same, whichever they are given.
 GRAPH_CALLS = {
-    "graph_fromGDF": (ci.graph_fromGDF, {}),
-    "multiGraph_fromGDF": (ci.multiGraph_fromGDF, {}),
+    "graph_from_gdf": (ci.graph_from_gdf, {}),
+    "multigraph_from_gdf": (ci.multigraph_from_gdf, {}),
 }
 # amend_nodes_membership needs one connected network.
 CONNECTED_ONLY = {"amend_nodes_membership"}

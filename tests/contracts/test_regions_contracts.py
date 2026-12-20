@@ -6,7 +6,7 @@
 - ``identify_regions_primal``: the same, for nodes.
 - ``polygonise_partitions``: one valid polygon per district, covering its streets (with the
   convex hull) or lying within reach of them (``blocks=True``).
-- ``district_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
+- ``districts_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
 - ``districts_to_edges_from_nodes``: ``_u``/``_v`` are the ends' districts, ``_uv`` theirs when
   they agree and ``INVALID_DISTRICT`` otherwise.
 - ``find_gateways``: exactly the nodes with a neighbour in another district.
@@ -41,7 +41,7 @@ def _clean_city(layout="id_index"):
 
 def _dual(nodes, edges):
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, cat.CRS)
-    return ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    return ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
 
 def _as_street_sets(edges, column):
@@ -91,7 +91,7 @@ def test_identify_regions_primal_does_not_depend_on_the_layout():
     reference = None
     for layout in LAYOUTS:
         nodes, edges = _clean_city(layout)
-        out = ci.identify_regions_primal(ci.graph_fromGDF(nodes, edges), nodes)
+        out = ci.identify_regions_primal(ci.graph_from_gdf(nodes, edges), nodes)
         groups = defaultdict(set)
         for district, point in zip(out["p_topo"], out.geometry, strict=True):
             groups[district].add(point.wkb)
@@ -126,7 +126,7 @@ def test_district_to_nodes_from_edges_takes_a_nearest_street(layout):
     nodes, edges = _clean_city(layout)
     regions = ci.identify_regions(_dual(nodes, edges), edges)
     copies = inv.snapshot(nodes, regions)
-    out = ci.district_to_nodes_from_edges(nodes, regions, "p_topo")
+    out = ci.districts_to_nodes_from_edges(nodes, regions, "p_topo")
     inv.assert_unchanged([nodes, regions], copies)
     assert list(out["nodeID"]) == list(nodes["nodeID"])
     for point, district in zip(out.geometry, out["p_topo"], strict=True):
@@ -142,15 +142,15 @@ def test_district_to_nodes_from_edges_does_not_depend_on_the_layout(layout):
 
     nodes, edges = _clean_city("id_index")
     regions = ci.identify_regions(_dual(nodes, edges), edges)
-    reference = by_point(ci.district_to_nodes_from_edges(nodes, regions, "p_topo"))
+    reference = by_point(ci.districts_to_nodes_from_edges(nodes, regions, "p_topo"))
     nodes_l, regions_l = cat.LAYOUTS[layout](nodes, regions)
-    assert by_point(ci.district_to_nodes_from_edges(nodes_l, regions_l, "p_topo")) == reference
+    assert by_point(ci.districts_to_nodes_from_edges(nodes_l, regions_l, "p_topo")) == reference
 
 
 def _nodes_with_districts(layout):
     nodes, edges = _clean_city(layout)
     regions = ci.identify_regions(_dual(nodes, edges), edges)
-    return ci.district_to_nodes_from_edges(nodes, regions, "p_topo"), edges
+    return ci.districts_to_nodes_from_edges(nodes, regions, "p_topo"), edges
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
@@ -193,7 +193,7 @@ def test_amend_nodes_membership(layout, min_size, barriers):
     )
     inv.assert_unchanged([nodes, edges], copies)
     assert list(out["nodeID"]) == list(nodes["nodeID"])
-    graph = ci.graph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
     district = dict(zip(out["nodeID"], out["p_topo"], strict=True))
     members = defaultdict(set)
     for node, d in district.items():

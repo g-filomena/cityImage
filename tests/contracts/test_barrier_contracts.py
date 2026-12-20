@@ -439,12 +439,14 @@ def _features():
 
 
 EXTRACTORS = {
-    "road": lambda f, **kw: ci.road_barriers_from_osm_features(f["roads_gdf"], **kw),
-    "water": lambda f, **kw: ci.water_barriers_from_osm_features(
+    "road": lambda f, **kw: ci.barriers.road_barriers_from_osm_features(f["roads_gdf"], **kw),
+    "water": lambda f, **kw: ci.barriers.water_barriers_from_osm_features(
         waterways_gdf=f["waterways_gdf"], water_gdf=f["water_gdf"], **kw
     ),
-    "railway": lambda f, **kw: ci.railway_barriers_from_osm_features(f["railways_gdf"], **kw),
-    "park": lambda f, **kw: ci.park_barriers_from_osm_features(f["parks_gdf"], **kw),
+    "railway": lambda f, **kw: ci.barriers.railway_barriers_from_osm_features(
+        f["railways_gdf"], **kw
+    ),
+    "park": lambda f, **kw: ci.barriers.park_barriers_from_osm_features(f["parks_gdf"], **kw),
     "all": lambda f, **kw: ci.barriers_from_osm_features(**f, **kw),
 }
 
@@ -489,7 +491,7 @@ def _near(out, geometry, crs, tolerance=1.0) -> bool:
 @pytest.mark.parametrize("include_primary", [False, True])
 def test_road_barriers_keep_the_major_roads_and_no_tunnel(include_primary, include_secondary):
     roads = osm_roads()
-    out = ci.road_barriers_from_osm_features(
+    out = ci.barriers.road_barriers_from_osm_features(
         roads, include_primary=include_primary, include_secondary=include_secondary
     )
     _assert_barrier_frame(out)
@@ -506,7 +508,7 @@ def test_road_barriers_keep_the_major_roads_and_no_tunnel(include_primary, inclu
 
 def test_water_barriers_keep_rivers_canals_and_lakes():
     waterways, water = osm_waterways(), osm_water()
-    out = ci.water_barriers_from_osm_features(waterways_gdf=waterways, water_gdf=water)
+    out = ci.barriers.water_barriers_from_osm_features(waterways_gdf=waterways, water_gdf=water)
     _assert_barrier_frame(out)
     for value, geometry in zip(waterways["waterway"], waterways.geometry, strict=True):
         assert _near(out, geometry, out.crs) == (value in ("river", "canal")), value
@@ -519,7 +521,7 @@ def test_water_barriers_keep_rivers_canals_and_lakes():
 @pytest.mark.parametrize("keep_light_rail", [False, True])
 def test_railway_barriers_keep_rail_and_no_tunnel(keep_light_rail):
     railways = osm_railways()
-    out = ci.railway_barriers_from_osm_features(railways, keep_light_rail=keep_light_rail)
+    out = ci.barriers.railway_barriers_from_osm_features(railways, keep_light_rail=keep_light_rail)
     _assert_barrier_frame(out)
     for value, tunnel, geometry in zip(
         railways["railway"], railways["tunnel"], railways.geometry, strict=True
@@ -533,7 +535,7 @@ def test_railway_barriers_keep_rail_and_no_tunnel(keep_light_rail):
 
 def test_park_barriers_merge_near_parks_and_keep_the_large_ones():
     parks = osm_parks()
-    out = ci.park_barriers_from_osm_features(parks)
+    out = ci.barriers.park_barriers_from_osm_features(parks)
     _assert_barrier_frame(out)
     assert len(out) == 1, "two parks 15 m apart should share one outline"
     outline = Polygon(out.geometry.iloc[0].coords)
@@ -551,7 +553,7 @@ def test_park_barriers_keep_a_wide_hole_and_close_a_narrow_one():
     wide = [_ll(x, y) for x, y in [(200, 200), (400, 200), (400, 400), (200, 400)]]
     narrow = [_ll(x, y) for x, y in [(50, 50), (60, 50), (60, 550), (50, 550)]]
     parks = _osm([("park", Polygon(outer, [wide, narrow]))], ["leisure", "geometry"])
-    out = ci.park_barriers_from_osm_features(parks)
+    out = ci.barriers.park_barriers_from_osm_features(parks)
     _assert_barrier_frame(out)
     assert len(out) == 2, "the outline and the enclave's ring"
     shapes = gpd.GeoSeries([Polygon(wide).exterior, Polygon(narrow).exterior], crs="EPSG:4326")

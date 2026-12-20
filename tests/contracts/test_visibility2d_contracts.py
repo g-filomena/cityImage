@@ -61,7 +61,7 @@ def scenes(draw):
 def _full_reach_area(building):
     origin = building.centroid
     reach = REACH + origin.distance(building.envelope.exterior)
-    tips = [ci.get_coord_angle((origin.x, origin.y), reach, a) for a in range(0, 360, 10)]
+    tips = [ci.angles._get_coord_angle((origin.x, origin.y), reach, a) for a in range(0, 360, 10)]
     return Polygon(tips).difference(building).area
 
 

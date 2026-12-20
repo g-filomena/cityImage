@@ -306,7 +306,9 @@ def test_barriers_from_osm_is_the_separate_queries(rows, primary, secondary, mon
     )
     inv.assert_unchanged([features], copies)
 
-    tags = ci.barrier_osm_feature_tags(include_primary=primary, include_secondary=secondary)
+    tags = ci.barriers.barrier_osm_feature_tags(
+        include_primary=primary, include_secondary=secondary
+    )
     separate = {
         name: _as_osmnx_returns(features, query).to_crs(crs) for name, query in tags.items()
     }

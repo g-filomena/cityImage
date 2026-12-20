@@ -922,7 +922,7 @@ def test_clean_network_loop_street_leaves_no_pseudo_node(mapping, self_loops):
         nodes_gdf, edges_gdf, remove_islands=False, self_loops=self_loops
     )
 
-    assert 2 not in nt.nodes_degree(clean_edges).values()
+    assert 2 not in nt.node_degrees(clean_edges).values()
     loops = clean_edges[clean_edges["u"] == clean_edges["v"]]
     if self_loops:
         assert loops.empty
@@ -1153,7 +1153,7 @@ def test_split_joins_an_edge_end_whose_node_point_is_off_by_float_noise():
     fixed_nodes, fixed_edges = nt.fix_fake_self_loops(nodes_gdf, edges_gdf)
 
     assert sorted(fixed_nodes["nodeID"]) == [1, 2, 3, 4]
-    assert nt.nodes_degree(fixed_edges)[3] == 3
+    assert nt.node_degrees(fixed_edges)[3] == 3
 
 
 def test_split_orients_pieces_of_an_edge_stored_against_its_labels():

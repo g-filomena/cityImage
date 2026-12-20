@@ -8,7 +8,7 @@ Preferred workflow:
 ```python
 features = {
     name: ox.features_from_place(place, tags=tags)
-    for name, tags in ci.barrier_osm_feature_tags().items()
+    for name, tags in ci.barriers.barrier_osm_feature_tags().items()
 }
 barriers = ci.barriers_from_osm_features(**features, crs=target_crs)
 ```

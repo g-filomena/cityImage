@@ -31,7 +31,7 @@ from shapely.geometry import LineString, Point
 from .angles import _round_coord as _coord_key
 from .data_utils import _is_missing_scalar, convert_numeric_columns
 from .geometry import center_line
-from .graph import _oneway_flags, graph_fromGDF, nodes_degree
+from .graph import _oneway_flags, graph_from_gdf, node_degrees
 from .street_network import network_aware
 
 
@@ -340,7 +340,7 @@ def remove_disconnected_islands(nodes_gdf, edges_gdf):
     nodes_gdf, edges_gdf: tuple of GeoDataFrames
         The updated junctions and street segments GeoDataFrame.
     """
-    Ng = graph_fromGDF(nodes_gdf, edges_gdf)
+    Ng = graph_from_gdf(nodes_gdf, edges_gdf)
     if Ng.number_of_nodes() == 0:
         return nodes_gdf, edges_gdf  # an empty network has no islands (and NetworkX raises)
     if not nx.is_connected(Ng):
@@ -794,7 +794,7 @@ def simplify_graph(
 
     nodes_gdf = nodes_gdf.copy()
     edges_gdf = edges_gdf.copy()
-    to_edit = list(set(n for n, d in nodes_degree(edges_gdf).items() if d == 2))
+    to_edit = list(set(n for n, d in node_degrees(edges_gdf).items() if d == 2))
 
     if len(to_edit) == 0:
         return (nodes_gdf, edges_gdf)
@@ -1358,7 +1358,7 @@ def consolidate_nodes(
         if consolidate_edges_too:
             return empty, edges_gdf.iloc[:0].copy()
         return empty
-    graph = graph_fromGDF(nodes_gdf, edges_gdf)
+    graph = graph_from_gdf(nodes_gdf, edges_gdf)
 
     # Steps 1-2: Cluster nodes so that every pair in a cluster lies within tolerance
     new_column = "new_nodeID"

@@ -26,7 +26,7 @@ def _scalar_landuse_gdf():
 
 
 def test_landuse_package_exports_previous_public_classification_api():
-    assert landuse.UNCLASSIFIED == ci.UNCLASSIFIED
+    assert landuse.UNCLASSIFIED == ci.landuse.UNCLASSIFIED
 
     out = landuse.classify_land_use(
         _scalar_landuse_gdf(),

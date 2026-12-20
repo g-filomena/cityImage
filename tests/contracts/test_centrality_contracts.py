@@ -31,8 +31,8 @@ pytestmark = pytest.mark.timeout(120)
 def _graphs(shape):
     nodes, edges = cat.network_in(shape, "sparse_ids")
     return {
-        "graph": ci.graph_fromGDF(nodes, edges),
-        "multigraph": ci.multiGraph_fromGDF(nodes, edges),
+        "graph": ci.graph_from_gdf(nodes, edges),
+        "multigraph": ci.multigraph_from_gdf(nodes, edges),
     }
 
 
@@ -166,7 +166,7 @@ def test_centrality_of_a_single_node(measure):
 def test_dual_betweenness_with_collinear_streets_is_finite_and_complete(shape):
     nodes, edges = cat.network_in(shape, "range_index")
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, cat.CRS)
-    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
     values = ci.calculate_centrality(dual, "betweenness", weight="rad", normalized=True)
     assert set(values) == set(edges["edgeID"])
     assert all(np.isfinite(v) and 0 <= v <= 1 + 1e-12 for v in values.values())
@@ -177,7 +177,7 @@ def test_dual_betweenness_with_collinear_streets_is_finite_and_complete(shape):
 def test_append_edges_metrics_gives_every_street_one_value(shape, kind):
     nodes, edges = cat.network_in(shape, "shuffled")
     graph = (
-        ci.graph_fromGDF(nodes, edges) if kind == "graph" else ci.multiGraph_fromGDF(nodes, edges)
+        ci.graph_from_gdf(nodes, edges) if kind == "graph" else ci.multigraph_from_gdf(nodes, edges)
     )
     values = ci.edge_betweenness_centrality(graph, weight="length")
     out = ci.append_edges_metrics(edges, graph, [values], ["Eb"])

@@ -47,8 +47,6 @@ def test_core_landmark_symbols_resolve_from_landmarks_module():
     assert ci.visibility_score is landmarks.visibility_score
     assert ci.cultural_score is landmarks.cultural_score
     assert ci.pragmatic_score is landmarks.pragmatic_score
-    assert ci.compute_global_scores is landmarks.compute_global_scores
-    assert ci.compute_local_scores is landmarks.compute_local_scores
 
 
 def test_historic_osm_loader_is_not_part_of_core_public_api():

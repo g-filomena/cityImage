@@ -1,6 +1,6 @@
 """Contracts of the landmark scores.
 
-- ``scaling_columnDF``: values in [0, 1], NaN where the input is NaN, the order kept (reversed
+- ``rescale``: values in [0, 1], NaN where the input is NaN, the order kept (reversed
   with ``inverse``), the least 0 and the greatest 1; constant values 0 (1 with ``inverse``).
 - Every function that writes scores keeps to the schema's rules on unknown values
   (``schema._SCORE_NAN_RULES``: NaN, never 0, and only where the rule allows), over hard inputs.
@@ -9,9 +9,9 @@
   known, 0 for a building no sight line reaches; ``cult`` sums the readable scores of the historic
   elements on a building, NaN where all are unreadable, 0 where there is none; ``prag`` is in
   [0, 1].
-- ``compute_global_scores``: ``gScore`` the sum of the weighted rescaled components, an unknown
+- ``score_buildings_global``: ``gScore`` the sum of the weighted rescaled components, an unknown
   component skipped.
-- ``compute_local_scores`` with a radius that takes in every building is the global score.
+- ``score_buildings_local`` with a radius that takes in every building is the global score.
 - None of them modifies its input; each building's score does not depend on the order of the rows
   or on the index.
 """
@@ -35,10 +35,22 @@ from tests.contracts import catalogue as cat
 from tests.contracts import invariants as inv
 
 pytestmark = pytest.mark.timeout(300)
-GLOBAL = (ci.DEFAULT_GLOBAL_INDEX_WEIGHTS, ci.DEFAULT_GLOBAL_COMPONENT_WEIGHTS)
+GLOBAL = (ci.scoring.DEFAULT_GLOBAL_INDEX_WEIGHTS, ci.scoring.DEFAULT_GLOBAL_COMPONENT_WEIGHTS)
 
 
-# --- scaling_columnDF -----------------------------------------------------------------------
+def _global(buildings, weights=GLOBAL):
+    return ci.score_buildings_global(
+        buildings, index_weights=weights[0], component_weights=weights[1]
+    )
+
+
+def _local(buildings, radius, weights=GLOBAL):
+    return ci.score_buildings_local(
+        buildings, index_weights=weights[0], component_weights=weights[1], rescaling_radius=radius
+    )
+
+
+# --- rescale -----------------------------------------------------------------------
 
 values = st.lists(
     st.one_of(st.floats(-1e6, 1e6, allow_nan=False), st.just(np.nan)), min_size=0, max_size=30
@@ -48,7 +60,7 @@ values = st.lists(
 @given(values=values, inverse=st.booleans())
 def test_scaling(values, inverse):
     series = pd.Series(values, index=[f"r{k}" for k in range(len(values))], dtype=float)
-    scaled = ci.scaling_columnDF(series, inverse=inverse)
+    scaled = ci.rescale(series, inverse=inverse)
     assert scaled.index.equals(series.index)
     assert (scaled.isna() == series.isna()).all(), "NaN moved"
     known, out = series.dropna(), scaled.dropna()
@@ -205,7 +217,7 @@ def _scored(layout="id_index"):
 def test_global_scores(layout):
     buildings = _scored(layout)
     copies = inv.snapshot(buildings)
-    out = ci.compute_global_scores(buildings, *GLOBAL)
+    out = _global(buildings)
     inv.assert_unchanged([buildings], copies)
     assert out.index.equals(buildings.index)
     assert _score_problems(out) == []
@@ -217,9 +229,9 @@ def test_global_scores(layout):
 
 
 def test_global_scores_do_not_depend_on_the_layout():
-    reference = ci.compute_global_scores(_scored("id_index"), *GLOBAL)
+    reference = _global(_scored("id_index"))
     for layout in ("range_index", "shuffled"):
-        out = ci.compute_global_scores(_scored(layout), *GLOBAL)
+        out = _global(_scored(layout))
         for column in ("gScore", "gScore_sc", "vScore", "sScore", "cScore", "pScore"):
             _same(_by_id(out, column), _by_id(reference, column))
 
@@ -228,27 +240,27 @@ def test_global_scores_do_not_depend_on_the_layout():
 def test_local_scores_over_every_building_are_the_global_ones(layout):
     buildings = _scored(layout)
     copies = inv.snapshot(buildings)
-    local = ci.compute_local_scores(buildings, *GLOBAL, rescaling_radius=1e7)
+    local = _local(buildings, 1e7)
     inv.assert_unchanged([buildings], copies)
-    glob = ci.compute_global_scores(buildings, *GLOBAL)
+    glob = _global(buildings)
     assert np.allclose(local["lScore"], glob["gScore"], rtol=0, atol=1e-12)
 
 
 def test_local_scores_do_not_depend_on_the_layout():
-    reference = ci.compute_local_scores(_scored("id_index"), *GLOBAL, rescaling_radius=120)
+    reference = _local(_scored("id_index"), 120)
     assert reference["lScore_sc"].between(0, 1).all()
     for layout in ("range_index", "shuffled"):
-        out = ci.compute_local_scores(_scored(layout), *GLOBAL, rescaling_radius=120)
+        out = _local(_scored(layout), 120)
         _same(_by_id(out, "lScore"), _by_id(reference, "lScore"))
 
 
 def test_every_index_belongs_to_a_component():
     indexes = {i for group in COMPONENT_INDEXES.values() for i in group}
-    assert indexes == set(ci.DEFAULT_GLOBAL_INDEX_WEIGHTS) | {"cult", "prag"}
+    assert indexes == set(ci.scoring.DEFAULT_GLOBAL_INDEX_WEIGHTS) | {"cult", "prag"}
 
 
 def test_weight_sensitivity_is_reproducible_and_in_range():
-    scores = ci.compute_global_scores(_scored(), *GLOBAL)
+    scores = _global(_scored())
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         first = ci.landmark_weight_sensitivity(scores, n_samples=20)
@@ -260,19 +272,15 @@ def test_weight_sensitivity_is_reproducible_and_in_range():
         assert known.between(0, 1).all(), column
 
 
-def test_score_buildings_local_is_compute_local_scores_with_the_default_weights():
+def test_score_buildings_local_without_weights_takes_the_default_ones():
     buildings = _scored()
     copies = inv.snapshot(buildings)
     out = ci.score_buildings_local(buildings, rescaling_radius=120)
     inv.assert_unchanged([buildings], copies)
-    expected = ci.compute_local_scores(
-        buildings,
-        ci.DEFAULT_LOCAL_INDEX_WEIGHTS,
-        ci.DEFAULT_LOCAL_COMPONENT_WEIGHTS,
-        rescaling_radius=120,
-    )
+    defaults = (ci.scoring.DEFAULT_LOCAL_INDEX_WEIGHTS, ci.scoring.DEFAULT_LOCAL_COMPONENT_WEIGHTS)
+    expected = _local(buildings, 120, weights=defaults)
     pd.testing.assert_frame_equal(out, expected)
-    negative = {name: -1.0 for name in ci.DEFAULT_LOCAL_COMPONENT_WEIGHTS}
+    negative = {name: -1.0 for name in ci.scoring.DEFAULT_LOCAL_COMPONENT_WEIGHTS}
     with pytest.raises(ValueError):
         ci.score_buildings_local(buildings, component_weights=negative)
 
@@ -326,10 +334,6 @@ def _components(buildings, culture):
 
 SCORERS = {
     "score_building_components": lambda b, c: _components(b, c),
-    "compute_global_scores": lambda b, c: ci.compute_global_scores(_components(b, c), *GLOBAL),
-    "compute_local_scores": lambda b, c: ci.compute_local_scores(
-        _components(b, c), *GLOBAL, rescaling_radius=120
-    ),
     "score_buildings_global": lambda b, c: ci.score_buildings_global(_components(b, c)),
     "score_buildings_local": lambda b, c: ci.score_buildings_local(
         _components(b, c), rescaling_radius=120
@@ -342,10 +346,9 @@ SCORERS = {
         compute_structural=True,
         **CULTURE[c],
     ),
-    "compute_global_scores, visual only": lambda b, c: ci.compute_global_scores(
+    "score_buildings_global, visual only": lambda b, c: _global(
         ci.visibility_score(b, _sight_lines(_buildings())),
-        {"fac": 0.5, "height": 0.25, "3dvis": 0.25},
-        {"vScore": 1.0},
+        ({"fac": 0.5, "height": 0.25, "3dvis": 0.25}, {"vScore": 1.0}),
     ),
 }
 

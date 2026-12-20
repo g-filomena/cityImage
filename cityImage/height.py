@@ -26,7 +26,7 @@ import pandas as pd
 import shapely
 from shapely.geometry import box
 
-from .geometry import gdf_multipolygon_to_polygon
+from .geometry import multipolygons_to_polygons
 
 
 def _require_raster_deps():
@@ -77,7 +77,7 @@ def assign_building_heights_from_other_gdf(
         )
 
     buildings_gdf = buildings_gdf.copy()
-    detailed_buildings_gdf = gdf_multipolygon_to_polygon(detailed_buildings_gdf)
+    detailed_buildings_gdf = multipolygons_to_polygons(detailed_buildings_gdf)
 
     detailed_buildings_gdf["base"] = detailed_buildings_gdf[base_field]
     detailed_buildings_gdf["height"] = detailed_buildings_gdf[height_field]

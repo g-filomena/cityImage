@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 from shapely.ops import polygonize_full, unary_union
 
+from ._deprecation import module_getattr
 from .data_utils import _is_missing_scalar
 from .street_network import network_aware
 
@@ -133,9 +134,9 @@ def _graph_from_gdfs(
     edges_gdf: gpd.GeoDataFrame,
 ):
     """Build a NetworkX graph using cityImage graph semantics, imported lazily."""
-    from .graph import graph_fromGDF
+    from .graph import graph_from_gdf
 
-    return graph_fromGDF(nodes_gdf, edges_gdf)
+    return graph_from_gdf(nodes_gdf, edges_gdf)
 
 
 def _dual_id_dict(partition: Mapping[Any, int], dual_graph: Any, attribute: str) -> dict[Any, int]:
@@ -329,7 +330,7 @@ def polygonise_partitions(
 
 
 @network_aware("nodes")
-def district_to_nodes_from_edges(
+def districts_to_nodes_from_edges(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -390,7 +391,7 @@ def districts_to_edges_from_nodes(
     return edges_gdf
 
 
-def district_to_nodes_from_polygons(
+def districts_to_nodes_from_polygons(
     nodes_gdf: gpd.GeoDataFrame,
     partitions_gdf: gpd.GeoDataFrame,
     column: str,
@@ -647,3 +648,6 @@ def find_gateways(
     differ = district.reindex(ends["node"]).to_numpy() != district.reindex(ends["other"]).to_numpy()
     nodes_gdf["gateway"] = nodes_gdf["nodeID"].isin(ends["node"][differ]).astype("int64")
     return nodes_gdf
+
+
+__getattr__ = module_getattr(__name__)

@@ -27,6 +27,10 @@ def land_use_from_other_gdf(
     """
     Assign land-use labels to buildings by spatially matching against `other_gdf`.
 
+    The labels are taken as already classified. For raw labels to classify with a ``mapping``,
+    with polygons weighed by area in square CRS units and points by count, use
+    :func:`attach_sparse_land_uses`.
+
     Modes
     -----
     - Point mode:  other_gdf contains only Point/MultiPoint.

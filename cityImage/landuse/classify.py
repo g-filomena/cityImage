@@ -2,7 +2,7 @@
 (live, work, visit) or classes of a sparse attribute.
 
 The triplets come from :mod:`cityImage.landuse.derive`, already resolved. UNCLASSIFIED tokens
-can be listed with :func:`find_unclassified_tokens_OSM_groups` and assigned a group by hand with
+can be listed with :func:`find_unclassified_osm_tokens` and assigned a group by hand with
 :func:`apply_manual_triplet_overrides`.
 """
 
@@ -12,13 +12,14 @@ from typing import Any
 
 import pandas as pd
 
+from .._deprecation import module_getattr
 from .tags import OSM_DOMAIN_GROUPS
 from .utils import _to_list
 
 UNCLASSIFIED = "UNCLASSIFIED"
 
 
-def classify_land_uses_raws_into_OSMgroups(
+def classify_raw_land_uses_into_osm_groups(
     buildings_gdf, land_uses_raw_column: str = "land_uses_raw", new_group_column: str = "land_uses"
 ):
     """
@@ -70,7 +71,7 @@ def classify_land_uses_raws_into_OSMgroups(
     return buildings_gdf
 
 
-def find_unclassified_tokens_OSM_groups(
+def find_unclassified_osm_tokens(
     buildings_gdf,
     land_uses_raw_column: str = "land_uses_raw",
     return_counts: bool = True,
@@ -196,7 +197,7 @@ def apply_manual_triplet_overrides(
     return buildings_gdf
 
 
-def classify_land_uses_intoDMAs(
+def classify_land_uses_into_dmas(
     buildings_gdf,
     land_uses_column: str = "land_uses",
     macro_to_dma: dict[str, str] | None = None,
@@ -309,9 +310,11 @@ def classify_land_use(
     categories: list[list[object]],
     strings: list[str],
 ):
-    """Classify sparse attribute values using explicit category lists.
+    """Classify attribute values using explicit category lists: one label per building.
 
-    For non-OSM land-use attributes, :func:`classify_sparse_land_uses` is preferable.
+    For the list of land uses that ``pragmatic_score`` reads (``land_uses``), use
+    :func:`classify_sparse_land_uses`, which always gives a list (``[default_land_use]`` for an
+    empty cell) and takes a ``mapping``.
 
     `categories[i]` contains raw values and `strings[i]` is the target class.
     Scalar and list-like cells are supported: a scalar cell gives a class, a list-like cell a
@@ -360,3 +363,6 @@ def classify_land_use(
 
     gdf[new_land_use_column] = gdf[raw_land_use_column].apply(_classify_cell)
     return gdf
+
+
+__getattr__ = module_getattr(__name__)

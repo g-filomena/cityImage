@@ -158,19 +158,23 @@ def test_pragmatic_score_defaults_missing_land_use_columns():
     assert out["prag"].notna().all()
 
 
-def test_compute_global_scores_produces_component_and_global_scores():
-    scored = ci.compute_global_scores(_scored_buildings(4), GLOBAL_INDEXES, GLOBAL_COMPONENTS)
+def test_score_buildings_global_produces_component_and_global_scores():
+    scored = ci.score_buildings_global(
+        _scored_buildings(4), index_weights=GLOBAL_INDEXES, component_weights=GLOBAL_COMPONENTS
+    )
     for col in ["vScore", "sScore", "cScore", "pScore", "gScore", "gScore_sc"]:
         assert col in scored.columns
     assert scored["gScore_sc"].between(0.0, 1.0).all()
 
 
-def test_compute_global_scores_rejects_unnormalised_component_weights():
+def test_score_buildings_global_rejects_unnormalised_component_weights():
     with pytest.raises(ValueError, match="sum to 1.0"):
-        ci.compute_global_scores(_scored_buildings(3), GLOBAL_INDEXES, {"sScore": 0.9})
+        ci.score_buildings_global(
+            _scored_buildings(3), index_weights=GLOBAL_INDEXES, component_weights={"sScore": 0.9}
+        )
 
 
-def test_compute_local_scores_produces_rescaled_local_score():
+def test_score_buildings_local_produces_rescaled_local_score():
     local_indexes = {
         "3dvis": 0.5,
         "fac": 0.3,
@@ -180,16 +184,19 @@ def test_compute_local_scores_produces_rescaled_local_score():
         "neigh": 0.3,
         "road": 0.3,
     }
-    out = ci.compute_local_scores(
-        _scored_buildings(4), local_indexes, LOCAL_COMPONENTS, rescaling_radius=1500
+    out = ci.score_buildings_local(
+        _scored_buildings(4),
+        index_weights=local_indexes,
+        component_weights=LOCAL_COMPONENTS,
+        rescaling_radius=1500,
     )
     assert "lScore" in out.columns and "lScore_sc" in out.columns
     assert out["lScore_sc"].between(0.0, 1.0).all()
 
 
-def test_compute_local_scores_rejects_unnormalised_component_weights():
+def test_score_buildings_local_rejects_unnormalised_component_weights():
     with pytest.raises(ValueError, match="sum to 1.0"):
-        ci.compute_local_scores(_scored_buildings(3), {}, {"sScore": 0.5})
+        ci.score_buildings_local(_scored_buildings(3), component_weights={"sScore": 0.5})
 
 
 def test_visibility_score_cleans_messy_height_values():
@@ -287,7 +294,7 @@ def _awkward_buildings(n, seed):
 
 
 @pytest.mark.parametrize("seed, radius", [(0, 150), (1, 400), (2, 3000)])
-def test_compute_local_scores_equals_the_per_building_computation(seed, radius):
+def test_score_buildings_local_equals_the_per_building_computation(seed, radius):
     local_indexes = {
         "3dvis": 0.5,
         "fac": 0.3,
@@ -298,8 +305,11 @@ def test_compute_local_scores_equals_the_per_building_computation(seed, radius):
         "road": 0.3,
     }
     buildings = _awkward_buildings(300, seed)
-    out = ci.compute_local_scores(
-        buildings, local_indexes, LOCAL_COMPONENTS, rescaling_radius=radius
+    out = ci.score_buildings_local(
+        buildings,
+        index_weights=local_indexes,
+        component_weights=LOCAL_COMPONENTS,
+        rescaling_radius=radius,
     )
     expected = _reference_local_scores(buildings, local_indexes, LOCAL_COMPONENTS, radius)
     np.testing.assert_array_equal(out["lScore"].to_numpy(), expected)

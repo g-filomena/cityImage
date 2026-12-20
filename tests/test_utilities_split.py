@@ -13,8 +13,8 @@ import cityImage as ci
 def test_scaling_helper_remains_available_from_top_level():
     series = pd.Series([10.0, 20.0, 30.0], index=["a", "b", "c"])
 
-    assert ci.scaling_columnDF(series).tolist() == [0.0, 0.5, 1.0]
-    assert ci.scaling_columnDF(series, inverse=True).tolist() == [1.0, 0.5, 0.0]
+    assert ci.rescale(series).tolist() == [0.0, 0.5, 1.0]
+    assert ci.rescale(series, inverse=True).tolist() == [1.0, 0.5, 0.0]
 
 
 def test_low_level_data_helpers_are_not_public_api():
@@ -29,7 +29,7 @@ def test_geometry_helpers_remain_available_from_top_level():
     centre = ci.center_line([line_a, line_b])
     assert list(centre.coords) == [(0.0, 1.0), (10.0, 1.0)]
 
-    segments = ci.split_line_at_MultiPoint(
+    segments = ci.split_line_at_points(
         LineString([(0, 0), (10, 0)]),
         MultiPoint([Point(5, 0)]),
         z=None,
@@ -44,7 +44,7 @@ def test_multipart_lines_are_merged_or_exploded_without_dataframe_append():
         crs="EPSG:3857",
     )
 
-    fixed = ci.fix_multiparts_LineString_gdf(gdf)
+    fixed = ci.fix_multilinestrings(gdf)
 
     assert not fixed.empty
     assert set(fixed.geometry.type).issubset({"LineString"})
@@ -57,7 +57,7 @@ def test_multipolygon_to_polygon_preserves_polygon_output_and_area():
         crs="EPSG:3857",
     )
 
-    out = ci.gdf_multipolygon_to_polygon(gdf)
+    out = ci.multipolygons_to_polygons(gdf)
 
     assert out["buildingID"].tolist() == [10]  # nothing split, so the ID is kept
     assert out.geometry.iloc[0].geom_type == "Polygon"

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString
 
+from ._deprecation import module_getattr
 from .angles import _round_coord as _coord_key
 from .angles import angle_line_geometries
 from .data_utils import _is_missing_scalar
@@ -64,7 +65,7 @@ def _edge_attributes(row: pd.Series, exclude: set[str]) -> dict[str, Any]:
 
 
 @network_aware("other")
-def graph_fromGDF(
+def graph_from_gdf(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
 ) -> nx.Graph:
@@ -72,13 +73,13 @@ def graph_fromGDF(
 
     A ``nx.Graph`` holds one edge per pair of nodes. Where parallel edges (different streets
     between the same two nodes) join a pair, the shortest is the one kept: the only one a
-    shortest path uses, so shortest-path measures are exact. Use ``multiGraph_fromGDF`` to keep
+    shortest path uses, so shortest-path measures are exact. Use ``multigraph_from_gdf`` to keep
     all of them.
 
     An edge keeps its row's ``u`` and ``v`` as attributes, since an undirected edge does not keep
     its order: with a ``oneway`` column, a one-way street runs ``u -> v``. A two-way street mapped
     as two opposing one-ways between the same nodes keeps only its shorter direction here; for
-    one-way routing use ``multiGraph_fromGDF``.
+    one-way routing use ``multigraph_from_gdf``.
     """
     nodes = nodes_gdf.copy()
     edges = edges_gdf.copy()
@@ -106,7 +107,7 @@ def graph_fromGDF(
 
 
 @network_aware("other")
-def multiGraph_fromGDF(
+def multigraph_from_gdf(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
 ) -> nx.MultiGraph:
@@ -115,7 +116,7 @@ def multiGraph_fromGDF(
     Every street is an edge, parallel streets between the same two nodes included, so edge
     measures (``networkx.edge_betweenness_centrality``, ``append_edges_metrics``) give each its
     own value. An edge takes its ``key`` column value as key, or a fresh key when that one is
-    taken or absent, and keeps its row's ``u`` and ``v`` as attributes (see ``graph_fromGDF``).
+    taken or absent, and keeps its row's ``u`` and ``v`` as attributes (see ``graph_from_gdf``).
     """
     nodes = nodes_gdf.copy()
     edges = edges_gdf.copy()
@@ -340,7 +341,7 @@ def dual_gdf(
     return nodes_dual, edges_dual
 
 
-def dual_graph_fromGDF(
+def dual_graph_from_gdf(
     nodes_dual: gpd.GeoDataFrame,
     edges_dual: gpd.GeoDataFrame,
 ) -> nx.Graph:
@@ -375,12 +376,12 @@ def dual_id_dict(
     return {graph.nodes[node][node_attribute]: value for node, value in dict_values.items()}
 
 
-def nodes_degree(edges_gdf: gpd.GeoDataFrame) -> dict[Any, int]:
+def node_degrees(edges_gdf: gpd.GeoDataFrame) -> dict[Any, int]:
     """Return node degree counts from an edge GeoDataFrame with ``u``/``v`` columns."""
     return edges_gdf[["u", "v"]].stack().value_counts().to_dict()
 
 
-def from_nx_to_gdf(
+def gdfs_from_graph(
     graph: nx.Graph,
     crs: Any,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
@@ -408,3 +409,6 @@ def from_nx_to_gdf(
     )
 
     return nodes_gdf, edges_gdf
+
+
+__getattr__ = module_getattr(__name__)

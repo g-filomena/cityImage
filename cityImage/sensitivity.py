@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .data_utils import scaling_columnDF
+from .data_utils import rescale
 from .landmarks import COMPONENT_INDEXES
 from .pipeline import LYNCH_BINS, lynch_classes
 from .scoring import (
@@ -140,7 +140,7 @@ def landmark_weight_sensitivity(
         return scored["gScore"]
 
     def classes(values: pd.Series) -> np.ndarray:
-        return lynch_classes(scaling_columnDF(values), lynch_bins)
+        return lynch_classes(rescale(values), lynch_bins)
 
     base = score(base_indexes, base_components)
     base_rank = base.rank()

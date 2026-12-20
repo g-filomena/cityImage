@@ -20,6 +20,8 @@ from typing import Any
 
 from shapely.geometry import LineString
 
+from ._deprecation import module_getattr
+
 VALID_CALCULATION_TYPES = {"vectors", "angular_change", "deflection"}
 
 
@@ -46,7 +48,7 @@ def _coord_tuple(coord: Any) -> tuple[float, float]:
     return (float(coord[0]), float(coord[1]))
 
 
-def get_coord_angle(
+def _get_coord_angle(
     origin: tuple[float, float], distance: float, angle: float
 ) -> tuple[float, float]:
     """Return coordinates at ``distance`` and bearing-like angle from an origin.
@@ -131,11 +133,11 @@ def _oriented_lines(
     raise AngleError("The lines do not intersect; provide lines that share an endpoint.")
 
 
-class Settings:
+class _Settings:
     """Store two LineString coordinate sets and their oriented comparison lines.
 
     This class is retained for backwards compatibility with earlier cityImage
-    code that accessed ``Settings.lineA`` and ``Settings.lineB`` directly.
+    code that accessed ``_Settings.lineA`` and ``_Settings.lineB`` directly.
     """
 
     def set_coordinates(self, coords: list[Any], prefix: str) -> None:
@@ -213,3 +215,6 @@ def angle_line_geometries(
         return math.degrees(angle_rad) % 360
 
     return angle_rad
+
+
+__getattr__ = module_getattr(__name__)

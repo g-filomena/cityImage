@@ -114,7 +114,7 @@ def test_road_barriers_include_secondary_and_drop_tunnels():
         crs=CRS,
     )
 
-    barriers = ci.road_barriers_from_osm_features(roads, crs=CRS, include_secondary=True)
+    barriers = ci.barriers.road_barriers_from_osm_features(roads, crs=CRS, include_secondary=True)
 
     # motorway + secondary kept; residential excluded; tunnelled trunk dropped.
     assert len(barriers) == 2
@@ -127,7 +127,7 @@ def test_secondary_roads_are_not_structuring():
         geometry=[LineString([(3, -5), (3, 5)]), LineString([(7, -5), (7, 5)])],
         crs=CRS,
     )
-    barriers = ci.road_barriers_from_osm_features(roads, crs=CRS, include_secondary=True)
+    barriers = ci.barriers.road_barriers_from_osm_features(roads, crs=CRS, include_secondary=True)
     barriers["barrierID"] = range(len(barriers))
     edges = gpd.GeoDataFrame(
         {"edgeID": [1, 2]},
@@ -147,13 +147,13 @@ def test_railway_barriers_keep_light_rail_and_empty_when_none_match():
         geometry=[LineString([(0, 0), (100, 0)]), LineString([(0, 50), (100, 50)])],
         crs=CRS,
     )
-    kept = ci.railway_barriers_from_osm_features(railways, crs=CRS, keep_light_rail=True)
+    kept = ci.barriers.railway_barriers_from_osm_features(railways, crs=CRS, keep_light_rail=True)
     assert not kept.empty and set(kept["barrier_type"]) == {"railway"}
 
     none = gpd.GeoDataFrame(
         {"railway": ["subway"]}, geometry=[LineString([(0, 0), (1, 0)])], crs=CRS
     )
-    assert ci.railway_barriers_from_osm_features(none, crs=CRS).empty
+    assert ci.barriers.railway_barriers_from_osm_features(none, crs=CRS).empty
 
 
 def test_assign_structuring_barriers_excludes_parks_and_secondary_roads():

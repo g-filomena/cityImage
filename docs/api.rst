@@ -37,11 +37,6 @@ Schema and adapters
    :toctree: api/
 
    SchemaError
-   SchemaReport
-   missing_columns
-   require_columns
-   require_geometry
-   require_land_use_lists
    ensure_building_schema_defaults
    validate_nodes_gdf
    validate_edges_gdf
@@ -89,21 +84,18 @@ Buildings
 
    select_buildings_by_study_area
 
-Angles and graph semantics
---------------------------
+Graph semantics
+---------------
 
 .. autosummary::
    :toctree: api/
 
-   get_coord_angle
-   angle_line_geometries
-   graph_fromGDF
-   multiGraph_fromGDF
+   graph_from_gdf
+   multigraph_from_gdf
    dual_gdf
-   dual_graph_fromGDF
-   dual_id_dict
-   from_nx_to_gdf
-   nodes_degree
+   dual_graph_from_gdf
+   gdfs_from_graph
+   node_degrees
 
 Network topology
 ----------------
@@ -149,12 +141,7 @@ the Lynchian ``edge`` semantics used by cityImage.
 .. autosummary::
    :toctree: api/
 
-   barrier_osm_feature_tags
    barriers_from_osm_features
-   road_barriers_from_osm_features
-   water_barriers_from_osm_features
-   railway_barriers_from_osm_features
-   park_barriers_from_osm_features
    along_water
    along_within_parks
    barriers_along
@@ -172,9 +159,9 @@ Regions and districts
    regions_from_dual_partition
    regions_from_primal_partition
    polygonise_partitions
-   district_to_nodes_from_edges
+   districts_to_nodes_from_edges
    districts_to_edges_from_nodes
-   district_to_nodes_from_polygons
+   districts_to_nodes_from_polygons
    amend_nodes_membership
    find_gateways
 
@@ -188,16 +175,15 @@ attribute workflows.
    :toctree: api/
 
    classify_land_use
-   classify_land_uses_raws_into_OSMgroups
-   classify_land_uses_intoDMAs
-   derive_land_uses_raw_fromOSM
+   classify_raw_land_uses_into_osm_groups
+   classify_land_uses_into_dmas
+   raw_land_uses_from_osm
    land_use_from_other_gdf
    land_use_from_points
    land_use_from_polygons
    classify_sparse_land_uses
    attach_sparse_land_uses
-   find_land_use_values_matching
-   find_unclassified_tokens_OSM_groups
+   find_unclassified_osm_tokens
 
 Landmarks and imageability scoring
 ----------------------------------
@@ -214,13 +200,10 @@ score composition.
    visibility_score
    cultural_score
    pragmatic_score
-   compute_global_scores
-   compute_local_scores
    score_building_components
    score_buildings_global
    score_buildings_local
    score_cityimage_buildings
-   validate_score_weights
 
 Building height and terrain elevation
 -------------------------------------
@@ -252,10 +235,6 @@ are optional and require the ``visibility3d`` extra, or ``all``.
 
    visibility_polygon2d
    compute_3d_sight_lines
-   obstructions_2d
-   filter_distance
-   downsample_coords
-   merge_gpkg_chunks_to_gdf
 
 Geometry and small utilities
 ----------------------------
@@ -268,10 +247,10 @@ removed from the public API; use GeoPandas/Shapely/Pandas directly for those.
    :toctree: api/
 
    center_line
-   split_line_at_MultiPoint
-   fix_multiparts_LineString_gdf
-   gdf_multipolygon_to_polygon
-   scaling_columnDF
+   split_line_at_points
+   fix_multilinestrings
+   multipolygons_to_polygons
+   rescale
 
 Plotting
 --------
@@ -288,7 +267,150 @@ rather than internal axis, legend, or colorbar helpers.
    plot_grid_gdfs_column
    plot_grid_gdf_columns
    rand_cmap
+
+Specialist names, in their modules
+----------------------------------
+
+These are public in their module and not at the top level: column names, tag groups, default
+weights and building blocks for those who assemble their own steps
+(``ci.schema.NODE_ID``, ``ci.landuse.AMENITY_GROUPS``). Until 4.0 they are also reached from
+the top level, with a ``FutureWarning``.
+
+Land-use groups and rules: ``cityImage.landuse``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.landuse
+
+.. autosummary::
+   :toctree: api/
+
+   AMENITY_GROUPS
+   BUILDING_GROUPS
+   BUILDING_USE_PREFIX
+   CRAFT_GROUPS
+   EXCLUDE_AMENITIES
+   FALSEY_OSM_TAG_VALUES
+   INDUSTRIAL_GROUPS
+   LEISURE_GROUPS
+   NULL_STRINGS
+   OFFICE_GROUPS
+   OSM_DOMAINS
+   OSM_DOMAIN_GROUPS
+   OSM_DOMAIN_VALUE_TO_GROUP
+   OSM_MACRO_GROUP_LABELS
+   PLACE_OF_WORSHIP_GROUPS
+   POW_RELIGIOUS_BUILDINGS
+   RESOLUTION_RULES
+   SHOP_GROUPS
+   TOURISM_GROUPS
+   UNCLASSIFIED
+   apply_resolution_rules
+   build_duplicate_tokens_map
+   drop_redundant_group_label
+   find_land_use_values_matching
+
+Schema columns and checks: ``cityImage.schema``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.schema
+
+.. autosummary::
+   :toctree: api/
+
+   AREA
+   BASE
+   BUILDING_ID
+   EDGE_ID
+   GEOMETRY
+   HEIGHT
+   LAND_USES
+   LAND_USES_OVERLAP
+   LAND_USES_RAW
+   NODE_ID
+   OPTIONAL_BUILDINGS_COLUMNS
+   REQUIRED_BUILDINGS_COLUMNS
+   REQUIRED_EDGES_COLUMNS
+   REQUIRED_NODES_COLUMNS
+   SchemaReport
+   missing_columns
+   require_columns
+   require_geometry
+   require_land_use_lists
+
+Default weights: ``cityImage.scoring``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.scoring
+
+.. autosummary::
+   :toctree: api/
+
+   DEFAULT_GLOBAL_COMPONENT_WEIGHTS
+   DEFAULT_GLOBAL_INDEX_WEIGHTS
+   DEFAULT_LOCAL_COMPONENT_WEIGHTS
+   DEFAULT_LOCAL_INDEX_WEIGHTS
+   validate_score_weights
+
+Barriers by kind: ``cityImage.barriers``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.barriers
+
+.. autosummary::
+   :toctree: api/
+
+   barrier_osm_feature_tags
+   park_barriers_from_osm_features
+   railway_barriers_from_osm_features
+   road_barriers_from_osm_features
+   water_barriers_from_osm_features
+
+Graphs: ``cityImage.graph``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.graph
+
+.. autosummary::
+   :toctree: api/
+
+   dual_id_dict
+
+Networks: ``cityImage.network``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.network
+
+.. autosummary::
+   :toctree: api/
+
+   reset_index_graph_gdfs
+
+Angles: ``cityImage.angles``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.angles
+
+.. autosummary::
+   :toctree: api/
+
+   AngleError
+   angle_line_geometries
+
+Colours: ``cityImage.plotting``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. currentmodule:: cityImage.plotting
+
+.. autosummary::
+   :toctree: api/
+
    kindlmann
-   normalize
    lighten_color
+   normalize
    random_colors_list
+
+Deprecated names
+----------------
+
+Names renamed, made private or replaced in 3.3 work until 4.0 with a ``FutureWarning`` that
+says what to use; the CHANGELOG lists them.

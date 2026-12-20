@@ -20,8 +20,8 @@ from shapely.geometry import Point
 from .adapters import standardize_buildings_gdf
 from .barriers import barrier_osm_feature_tags, barriers_from_osm_features
 from .data_utils import _is_missing_scalar
-from .geometry import gdf_multipolygon_to_polygon
-from .landuse import classify_land_uses_raws_into_OSMgroups, derive_land_uses_raw_fromOSM
+from .geometry import multipolygons_to_polygons
+from .landuse import classify_raw_land_uses_into_osm_groups, raw_land_uses_from_osm
 from .network import _resolve_list_edges_gdf, reset_index_graph_gdfs
 
 OSM_DOWNLOAD_METHODS = {"OSMplace", "distance_from_address", "distance_from_point", "polygon"}
@@ -423,9 +423,9 @@ def buildings_from_osm(
         # lon/lat, as an empty network does.
         buildings = ox.projection.project_gdf(buildings)
 
-    buildings = gdf_multipolygon_to_polygon(buildings)
-    buildings = derive_land_uses_raw_fromOSM(buildings, default=default_land_use)
-    buildings = classify_land_uses_raws_into_OSMgroups(
+    buildings = multipolygons_to_polygons(buildings)
+    buildings = raw_land_uses_from_osm(buildings, default=default_land_use)
+    buildings = classify_raw_land_uses_into_osm_groups(
         buildings,
         land_uses_raw_column="land_uses_raw",
         new_group_column="land_uses",

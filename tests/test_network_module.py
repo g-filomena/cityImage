@@ -43,7 +43,7 @@ def test_reset_index_graph_gdfs_preserves_edge_node_relationships():
         crs="EPSG:3857",
     )
 
-    nodes_out, edges_out = ci.reset_index_graph_gdfs(nodes, edges)
+    nodes_out, edges_out = ci.network.reset_index_graph_gdfs(nodes, edges)
 
     assert nodes_out["nodeID"].tolist() == [0, 1]
     assert edges_out[["edgeID", "u", "v"]].to_records(index=False).tolist() == [(0, 0, 1)]

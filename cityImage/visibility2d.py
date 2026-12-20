@@ -11,7 +11,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 
-from .angles import get_coord_angle
+from .angles import _get_coord_angle
 
 
 def visibility_polygon2d(
@@ -58,7 +58,7 @@ def visibility_polygon2d(
     angles = np.arange(0, 360, angular_step)
     coords = np.array(
         [
-            get_coord_angle([origin.x, origin.y], distance=max_expansion_distance, angle=i)
+            _get_coord_angle([origin.x, origin.y], distance=max_expansion_distance, angle=i)
             for i in angles
         ]
     )

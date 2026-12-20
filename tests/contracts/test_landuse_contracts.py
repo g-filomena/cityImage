@@ -11,8 +11,8 @@ From another layer (``land_use_from_polygons`` / ``land_use_from_points`` /
 - the result does not depend on the order or index of either layer; neither input is modified;
   the output keeps the buildings' index and rows.
 
-The classification of OSM tags (``derive_land_uses_raw_fromOSM`` ->
-``classify_land_uses_raws_into_OSMgroups`` -> ``classify_land_uses_intoDMAs``): every row gets a
+The classification of OSM tags (``raw_land_uses_from_osm`` ->
+``classify_raw_land_uses_into_osm_groups`` -> ``classify_land_uses_into_dmas``): every row gets a
 list, none is lost, the index is kept, the input is not modified, and the same tags give the same
 labels whatever the row order.
 """
@@ -191,11 +191,11 @@ def test_land_use_from_other_gdf_refuses_mixed_or_empty_layers():
 from hypothesis import given  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
-TAG_COLUMNS = (*ci.OSM_DOMAINS, "building:use:retail", "building:use:residential")
+TAG_COLUMNS = (*ci.landuse.OSM_DOMAINS, "building:use:retail", "building:use:residential")
 
 
 def _registry_values(domain):
-    return sorted(ci.OSM_DOMAIN_VALUE_TO_GROUP.get(domain, {}))
+    return sorted(ci.landuse.OSM_DOMAIN_VALUE_TO_GROUP.get(domain, {}))
 
 
 def _messy(value):
@@ -232,9 +232,9 @@ def osm_buildings(draw):
 
 
 def _chain(buildings, default="residential"):
-    derived = ci.derive_land_uses_raw_fromOSM(buildings, default=default)
-    grouped = ci.classify_land_uses_raws_into_OSMgroups(derived)
-    return ci.classify_land_uses_intoDMAs(grouped)
+    derived = ci.raw_land_uses_from_osm(buildings, default=default)
+    grouped = ci.classify_raw_land_uses_into_osm_groups(derived)
+    return ci.classify_land_uses_into_dmas(grouped)
 
 
 @given(buildings=osm_buildings(), default=st.sampled_from(["residential", ""]))
@@ -243,7 +243,7 @@ def test_land_use_chain_on_osm_tags(buildings, default):
     out = _chain(buildings, default)
     inv.assert_unchanged([buildings], copies)
     assert out.index.equals(buildings.index)
-    groups = set(ci.OSM_MACRO_GROUP_LABELS) | {ci.UNCLASSIFIED}
+    groups = set(ci.landuse.OSM_MACRO_GROUP_LABELS) | {ci.landuse.UNCLASSIFIED}
     for raw, labels, dma in zip(out["land_uses_raw"], out["land_uses"], out["DMA"], strict=True):
         assert isinstance(raw, list) and isinstance(labels, list) and isinstance(dma, str)
         assert all(isinstance(t, str) and t.count(":") == 2 for t in raw), raw
@@ -287,7 +287,7 @@ def _mapped(value, preserve):
     lookup = {k.lower(): v for k, v in MAPPING.items()}
     out = []
     for raw in _to_list(value):
-        if raw is None or str(raw).strip().lower() in ci.NULL_STRINGS:
+        if raw is None or str(raw).strip().lower() in ci.landuse.NULL_STRINGS:
             continue
         target = lookup.get(str(raw).strip().lower(), str(raw).strip() if preserve else "unknown")
         out += [t for t in _to_list(target) if t not in out]

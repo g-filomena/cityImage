@@ -38,7 +38,7 @@ def test_raws_into_osmgroups_dedups_by_group_and_keeps_unclassified():
         ]
     )
 
-    out = ci.classify_land_uses_raws_into_OSMgroups(gdf)
+    out = ci.classify_raw_land_uses_into_osm_groups(gdf)
 
     assert out["land_uses"].iloc[0] == ["commercial", "sustenance", U]
 
@@ -52,22 +52,22 @@ def test_find_unclassified_tokens_modes_and_counts():
     )
 
     # token mode, unique + sorted
-    assert ci.find_unclassified_tokens_OSM_groups(gdf, return_counts=False, mode="token") == ["foo"]
+    assert ci.find_unclassified_osm_tokens(gdf, return_counts=False, mode="token") == ["foo"]
     # token mode with counts
-    counts = ci.find_unclassified_tokens_OSM_groups(gdf, return_counts=True, mode="token")
+    counts = ci.find_unclassified_osm_tokens(gdf, return_counts=True, mode="token")
     assert counts["foo"] == 2
     # token_domain and full triplet modes
-    assert ci.find_unclassified_tokens_OSM_groups(
-        gdf, return_counts=False, mode="token_domain"
-    ) == ["foo:amenity"]
-    assert ci.find_unclassified_tokens_OSM_groups(gdf, return_counts=False, mode="triplet") == [
+    assert ci.find_unclassified_osm_tokens(gdf, return_counts=False, mode="token_domain") == [
+        "foo:amenity"
+    ]
+    assert ci.find_unclassified_osm_tokens(gdf, return_counts=False, mode="triplet") == [
         f"foo:{U}:amenity"
     ]
 
 
 def test_find_unclassified_tokens_rejects_bad_mode():
     with pytest.raises(ValueError, match="mode must be one of"):
-        ci.find_unclassified_tokens_OSM_groups(_gdf([[f"foo:{U}:amenity"]]), mode="nonsense")
+        ci.find_unclassified_osm_tokens(_gdf([[f"foo:{U}:amenity"]]), mode="nonsense")
 
 
 def test_apply_manual_triplet_overrides_only_rewrites_unclassified():
@@ -115,7 +115,7 @@ def test_classify_land_uses_into_dmas_maps_functions_and_combinations():
         crs=CRS,
     )
 
-    out = ci.classify_land_uses_intoDMAs(gdf)
+    out = ci.classify_land_uses_into_dmas(gdf)
 
     assert out["DMA"].tolist() == [
         "live",
@@ -131,7 +131,7 @@ def test_classify_land_uses_into_dmas_maps_functions_and_combinations():
 def test_classify_land_uses_into_dmas_requires_the_column():
     gdf = gpd.GeoDataFrame({"other": [[]]}, geometry=[Point(0, 0)], crs=CRS)
     with pytest.raises(ValueError, match="must contain"):
-        ci.classify_land_uses_intoDMAs(gdf, land_uses_column="land_uses")
+        ci.classify_land_uses_into_dmas(gdf, land_uses_column="land_uses")
 
 
 def test_classify_land_use_handles_list_none_and_scalar_cells():

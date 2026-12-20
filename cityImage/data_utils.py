@@ -13,6 +13,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ._deprecation import module_getattr
+
 
 def _is_missing_scalar(value: Any) -> bool:
     """Whether ``value`` is a missing value: ``None``, NaN, ``pd.NA`` and ``NaT`` are one
@@ -28,7 +30,7 @@ def _is_missing_scalar(value: Any) -> bool:
         return False
 
 
-def scaling_columnDF(series: pd.Series, inverse: bool = False) -> pd.Series:
+def rescale(series: pd.Series, inverse: bool = False) -> pd.Series:
     """Scale numeric values to the unit interval.
 
     Parameters
@@ -72,3 +74,6 @@ def convert_numeric_columns(df: pd.DataFrame) -> pd.DataFrame:
             out[column] = values.astype(str).where(values.notna())
 
     return out
+
+
+__getattr__ = module_getattr(__name__)

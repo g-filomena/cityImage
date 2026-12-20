@@ -1,4 +1,4 @@
-"""Offline tests for ``derive_land_uses_raw_fromOSM`` (OSM tag -> triplet extraction)."""
+"""Offline tests for ``raw_land_uses_from_osm`` (OSM tag -> triplet extraction)."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _osm_buildings():
 
 
 def test_derive_land_uses_raw_from_osm_builds_triplets_and_defaults():
-    out = ci.derive_land_uses_raw_fromOSM(_osm_buildings(), default="residential")
+    out = ci.raw_land_uses_from_osm(_osm_buildings(), default="residential")
 
     raw = out.set_index("buildingID")["land_uses_raw"]
     assert all(isinstance(cell, list) for cell in raw)
@@ -43,8 +43,8 @@ def test_derive_land_uses_raw_from_osm_builds_triplets_and_defaults():
 
 
 def test_derive_then_classify_yields_macro_groups():
-    derived = ci.derive_land_uses_raw_fromOSM(_osm_buildings(), default="residential")
-    classified = ci.classify_land_uses_raws_into_OSMgroups(derived)
+    derived = ci.raw_land_uses_from_osm(_osm_buildings(), default="residential")
+    classified = ci.classify_raw_land_uses_into_osm_groups(derived)
 
     groups = classified.set_index("buildingID")["land_uses"]
     assert groups[1] == ["shop_food_beverages"]  # restaurant -> food/beverages macro-group
@@ -57,6 +57,6 @@ def test_derive_land_uses_raw_marks_unknown_tokens_unclassified():
         geometry=[_square(0)],
         crs=CRS,
     )
-    out = ci.derive_land_uses_raw_fromOSM(buildings, default="residential")
+    out = ci.raw_land_uses_from_osm(buildings, default="residential")
     # A token absent from the taxonomy keeps its provenance domain and is flagged UNCLASSIFIED.
     assert out["land_uses_raw"].iloc[0] == ["totally_unknown_xyz:UNCLASSIFIED:amenity"]

@@ -16,6 +16,43 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   (`district_place` may be a polygon); the text of the one used is in the layer metadata
   (`cityImage_config`). `StreetNetwork.from_file` reads lists back too.
 
+### Deprecated
+
+Every deprecated name still works in 3.3, with a `FutureWarning` that says what to use, and is
+removed in 4.0. The top level goes from 175 names to 103.
+
+- Renamed after PEP 8 (old names at the top level and in their module):
+  - `graph_fromGDF` → `graph_from_gdf`
+  - `multiGraph_fromGDF` → `multigraph_from_gdf`
+  - `dual_graph_fromGDF` → `dual_graph_from_gdf`
+  - `from_nx_to_gdf` → `gdfs_from_graph`
+  - `nodes_degree` → `node_degrees`
+  - `scaling_columnDF` → `rescale`
+  - `fix_multiparts_LineString_gdf` → `fix_multilinestrings`
+  - `gdf_multipolygon_to_polygon` → `multipolygons_to_polygons`
+  - `split_line_at_MultiPoint` → `split_line_at_points`
+  - `classify_land_uses_intoDMAs` → `classify_land_uses_into_dmas`
+  - `classify_land_uses_raws_into_OSMgroups` → `classify_raw_land_uses_into_osm_groups`
+  - `derive_land_uses_raw_fromOSM` → `raw_land_uses_from_osm`
+  - `find_unclassified_tokens_OSM_groups` → `find_unclassified_osm_tokens`
+  - `district_to_nodes_from_edges` → `districts_to_nodes_from_edges`
+  - `district_to_nodes_from_polygons` → `districts_to_nodes_from_polygons`
+- Internal, now private: `Settings`, `get_coord_angle`, `assert_all_polygons`, `downsample_coords`, `filter_distance`, `merge_gpkg_chunks_to_gdf`, `obstructions_2d`, `columnError`, `nameError`. `columnError` and `nameError` were never raised.
+- Out of the top level, public in their module (`ci.schema.NODE_ID`,
+  `ci.landuse.AMENITY_GROUPS`); `cityImage.<module>` is reached without importing it:
+  - `cityImage.landuse`: `AMENITY_GROUPS`, `BUILDING_GROUPS`, `BUILDING_USE_PREFIX`, `CRAFT_GROUPS`, `EXCLUDE_AMENITIES`, `FALSEY_OSM_TAG_VALUES`, `INDUSTRIAL_GROUPS`, `LEISURE_GROUPS`, `NULL_STRINGS`, `OFFICE_GROUPS`, `OSM_DOMAINS`, `OSM_DOMAIN_GROUPS`, `OSM_DOMAIN_VALUE_TO_GROUP`, `OSM_MACRO_GROUP_LABELS`, `PLACE_OF_WORSHIP_GROUPS`, `POW_RELIGIOUS_BUILDINGS`, `RESOLUTION_RULES`, `SHOP_GROUPS`, `TOURISM_GROUPS`, `UNCLASSIFIED`, `apply_resolution_rules`, `build_duplicate_tokens_map`, `drop_redundant_group_label`, `find_land_use_values_matching`
+  - `cityImage.schema`: `AREA`, `BASE`, `BUILDING_ID`, `EDGE_ID`, `GEOMETRY`, `HEIGHT`, `LAND_USES`, `LAND_USES_OVERLAP`, `LAND_USES_RAW`, `NODE_ID`, `OPTIONAL_BUILDINGS_COLUMNS`, `REQUIRED_BUILDINGS_COLUMNS`, `REQUIRED_EDGES_COLUMNS`, `REQUIRED_NODES_COLUMNS`, `SchemaReport`, `missing_columns`, `require_columns`, `require_geometry`, `require_land_use_lists`
+  - `cityImage.scoring`: `DEFAULT_GLOBAL_COMPONENT_WEIGHTS`, `DEFAULT_GLOBAL_INDEX_WEIGHTS`, `DEFAULT_LOCAL_COMPONENT_WEIGHTS`, `DEFAULT_LOCAL_INDEX_WEIGHTS`, `validate_score_weights`
+  - `cityImage.barriers`: `barrier_osm_feature_tags`, `park_barriers_from_osm_features`, `railway_barriers_from_osm_features`, `road_barriers_from_osm_features`, `water_barriers_from_osm_features`
+  - `cityImage.graph`: `dual_id_dict`
+  - `cityImage.network`: `reset_index_graph_gdfs`
+  - `cityImage.angles`: `AngleError`, `angle_line_geometries`
+  - `cityImage.plotting`: `kindlmann`, `lighten_color`, `normalize`, `random_colors_list`
+- `compute_global_scores` and `compute_local_scores`: use `score_buildings_global` and
+  `score_buildings_local` (`index_weights=`, `component_weights=`, `rescaling_radius=`), which
+  also validate the weights and take the 2019 weights when none are given. With the same
+  weights they score the same.
+
 ### Changed
 
 - **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON

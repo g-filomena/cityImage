@@ -14,14 +14,17 @@ through lazy loading. Direct specialist imports can use this package namespace,
 for example::
 
     from cityImage.landuse import classify_land_use
-    from cityImage.landuse.derive import derive_land_uses_raw_fromOSM
+    from cityImage.landuse.derive import raw_land_uses_from_osm
 """
 
 from __future__ import annotations
 
+from .._deprecation import module_getattr
 from .assign import *  # noqa: F403
 from .classify import *  # noqa: F403
 from .derive import *  # noqa: F403
 from .sparse import *  # noqa: F403
 from .tags import *  # noqa: F403
 from .utils import *  # noqa: F403
+
+__getattr__ = module_getattr(__name__)

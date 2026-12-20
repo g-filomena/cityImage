@@ -251,7 +251,7 @@ def test_clean_network_keeps_the_nodes_it_is_asked_to(shape):
     connected = set(nodes_out["nodeID"])
     # A protected node is kept unless it is on an island, which goes as a whole: only nodes of a
     # component larger than every other are certain to stay.
-    components = sorted(nx.connected_components(ci.graph_fromGDF(nodes, edges)), key=len)
+    components = sorted(nx.connected_components(ci.graph_from_gdf(nodes, edges)), key=len)
     if len(components) > 1 and len(components[-1]) == len(components[-2]):
         components = []
     main = components[-1] if components else set()

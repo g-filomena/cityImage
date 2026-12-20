@@ -133,7 +133,7 @@ def test_district_to_nodes_from_edges_looks_beyond_100_m():
         crs=CRS,
     )
 
-    assert regions.district_to_nodes_from_edges(nodes, edges, "p")["p"].tolist() == [3]
+    assert regions.districts_to_nodes_from_edges(nodes, edges, "p")["p"].tolist() == [3]
 
 
 def test_districts_to_edges_from_nodes_looks_nodes_up_by_node_id():
@@ -274,14 +274,14 @@ def test_dual_graph_respects_one_way_streets():
     )
 
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, CRS, oneway=True)
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     assert edges_dual[["u", "v", "oneway"]].values.tolist() == [[0, 1, 1]]
     assert not dual_graph.is_directed()
     # The undirected edge keeps the allowed direction, 0 -> 1, for the modeller to follow.
     data = dual_graph.edges[1, 0]
     assert (data["u"], data["v"], data["oneway"]) == (0, 1, 1)
-    _, edges_back = ci.from_nx_to_gdf(dual_graph, CRS)
+    _, edges_back = ci.gdfs_from_graph(dual_graph, CRS)
     assert edges_back[["u", "v", "oneway"]].values.tolist() == [[0, 1, 1]]
 
 
@@ -303,7 +303,7 @@ def test_a_two_way_pair_is_one_row_and_both_moves():
     edges["length"] = edges.geometry.length
 
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, CRS, oneway=True)
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     # Segments 0-1 are two-way: one row, both moves. Segment 2 runs one way, away from 1.
     assert sorted(edges_dual[["u", "v", "oneway"]].values.tolist()) == [[0, 1, 0], [1, 2, 1]]
@@ -367,7 +367,7 @@ def test_dual_graph_without_oneway_stays_undirected():
 
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, CRS)
 
-    assert not ci.dual_graph_fromGDF(nodes_dual, edges_dual).is_directed()
+    assert not ci.dual_graph_from_gdf(nodes_dual, edges_dual).is_directed()
     assert edges_dual["oneway"].tolist() == [0]
 
 
@@ -390,7 +390,7 @@ def test_append_edges_metrics_adds_no_rows_when_the_index_is_not_the_edge_id():
         geometry=[LineString([(0, 0), (10, 0)]), LineString([(10, 0), (20, 0)])],
         crs=CRS,
     )
-    graph = ci.graph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
 
     out = centrality.append_edges_metrics(
         edges, graph, [nx.edge_betweenness_centrality(graph)], ["Eb"]
@@ -421,7 +421,7 @@ def _crescent_beside_a_straight_road():
 def test_multigraph_keeps_parallel_streets_sharing_a_key():
     nodes, edges = _crescent_beside_a_straight_road()
 
-    multigraph = ci.multiGraph_fromGDF(nodes, edges)
+    multigraph = ci.multigraph_from_gdf(nodes, edges)
 
     assert multigraph.number_of_edges(0, 1) == 2
     assert {data["edgeID"] for data in multigraph[0][1].values()} == {7, 8}
@@ -429,7 +429,7 @@ def test_multigraph_keeps_parallel_streets_sharing_a_key():
 
 def test_edge_metrics_on_a_multigraph_give_every_street_a_value():
     nodes, edges = _crescent_beside_a_straight_road()
-    multigraph = ci.multiGraph_fromGDF(nodes, edges)
+    multigraph = ci.multigraph_from_gdf(nodes, edges)
     betweenness = nx.edge_betweenness_centrality(multigraph, weight="length", normalized=False)
 
     out = centrality.append_edges_metrics(edges, multigraph, [betweenness], ["Eb"])
@@ -442,8 +442,8 @@ def test_edge_metrics_on_a_multigraph_give_every_street_a_value():
 
 def test_edge_metrics_on_a_graph_match_the_multigraph():
     nodes, edges = _crescent_beside_a_straight_road()
-    graph = ci.graph_fromGDF(nodes, edges)
-    multigraph = ci.multiGraph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
+    multigraph = ci.multigraph_from_gdf(nodes, edges)
 
     on_graph = centrality.append_edges_metrics(
         edges, graph, [nx.edge_betweenness_centrality(graph, weight="length")], ["Eb"]
@@ -459,8 +459,8 @@ def test_edge_metrics_on_a_graph_match_the_multigraph():
 def test_node_centrality_on_a_multigraph_matches_the_graph():
     nodes, edges = _crescent_beside_a_straight_road()
 
-    on_graph = ci.calculate_centrality(ci.graph_fromGDF(nodes, edges), weight="length")
-    on_multigraph = ci.calculate_centrality(ci.multiGraph_fromGDF(nodes, edges), weight="length")
+    on_graph = ci.calculate_centrality(ci.graph_from_gdf(nodes, edges), weight="length")
+    on_multigraph = ci.calculate_centrality(ci.multigraph_from_gdf(nodes, edges), weight="length")
 
     assert on_multigraph == on_graph
 
@@ -519,7 +519,7 @@ def test_gdf_multipolygon_to_polygon_keeps_ids_when_nothing_is_split():
         {"buildingID": [101, 205]}, geometry=[box(0, 0, 1, 1), box(5, 5, 6, 6)], crs=CRS
     )
 
-    assert ci.gdf_multipolygon_to_polygon(gdf)["buildingID"].tolist() == [101, 205]
+    assert ci.multipolygons_to_polygons(gdf)["buildingID"].tolist() == [101, 205]
 
 
 def test_buildings_from_file_keeps_the_file_ids(tmp_path):
@@ -602,7 +602,7 @@ def test_a_building_without_a_height_does_not_move_the_visual_rescaling():
 
 
 def test_scaling_keeps_nan_when_the_known_values_are_equal():
-    scaled = ci.scaling_columnDF(pd.Series([4.0, np.nan, 4.0]))
+    scaled = ci.rescale(pd.Series([4.0, np.nan, 4.0]))
 
     assert scaled.tolist()[0::2] == [0.0, 0.0]
     assert math.isnan(scaled[1])

@@ -18,8 +18,9 @@ import pandas as pd
 import shapely
 from shapely.geometry import Point, Polygon, mapping
 
+from ._deprecation import module_getattr, warn_replaced
 from .buildings import known_heights
-from .data_utils import scaling_columnDF
+from .data_utils import rescale
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ def structural_score(
         The updated buildings GeoDataFrame.
     """
     buildings_gdf = buildings_gdf.copy()
-    assert_all_polygons(buildings_gdf)
+    _assert_all_polygons(buildings_gdf)
     if buildings_gdf.empty:
         buildings_gdf["road"] = pd.Series(dtype=float, index=buildings_gdf.index)
         buildings_gdf["2dvis"] = pd.Series(dtype=float, index=buildings_gdf.index)
@@ -216,7 +217,7 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest"):
 
     for column in ["max", "mean", "nr_lines"]:
         stats[column] = stats[column].fillna(stats[column].min())
-        stats[column + "_sc"] = scaling_columnDF(stats[column])
+        stats[column + "_sc"] = rescale(stats[column])
 
     if method == "longest":
         stats["3dvis"] = stats["max_sc"]
@@ -535,7 +536,7 @@ def _component_scores(buildings_gdf, indexes_weights, components_weights, suffix
         if not indexes:
             continue
         for index in indexes:
-            buildings_gdf[f"{index}_sc"] = scaling_columnDF(
+            buildings_gdf[f"{index}_sc"] = rescale(
                 buildings_gdf[index].where(rows), inverse=index in INVERSE_INDEXES
             )
         if len(COMPONENT_INDEXES[component]) == 1:
@@ -548,7 +549,7 @@ def _component_scores(buildings_gdf, indexes_weights, components_weights, suffix
         if component == "vScore":
             score = score.where(rows)
         buildings_gdf[f"{component}{suffix}"] = score
-        buildings_gdf[f"{component}{suffix}_sc"] = scaling_columnDF(score)
+        buildings_gdf[f"{component}{suffix}_sc"] = rescale(score)
         terms.append(buildings_gdf[f"{component}{suffix}_sc"] * weight)
     return _sum_of_known(terms, buildings_gdf.index)
 
@@ -581,27 +582,9 @@ def _sum_of_known_values(terms):
     return np.where(known, total, np.nan)
 
 
-def compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights):
-    """Compute component and global landmarkness scores.
-
-    Indexes and components are rescaled over the whole city (see ``_component_scores``): a
-    building without a height has no visual score and gets nothing from that component.
-
-    A score that is not known is NaN, never 0 (a 0 is a known value), and only here:
-
-    - ``height``, ``fac``, their ``_sc``, ``vScore`` and ``vScore_sc``: exactly where the
-      height is unknown;
-    - ``3dvis`` and ``3dvis_sc``: where the height is unknown, or for every building when no
-      sight line reaches any;
-    - ``cult``, ``cult_sc``, ``cScore`` and ``cScore_sc``: where the cultural value is not known
-      (see ``cultural_score``);
-    - ``gScore`` and ``gScore_sc``: exactly where every component is unknown; the sum skips an
-      unknown component, which adds nothing;
-    - ``area``, ``road``, ``2dvis``, ``neigh``, ``prag``, their ``_sc``, ``sScore`` and
-      ``pScore``: never.
-
-    A component of which nothing is known is not written (no ``vScore`` without heights).
-    """
+def _compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights):
+    """The global scores of :func:`~cityImage.score_buildings_global`, with the weights as given
+    (validated there)."""
     buildings_gdf = _with_known_heights(buildings_gdf)
 
     if not (abs(sum(global_components_weights.values()) - 1.0) < 1e-6):
@@ -609,49 +592,15 @@ def compute_global_scores(buildings_gdf, global_indexes_weights, global_componen
 
     gScore = _component_scores(buildings_gdf, global_indexes_weights, global_components_weights)
     buildings_gdf["gScore"] = gScore
-    buildings_gdf["gScore_sc"] = scaling_columnDF(gScore)
+    buildings_gdf["gScore_sc"] = rescale(gScore)
     return buildings_gdf
 
 
-def compute_local_scores(
+def _compute_local_scores(
     buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius=1500
 ):
-    """
-    The function computes landmarkness at the local level. The components' weights may be different from the ones used to calculate the
-    global score. The radius parameter indicates the extent of the area considered to rescale the landmarkness local score.
-    - local_indexes_weights: keys are index names (string), items are weights.
-    - local_components_weights: keys are component names (string), items are weights.
-
-    Parameters
-    ----------
-    buildings_gdf: Polygon GeoDataFrame
-        The input GeoDataFrame containing buildings information.
-    local_indexes_weights: dict
-        Dictionary with index names (string) as keys and weights as values.
-    local_components_weights: dict
-        Dictionary with component names (string) as keys and weights as values.
-
-    Returns
-    -------
-    buildings_gdf: Polygon GeoDataFrame
-        The updated buildings GeoDataFrame, with ``lScore`` and ``lScore_sc``. Each building's
-        indexes and components are rescaled over its neighbourhood (see ``_component_scores``).
-
-    Examples
-    --------
-    >>> # local landmarkness indexes weights, cScore and pScore have only 1 index each
-    >>> local_indexes_weights = {
-    ...     "3dvis": 0.50,
-    ...     "fac": 0.30,
-    ...     "height": 0.20,
-    ...     "area": 0.40,
-    ...     "2dvis": 0.00,
-    ...     "neigh": 0.30,
-    ...     "road": 0.30,
-    ... }
-    >>> # local landmarkness components weights
-    >>> local_components_weights = {"vScore": 0.25, "sScore": 0.35, "cScore": 0.10, "pScore": 0.30}
-    """
+    """The local scores of :func:`~cityImage.score_buildings_local`, with the weights as given
+    (validated there)."""
 
     # A copy, so the score columns are not added to the caller's frame.
     buildings_gdf = _with_known_heights(buildings_gdf)
@@ -695,7 +644,7 @@ def compute_local_scores(
             )
 
     buildings_gdf["lScore"] = scores
-    buildings_gdf["lScore_sc"] = scaling_columnDF(buildings_gdf["lScore"])
+    buildings_gdf["lScore_sc"] = rescale(buildings_gdf["lScore"])
     return buildings_gdf
 
 
@@ -705,7 +654,7 @@ _LOCAL_SCORE_BATCH = 2000
 
 
 def _scale(values, inverse=False):
-    """``scaling_columnDF`` on an array: min-max over the known values; constant values map to 0,
+    """``rescale`` on an array: min-max over the known values; constant values map to 0,
     or 1 when ``inverse``; NaN stays NaN."""
     with np.errstate(invalid="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
@@ -749,7 +698,27 @@ def _window_local_score(window, focal, columns, has_height, indexes_weights, com
     return float(_sum_of_known_values(terms))
 
 
-def assert_all_polygons(gdf: gpd.GeoDataFrame):
+def compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights):
+    """Deprecated: use :func:`~cityImage.score_buildings_global` (``index_weights=``,
+    ``component_weights=``); removed in cityImage 4.0. Scores as it does, with the weights as
+    given."""
+    warn_replaced("compute_global_scores", "score_buildings_global")
+    return _compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights)
+
+
+def compute_local_scores(
+    buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius=1500
+):
+    """Deprecated: use :func:`~cityImage.score_buildings_local` (``index_weights=``,
+    ``component_weights=``, ``rescaling_radius=``); removed in cityImage 4.0. Scores as it does,
+    with the weights as given."""
+    warn_replaced("compute_local_scores", "score_buildings_local")
+    return _compute_local_scores(
+        buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius
+    )
+
+
+def _assert_all_polygons(gdf: gpd.GeoDataFrame):
     """Raise TypeError if a GeoDataFrame contains non-Polygon geometries.
 
     Parameters
@@ -763,3 +732,6 @@ def assert_all_polygons(gdf: gpd.GeoDataFrame):
         raise TypeError(
             f"Found non-polygon geometries: {invalid.geometry.geom_type.unique().tolist()}"
         )
+
+
+__getattr__ = module_getattr(__name__)

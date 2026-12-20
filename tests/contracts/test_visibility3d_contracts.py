@@ -4,7 +4,7 @@
 observer-target pair at a time:
 
 - observers stand at node ``z`` (0 when no node has one) plus ``observer_height``; targets are the
-  roof points ``downsample_coords`` picks on the roof outline (``base + height``) of each building
+  roof points ``_downsample_coords`` picks on the roof outline (``base + height``) of each building
   at least ``min_target_height`` tall;
 - a pair at least ``min_observer_target_distance`` apart (2D) is visible unless some building with
   a height (the target included) blocks it: the line's plan crosses the building's footprint, holes
@@ -14,7 +14,7 @@ observer-target pair at a time:
 
 Independently of that rule, no point of a visible line lies inside a building's volume. The result
 is the same with one process or several, with small chunks or one, whatever the order of the rows;
-no input is modified. ``downsample_coords`` and ``filter_distance`` keep to their docstrings.
+no input is modified. ``_downsample_coords`` and ``_filter_distance`` keep to their docstrings.
 """
 
 from __future__ import annotations
@@ -112,7 +112,10 @@ def _oracle(nodes, buildings, min_distance, distance_along=10):
             continue
         outline = geometry if isinstance(geometry, Polygon) else geometry.convex_hull
         roof = LineString([(x, y, base + height) for x, y, *_ in outline.exterior.coords])
-        targets += [(building_id, point) for point in ci.downsample_coords(roof, distance_along)]
+        targets += [
+            (building_id, point)
+            for point in ci.visibility3d._downsample_coords(roof, distance_along)
+        ]
 
     z = nodes["z"] if "z" in nodes.columns else pd.Series(np.nan, index=nodes.index)
     if z.isna().all():
@@ -299,7 +302,7 @@ def rings(draw):
 
 @given(line=rings(), distance=st.floats(0.5, 200))
 def test_downsample_coords(line, distance):
-    picked = ci.downsample_coords(line, distance)
+    picked = ci.visibility3d._downsample_coords(line, distance)
     coords = list(line.coords)
     assert picked, "a line gives at least one point"
     assert all(tuple(p) in [tuple(c) for c in coords] for p in picked)
@@ -335,7 +338,7 @@ def test_filter_distance(observers, targets, minimum, maximum):
     target_frame = pd.DataFrame(
         {"buildingID": range(len(targets)), "target_geo": [Point(*t, 9.0) for t in targets]}
     )
-    out = ci.filter_distance(chunk, target_frame, minimum, maximum)
+    out = ci.visibility3d._filter_distance(chunk, target_frame, minimum, maximum)
     got = sorted(zip(out["nodeID"], out["buildingID"], strict=True))
     expected = sorted(
         (i, j)

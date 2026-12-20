@@ -1,6 +1,8 @@
 """Every public symbol of cityImage is checked by the contracts, or says why not.
 
-A symbol of ``cityImage._PUBLIC_SYMBOLS`` passes when it is:
+The public symbols are those of the top level (``cityImage._PUBLIC_SYMBOLS``) and those that left
+it for their module, where they stay public (``cityImage._deprecation.MOVED``). One passes when it
+is:
 
 - used by a contract (``ci.<name>``, imported from ``cityImage``, or named in a string, as the
   matrices of the centrality and barrier contracts do);
@@ -18,8 +20,13 @@ from __future__ import annotations
 import ast
 import inspect
 import pathlib
+from importlib import import_module
 
 import cityImage
+from cityImage._deprecation import MOVED
+
+# public name -> its module
+PUBLIC = {**cityImage._PUBLIC_SYMBOLS, **MOVED}
 
 CONTRACTS = pathlib.Path(__file__).parent
 PACKAGE = pathlib.Path(cityImage.__file__).parent
@@ -29,7 +36,7 @@ THROUGH = {
     "reach_centrality": "calculate_centrality",
     "straightness_centrality": "calculate_centrality",
     "consolidate_edges": "consolidate_nodes",
-    "district_to_nodes_from_polygons": "image_of_the_city",
+    "districts_to_nodes_from_polygons": "image_of_the_city",
     "regions_from_dual_partition": "identify_regions",
     "regions_from_primal_partition": "identify_regions_primal",
     "reset_index_graph_gdfs": "network_from_osm",
@@ -38,26 +45,19 @@ THROUGH = {
     "require_geometry": "validate_nodes_gdf",
     "require_land_use_lists": "validate_buildings_gdf",
     "SchemaReport": "validate_nodes_gdf",
-    "apply_resolution_rules": "derive_land_uses_raw_fromOSM",
-    "drop_redundant_group_label": "derive_land_uses_raw_fromOSM",
-    "assert_all_polygons": "structural_score",
+    "apply_resolution_rules": "raw_land_uses_from_osm",
+    "drop_redundant_group_label": "raw_land_uses_from_osm",
     "LandmarkScoringConfig": "image_of_the_city",
     "validate_score_weights": "score_buildings_local",
-    "merge_gpkg_chunks_to_gdf": "compute_3d_sight_lines",
-    "obstructions_2d": "compute_3d_sight_lines",
     "Plot": "plot_gdf",
     "MultiPlot": "plot_grid_gdfs_column",
 }
 
-EXEMPT = {
-    "Settings": "kept only for code that read Settings.lineA/lineB; nothing in cityImage uses it",
-    "columnError": "an exception class, no behaviour of its own",
-    "nameError": "an exception class, no behaviour of its own",
-}
+EXEMPT: dict[str, str] = {}
 
 
 def _names_used_by_contracts() -> set[str]:
-    public = set(cityImage._PUBLIC_SYMBOLS)
+    public = set(PUBLIC)
     used: set[str] = set()
     for path in CONTRACTS.glob("test_*.py"):
         if path.name == pathlib.Path(__file__).name:
@@ -73,7 +73,7 @@ def _names_used_by_contracts() -> set[str]:
 
 
 def _is_constant(name: str) -> bool:
-    obj = getattr(cityImage, name)
+    obj = getattr(import_module(f"cityImage.{PUBLIC[name]}"), name)
     return not (inspect.isfunction(obj) or inspect.isclass(obj) or callable(obj))
 
 
@@ -94,7 +94,7 @@ def test_every_public_symbol_has_a_contract_or_a_reason():
     used = _names_used_by_contracts()
     unchecked = sorted(
         name
-        for name in cityImage._PUBLIC_SYMBOLS
+        for name in PUBLIC
         if name not in used
         and not _is_constant(name)
         and name not in THROUGH
@@ -104,7 +104,7 @@ def test_every_public_symbol_has_a_contract_or_a_reason():
 
 
 def test_the_lists_name_public_symbols_only():
-    public = set(cityImage._PUBLIC_SYMBOLS)
+    public = set(PUBLIC)
     assert set(THROUGH) <= public, sorted(set(THROUGH) - public)
     assert set(EXEMPT) <= public, sorted(set(EXEMPT) - public)
     assert not set(THROUGH) & set(EXEMPT)

@@ -20,12 +20,12 @@ CRS = "EPSG:3857"
 def test_downsample_coords_spacing_and_midpoint_fallback():
     line = LineString([(0, 0), (5, 0), (10, 0), (15, 0)])
     # Spacing of 10 selects roughly every 10 units of accumulated length.
-    sampled = ci.downsample_coords(line, distance_along=10)
+    sampled = ci.visibility3d._downsample_coords(line, distance_along=10)
     assert sampled == [(10.0, 0.0)]
 
     # When nothing reaches the spacing, the coordinate nearest the midpoint is returned.
     short = LineString([(0, 0), (1, 0)])
-    fallback = ci.downsample_coords(short, distance_along=100)
+    fallback = ci.visibility3d._downsample_coords(short, distance_along=100)
     assert len(fallback) == 1
 
 
@@ -41,7 +41,7 @@ def test_filter_distance_keeps_pairs_beyond_threshold():
         crs=CRS,
     )
 
-    out = ci.filter_distance(chunk, targets, min_observer_target_distance=50)
+    out = ci.visibility3d._filter_distance(chunk, targets, min_observer_target_distance=50)
 
     # Only the 100-unit pair survives the 50-unit minimum; the 5-unit pair is dropped.
     assert len(out) == 1
@@ -64,10 +64,10 @@ def test_filter_distance_cap_matches_the_uncapped_pairs_within_it():
         crs=CRS,
     )
 
-    capped = ci.filter_distance(
+    capped = ci.visibility3d._filter_distance(
         chunk, targets, min_observer_target_distance=50, max_observer_target_distance=150
     )
-    uncapped = ci.filter_distance(chunk, targets, min_observer_target_distance=50)
+    uncapped = ci.visibility3d._filter_distance(chunk, targets, min_observer_target_distance=50)
     expected = uncapped[shapely.length(uncapped["geometry"].to_numpy()) <= 150]
 
     assert list(zip(capped["nodeID"], capped["buildingID"], strict=True)) == list(
@@ -82,7 +82,9 @@ def test_merge_gpkg_chunks_to_gdf(tmp_path):
     a.to_file(fa, driver="GPKG")
     b.to_file(fb, driver="GPKG")
 
-    merged = ci.merge_gpkg_chunks_to_gdf([str(fa), str(fb)], potential_obstructions_column="obs")
+    merged = ci.visibility3d._merge_gpkg_chunks_to_gdf(
+        [str(fa), str(fb)], potential_obstructions_column="obs"
+    )
     assert len(merged) == 3
     assert sorted(merged["v"]) == [1, 2, 3]
 

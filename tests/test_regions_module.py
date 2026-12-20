@@ -50,7 +50,7 @@ def test_polygonise_partitions_preserves_polygonising_buffer_semantics():
 def test_identify_regions_resolution_sets_the_scale_of_the_regions():
     nodes, edges = york_network()
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
-    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     def regions(resolution):
         partition = ci.identify_regions(dual, edges, weight="rad", resolution=resolution)
@@ -107,7 +107,7 @@ def test_district_gateway_semantics_remain_stable():
     edges_with_districts = edges_gdf.copy()
     edges_with_districts["district"] = [1, 1, 2, 2]
 
-    nodes_with_districts = ci.district_to_nodes_from_edges(
+    nodes_with_districts = ci.districts_to_nodes_from_edges(
         nodes_gdf.copy(),
         edges_with_districts.copy(),
         "district",
@@ -136,7 +136,7 @@ def test_district_gateway_semantics_remain_stable():
 def test_identify_regions_gives_every_edge_a_region():
     nodes_gdf, edges_gdf = minimal_network()
     nodes_dual, edges_dual = ci.dual_gdf(nodes_gdf.copy(), edges_gdf.copy(), CRS, angle="degree")
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual.copy(), edges_dual.copy())
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual.copy(), edges_dual.copy())
 
     regions = ci.identify_regions(dual_graph, edges_gdf.copy())
 
@@ -146,7 +146,7 @@ def test_identify_regions_gives_every_edge_a_region():
 
 def test_identify_regions_is_reproducible_by_default():
     nodes_gdf, edges_gdf = york_network()
-    graph = ci.graph_fromGDF(nodes_gdf.copy(), edges_gdf.copy())
+    graph = ci.graph_from_gdf(nodes_gdf.copy(), edges_gdf.copy())
 
     first = ci.identify_regions_primal(graph, nodes_gdf.copy(), weight="length")
     second = ci.identify_regions_primal(graph, nodes_gdf.copy(), weight="length")
@@ -156,7 +156,7 @@ def test_identify_regions_is_reproducible_by_default():
 
 def test_amend_nodes_membership_reassigns_small_district_and_survives_connectivity_check():
     # Regression: amend_nodes_membership must run the connectivity check (which builds a graph via
-    # _graph_from_gdfs -> graph_fromGDF) for a large-enough district and reassign a too-small one to
+    # _graph_from_gdfs -> graph_from_gdf) for a large-enough district and reassign a too-small one to
     # a neighbouring district. Uses the real York subset (non-contiguous nodeID on a plain
     # RangeIndex), which is where the .loc-by-nodeID lookups used to KeyError.
     nodes_gdf, edges_gdf = york_network()
@@ -174,7 +174,7 @@ def test_amend_nodes_membership_reassigns_small_district_and_survives_connectivi
 def _york_dual_graph():
     nodes_gdf, edges_gdf = york_network()
     nodes_dual, edges_dual = ci.dual_gdf(nodes_gdf, edges_gdf, "EPSG:2019")
-    return ci.dual_graph_fromGDF(nodes_dual, edges_dual), edges_gdf
+    return ci.dual_graph_from_gdf(nodes_dual, edges_dual), edges_gdf
 
 
 def test_identify_regions_weights_by_the_angle_the_dual_graph_carries():
@@ -197,7 +197,7 @@ def test_identify_regions_rejects_a_weight_no_edge_has(weight):
 
 def test_identify_regions_primal_rejects_a_weight_no_edge_has():
     nodes_gdf, edges_gdf = york_network()
-    graph = ci.graph_fromGDF(nodes_gdf, edges_gdf)
+    graph = ci.graph_from_gdf(nodes_gdf, edges_gdf)
 
     with pytest.raises(ValueError, match="'rad'"):
         ci.identify_regions_primal(graph, nodes_gdf, weight="rad")
@@ -235,7 +235,7 @@ def test_identify_regions_does_not_reach_across_barriers():
     nodes, edges = _city_across_a_river()
     assert edges["sep_barr"].sum() == 6
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
-    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     # at a coarse resolution the river does not stop a region...
     spanning = ci.identify_regions(dual, edges, resolution=0.05)
@@ -250,7 +250,7 @@ def test_identify_regions_does_not_reach_across_barriers():
 
 def test_identify_regions_primal_does_not_reach_across_barriers():
     nodes, edges = _city_across_a_river()
-    graph = ci.graph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
     regions = ci.identify_regions_primal(graph, nodes, resolution=0.05, barrier_field="sep_barr")
     bank = regions.geometry.x.gt(250)
     assert regions.groupby("p_topo").apply(lambda g: bank[g.index].nunique()).eq(1).all()
@@ -260,7 +260,7 @@ def test_identify_regions_primal_does_not_reach_across_barriers():
 def test_identify_regions_needs_the_barrier_column():
     nodes, edges = _city_across_a_river()
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
-    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
     with pytest.raises(KeyError, match="no 'crossing' column"):
         ci.identify_regions(dual, edges.drop(columns="sep_barr"), barrier_field="crossing")
 

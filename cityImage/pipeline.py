@@ -44,13 +44,13 @@ import shapely
 from .barriers import _park_areas, _structuring_barriers, assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
-from .data_utils import _is_missing_scalar, scaling_columnDF
-from .graph import dual_gdf, dual_graph_fromGDF, graph_fromGDF
+from .data_utils import _is_missing_scalar, rescale
+from .graph import dual_gdf, dual_graph_from_gdf, graph_from_gdf
 from .network_topology import clean_network
 from .regions import (
     INVALID_DISTRICT,
     amend_nodes_membership,
-    district_to_nodes_from_polygons,
+    districts_to_nodes_from_polygons,
     find_gateways,
     identify_regions,
     polygonise_partitions,
@@ -407,7 +407,7 @@ def image_of_the_city(
     # only when an element asks for it: they are the slowest steps.
     nodes = nodes.copy()
     if "nodes" in requested:
-        graph = graph_fromGDF(nodes, edges)
+        graph = graph_from_gdf(nodes, edges)
         nodes["Bc"] = nodes["nodeID"].map(
             calculate_centrality(graph, "betweenness", weight="length")
         )
@@ -421,7 +421,7 @@ def image_of_the_city(
     dual_graph = None
     if "paths" in requested or districts_on_paths:
         nodes_dual, edges_dual = dual_gdf(nodes, edges, crs)
-        dual_graph = dual_graph_fromGDF(nodes_dual, edges_dual)
+        dual_graph = dual_graph_from_gdf(nodes_dual, edges_dual)
     edges = edges.copy()
     if "paths" in requested:
         edges["Ab"] = edges["edgeID"].map(
@@ -555,7 +555,7 @@ def _rank(gdf: gpd.GeoDataFrame, score: str, bins: tuple[float, ...]) -> gpd.Geo
     the ranges go down, and 0 for a score below the lowest (or NaN).
     """
     gdf = gdf.copy()
-    gdf[f"{score}_sc"] = scaling_columnDF(gdf[score])
+    gdf[f"{score}_sc"] = rescale(gdf[score])
     gdf["lynch_class"] = lynch_classes(gdf[f"{score}_sc"], bins)
     return gdf
 
@@ -651,7 +651,7 @@ def _district_network(
         return edges, dual_graph
     edges = edges[~left_out]
     nodes_dual, edges_dual = dual_gdf(nodes, edges, crs)
-    return edges, dual_graph_fromGDF(nodes_dual, edges_dual)
+    return edges, dual_graph_from_gdf(nodes_dual, edges_dual)
 
 
 def _districts(
@@ -714,7 +714,7 @@ def _districts(
     if open_spaces is not None:
         polygons = polygons.assign(geometry=polygons.geometry.difference(open_spaces.union_all()))
         polygons = polygons[~polygons.geometry.is_empty]
-    assigned = district_to_nodes_from_polygons(nodes, polygons, column)
+    assigned = districts_to_nodes_from_polygons(nodes, polygons, column)
     if barriers is not None:
         assigned = _keep_nodes_on_their_side(assigned, polygons, column, barriers)
     try:

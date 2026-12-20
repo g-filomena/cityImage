@@ -15,6 +15,7 @@ import pandas as pd
 from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point
 from shapely.ops import linemerge, split
 
+from ._deprecation import module_getattr
 from .angles import _round_coord
 
 
@@ -94,7 +95,7 @@ def center_line(line_geometries: list[LineString]) -> LineString:
     return LineString(center_line_coords)
 
 
-def split_line_at_MultiPoint(
+def split_line_at_points(
     line_geometry: LineString,
     intersections: MultiPoint | list[Point],
     z: float | None = 0.0,
@@ -164,7 +165,7 @@ def split_line_at_MultiPoint(
     return lines_list
 
 
-def fix_multiparts_LineString_gdf(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+def fix_multilinestrings(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Merge or explode MultiLineString geometries into LineString rows."""
     gdf = gdf.copy()
 
@@ -192,7 +193,7 @@ def fix_multiparts_LineString_gdf(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
 
 
-def gdf_multipolygon_to_polygon(
+def multipolygons_to_polygons(
     gdf: gpd.GeoDataFrame,
     columnID: str = "buildingID",
 ) -> gpd.GeoDataFrame:
@@ -222,3 +223,6 @@ def gdf_multipolygon_to_polygon(
 
     out["area"] = out.geometry.area
     return out
+
+
+__getattr__ = module_getattr(__name__)

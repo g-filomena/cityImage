@@ -19,7 +19,7 @@ import pandas as pd
 from shapely.geometry import LineString, Point
 
 from .angles import _round_coord as _coord_key
-from .geometry import fix_multiparts_LineString_gdf
+from .geometry import fix_multilinestrings
 
 # OSM road types from the most important to the least; a type not listed comes after them all.
 _HIGHWAY_ORDER = (
@@ -194,7 +194,7 @@ def network_from_lines(
         raise ValueError(f"other_columns contains missing columns: {missing_other}")
 
     edges = edges[["geometry", "key", *new_columns, *other_columns]].copy()
-    edges = fix_multiparts_LineString_gdf(edges)
+    edges = fix_multilinestrings(edges)
     edges = edges.reset_index(drop=True)
     edges["edgeID"] = edges.index.to_numpy(dtype="int64")
 

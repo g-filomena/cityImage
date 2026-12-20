@@ -18,34 +18,34 @@ def test_angle_semantics_for_turns_and_straight_continuation():
     right_turn = LineString([(10, 0), (10, 10)])
     straight = LineString([(10, 0), (20, 0)])
 
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, right_turn, degree=True, calculation_type="vectors"
     ) == pytest.approx(90.0)
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, right_turn, degree=True, calculation_type="deflection"
     ) == pytest.approx(90.0)
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, right_turn, degree=True, calculation_type="angular_change"
     ) == pytest.approx(90.0)
 
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, straight, degree=True, calculation_type="vectors"
     ) == pytest.approx(180.0)
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, straight, degree=True, calculation_type="deflection"
     ) == pytest.approx(0.0)
-    assert ci.angle_line_geometries(
+    assert ci.angles.angle_line_geometries(
         first, straight, degree=True, calculation_type="angular_change"
     ) == pytest.approx(0.0)
 
-    assert ci.get_coord_angle((0, 0), 10, 90) == pytest.approx((10.0, 0.0))
-    assert ci.get_coord_angle((0, 0), 10, 0) == pytest.approx((0.0, 10.0))
+    assert ci.angles._get_coord_angle((0, 0), 10, 90) == pytest.approx((10.0, 0.0))
+    assert ci.angles._get_coord_angle((0, 0), 10, 0) == pytest.approx((0.0, 10.0))
 
 
 def test_dual_graph_semantics_preserve_edge_ids_and_deflection_angles():
     nodes_gdf, edges_gdf = minimal_network()
 
-    graph = ci.graph_fromGDF(nodes_gdf.copy(), edges_gdf.copy())
+    graph = ci.graph_from_gdf(nodes_gdf.copy(), edges_gdf.copy())
     assert sorted(graph.nodes()) == [1, 2, 3, 4]
     assert sorted(graph.edges()) == [(1, 2), (1, 4), (2, 3), (3, 4)]
     assert {node: graph.degree[node] for node in graph.nodes()} == {1: 2, 2: 2, 3: 2, 4: 2}
@@ -66,7 +66,7 @@ def test_dual_graph_semantics_preserve_edge_ids_and_deflection_angles():
         [90.0, 90.0, 90.0, 90.0]
     )
 
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual.copy(), edges_dual.copy())
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual.copy(), edges_dual.copy())
     assert sorted(dual_graph.nodes()) == [101, 102, 103, 104]
     assert sorted(dual_graph.edges()) == [(101, 102), (101, 104), (102, 103), (103, 104)]
     assert {node: dual_graph.nodes[node]["edgeID"] for node in dual_graph.nodes()} == {
@@ -90,7 +90,7 @@ def test_district_and_gateway_semantics_are_preserved():
     edges_with_districts = edges_gdf.copy()
     edges_with_districts["district"] = [1, 1, 2, 2]
 
-    nodes_with_districts = ci.district_to_nodes_from_edges(
+    nodes_with_districts = ci.districts_to_nodes_from_edges(
         nodes_gdf.copy(),
         edges_with_districts.copy(),
         "district",

@@ -11,9 +11,9 @@ import cityImage as ci
 from cityImage.buildings import select_buildings_by_study_area
 from cityImage.geometry import (
     center_line,
-    fix_multiparts_LineString_gdf,
-    gdf_multipolygon_to_polygon,
-    split_line_at_MultiPoint,
+    fix_multilinestrings,
+    multipolygons_to_polygons,
+    split_line_at_points,
 )
 from cityImage.schema import (
     SchemaError,
@@ -62,11 +62,11 @@ def test_center_line_requires_two_lines():
 
 def test_split_line_at_multipoint_with_and_without_z():
     line = LineString([(0, 0), (10, 0)])
-    parts_3d = split_line_at_MultiPoint(line, [Point(5, 0)], z=0.0)
+    parts_3d = split_line_at_points(line, [Point(5, 0)], z=0.0)
     assert len(parts_3d) == 2
     assert all(len(coord) == 3 for coord in parts_3d[0].coords)  # z added
 
-    parts_2d = split_line_at_MultiPoint(line, [Point(5, 0)], z=None)
+    parts_2d = split_line_at_points(line, [Point(5, 0)], z=None)
     assert all(len(coord) == 2 for coord in parts_2d[0].coords)  # kept 2D
 
 
@@ -75,7 +75,7 @@ def test_fix_multiparts_linestring_gdf_merges_and_explodes():
     disjoint = MultiLineString([[(0, 5), (1, 5)], [(5, 5), (6, 5)]])  # -> explodes
     gdf = gpd.GeoDataFrame({"edgeID": [1, 2]}, geometry=[mergeable, disjoint], crs=CRS)
 
-    out = fix_multiparts_LineString_gdf(gdf)
+    out = fix_multilinestrings(gdf)
 
     assert set(out.geometry.type.unique()) == {"LineString"}
     assert len(out) >= 3  # disjoint part exploded into two lines
@@ -88,7 +88,7 @@ def test_gdf_multipolygon_to_polygon_converts_and_explodes():
     )
     gdf = gpd.GeoDataFrame({"buildingID": [1, 2]}, geometry=[single, multi], crs=CRS)
 
-    out = gdf_multipolygon_to_polygon(gdf)
+    out = multipolygons_to_polygons(gdf)
 
     assert set(out.geometry.type.unique()) == {"Polygon"}
     assert (out["area"] > 0).all()
@@ -132,13 +132,13 @@ def test_select_buildings_edge_cases():
 
 
 def test_validate_score_weights_accepts_valid_and_rejects_invalid():
-    assert ci.validate_score_weights({"a": 0.5, "b": 0.5}) == {"a": 0.5, "b": 0.5}
+    assert ci.scoring.validate_score_weights({"a": 0.5, "b": 0.5}) == {"a": 0.5, "b": 0.5}
     with pytest.raises(ValueError, match="must not be empty"):
-        ci.validate_score_weights({})
+        ci.scoring.validate_score_weights({})
     with pytest.raises(ValueError, match="non-negative"):
-        ci.validate_score_weights({"a": -0.1}, expected_sum=None)
+        ci.scoring.validate_score_weights({"a": -0.1}, expected_sum=None)
     with pytest.raises(ValueError, match="must sum to"):
-        ci.validate_score_weights({"a": 0.2, "b": 0.2})
+        ci.scoring.validate_score_weights({"a": 0.2, "b": 0.2})
 
 
 def test_score_building_components_requires_edges_for_structural():

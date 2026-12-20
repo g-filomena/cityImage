@@ -1,11 +1,11 @@
 """Contracts of the graph conversions and of the dual graph, over the catalogue.
 
-- ``graph_fromGDF``: one node per ``nodeID``, one edge per pair of joined nodes, the shortest of
-  parallel streets; ``multiGraph_fromGDF``: one edge per street; ``nodes_degree`` agrees with it.
+- ``graph_from_gdf``: one node per ``nodeID``, one edge per pair of joined nodes, the shortest of
+  parallel streets; ``multigraph_from_gdf``: one edge per street; ``node_degrees`` agrees with it.
 - ``dual_gdf``: one dual node per street, at its centroid, one dual edge per pair of streets
   sharing a junction (each pair once), lengths the mean of the two, angles in [0, 180] degrees
   and the same in radians; with ``oneway`` only the moves one-way streets allow.
-- ``dual_graph_fromGDF`` and ``from_nx_to_gdf`` keep every node and edge.
+- ``dual_graph_from_gdf`` and ``gdfs_from_graph`` keep every node and edge.
 - After ``clean_network``, the dual graph meets GeoMason's needs: no two dual nodes on one point,
   every dual edge from one dual node's point to the other's.
 - None of them modifies its input or depends on its index, IDs or row order.
@@ -42,7 +42,7 @@ def _edge_geometries(graph):
 def test_graph_fromGDF(shape, layout):
     nodes, edges = cat.network_in(shape, layout)
     copies = inv.snapshot(nodes, edges)
-    graph = ci.graph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
     inv.assert_unchanged([nodes, edges], copies)
     assert set(graph.nodes) == set(nodes["nodeID"])
     assert graph.number_of_edges() == len(_pairs(edges))
@@ -62,31 +62,31 @@ def _pairs_mask(edges, u, v):
 def test_multiGraph_fromGDF(shape, layout):
     nodes, edges = cat.network_in(shape, layout)
     copies = inv.snapshot(nodes, edges)
-    graph = ci.multiGraph_fromGDF(nodes, edges)
+    graph = ci.multigraph_from_gdf(nodes, edges)
     inv.assert_unchanged([nodes, edges], copies)
     assert set(graph.nodes) == set(nodes["nodeID"])
     assert graph.number_of_edges() == len(edges), "a street was lost or added"
     assert sorted(d["edgeID"] for _, _, d in graph.edges(data=True)) == sorted(edges["edgeID"])
-    degree = ci.nodes_degree(edges)
+    degree = ci.node_degrees(edges)
     assert {n: d for n, d in graph.degree() if d} == degree
 
 
 @pytest.mark.parametrize("shape", SHAPES)
 def test_graphs_do_not_depend_on_the_layout(shape):
     reference = cat.network_in(shape, "id_index")
-    simple = _edge_geometries(ci.graph_fromGDF(*reference))
-    multi = _edge_geometries(ci.multiGraph_fromGDF(*reference))
+    simple = _edge_geometries(ci.graph_from_gdf(*reference))
+    multi = _edge_geometries(ci.multigraph_from_gdf(*reference))
     for layout in LAYOUTS[1:]:
         nodes, edges = cat.network_in(shape, layout)
-        assert _edge_geometries(ci.graph_fromGDF(nodes, edges)) == simple, layout
-        assert _edge_geometries(ci.multiGraph_fromGDF(nodes, edges)) == multi, layout
+        assert _edge_geometries(ci.graph_from_gdf(nodes, edges)) == simple, layout
+        assert _edge_geometries(ci.multigraph_from_gdf(nodes, edges)) == multi, layout
 
 
 @pytest.mark.parametrize("shape", SHAPES)
 def test_from_nx_to_gdf_round_trip(shape):
     nodes, edges = cat.network_in(shape, "range_index")
-    graph = ci.multiGraph_fromGDF(nodes, edges)
-    nodes_back, edges_back = ci.from_nx_to_gdf(graph, cat.CRS)
+    graph = ci.multigraph_from_gdf(nodes, edges)
+    nodes_back, edges_back = ci.gdfs_from_graph(graph, cat.CRS)
     assert sorted(nodes_back["nodeID"]) == sorted(nodes["nodeID"])
     assert sorted(edges_back["edgeID"]) == sorted(edges["edgeID"])
     assert nodes_back.crs == cat.CRS and edges_back.crs == cat.CRS
@@ -100,9 +100,9 @@ def test_from_nx_to_gdf_round_trip(shape):
 
 def test_graphs_of_an_empty_network():
     nodes, edges = cat.empty_network()
-    assert ci.graph_fromGDF(nodes, edges).number_of_nodes() == 0
-    assert ci.multiGraph_fromGDF(nodes, edges).number_of_nodes() == 0
-    assert ci.nodes_degree(edges) == {}
+    assert ci.graph_from_gdf(nodes, edges).number_of_nodes() == 0
+    assert ci.multigraph_from_gdf(nodes, edges).number_of_nodes() == 0
+    assert ci.node_degrees(edges) == {}
 
 
 # --- the dual graph -------------------------------------------------------------------------
@@ -169,7 +169,7 @@ def test_dual_gdf(shape, layout, oneway):
     for u, v, line in zip(edges_dual["u"], edges_dual["v"], edges_dual.geometry, strict=True):
         assert line.coords[0] == centroid[u].coords[0] and line.coords[-1] == centroid[v].coords[0]
 
-    graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
     assert set(graph.nodes) == set(edges["edgeID"])
     assert graph.number_of_edges() == len(edges_dual)
 

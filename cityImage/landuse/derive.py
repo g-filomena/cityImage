@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .._deprecation import module_getattr
 from ..data_utils import _is_missing_scalar
 from .tags import (
     EXCLUDE_AMENITIES,
@@ -99,7 +100,7 @@ def drop_redundant_group_label(triplets: list[str]) -> list[str]:
     return out
 
 
-def derive_land_uses_raw_fromOSM(buildings_gdf, default: str = "residential"):
+def raw_land_uses_from_osm(buildings_gdf, default: str = "residential"):
     """Derive raw cityImage land-use candidates from OSM-style tag columns.
 
     Parameters
@@ -349,3 +350,6 @@ def apply_resolution_rules(triplets: list[str]) -> list[str]:
             out.append(t)
 
     return out
+
+
+__getattr__ = module_getattr(__name__)

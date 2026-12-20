@@ -46,7 +46,7 @@ import pandas as pd
 from shapely.geometry import Point, box
 
 import cityImage as ci
-from cityImage.landuse.derive import derive_land_uses_raw_fromOSM
+from cityImage.landuse.derive import raw_land_uses_from_osm
 
 CRS = "EPSG:26986"  # NAD83 / Massachusetts Mainland, metres
 CITY_HALL = (-71.0580, 42.3603)  # lon, lat
@@ -178,8 +178,8 @@ def osm_land_uses(circle_wgs, buildings: gpd.GeoDataFrame, record: dict) -> pd.S
 
     pois = ci.features_from_osm(circle_wgs, POI_TAGS, download_method="polygon", crs=CRS)
     pois = pois[pois.geometry.geom_type == "Point"].copy()
-    pois = derive_land_uses_raw_fromOSM(pois, default="")
-    pois = ci.classify_land_uses_raws_into_OSMgroups(pois)
+    pois = raw_land_uses_from_osm(pois, default="")
+    pois = ci.classify_raw_land_uses_into_osm_groups(pois)
     pois = pois[pois["land_uses"].str.len() > 0]
     from_points = ci.land_use_from_other_gdf(
         buildings,

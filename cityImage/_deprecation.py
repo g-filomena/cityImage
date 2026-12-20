@@ -1,0 +1,210 @@
+"""Names deprecated in 3.3 and removed in 4.0: one table, read by the package's and the
+submodules' ``__getattr__``.
+
+- ``RENAMED``: a public name that has a new one (PEP 8). The old name works, at the top level and
+  in its module, with a ``FutureWarning``.
+- ``PRIVATE``: a public name of something internal, now private (``_name``). The old name works,
+  at the top level and in its module, with a ``FutureWarning`` that says why it goes.
+- ``REPLACED``: a function that another one replaces, with other arguments. It stays, in its
+  module and at the top level, and warns when called (``warn_replaced``).
+- ``MOVED``: a name that leaves the top level and stays public in its module
+  (``cityImage.landuse.AMENITY_GROUPS``). Only the top-level name warns.
+
+Every entry is checked by ``tests/contracts/test_deprecations.py``: the old name warns and gives
+the very object of the new one.
+"""
+
+from __future__ import annotations
+
+import sys
+import warnings
+from collections.abc import Callable
+from importlib import import_module
+from typing import Any
+
+REMOVED_IN = "4.0"
+
+# old name -> (module, new name); the module is the one that defines the object
+RENAMED: dict[str, tuple[str, str]] = {
+    "graph_fromGDF": ("graph", "graph_from_gdf"),
+    "multiGraph_fromGDF": ("graph", "multigraph_from_gdf"),
+    "dual_graph_fromGDF": ("graph", "dual_graph_from_gdf"),
+    "from_nx_to_gdf": ("graph", "gdfs_from_graph"),
+    "nodes_degree": ("graph", "node_degrees"),
+    "scaling_columnDF": ("data_utils", "rescale"),
+    "fix_multiparts_LineString_gdf": ("geometry", "fix_multilinestrings"),
+    "gdf_multipolygon_to_polygon": ("geometry", "multipolygons_to_polygons"),
+    "split_line_at_MultiPoint": ("geometry", "split_line_at_points"),
+    "classify_land_uses_intoDMAs": ("landuse.classify", "classify_land_uses_into_dmas"),
+    "classify_land_uses_raws_into_OSMgroups": (
+        "landuse.classify",
+        "classify_raw_land_uses_into_osm_groups",
+    ),
+    "derive_land_uses_raw_fromOSM": ("landuse.derive", "raw_land_uses_from_osm"),
+    "find_unclassified_tokens_OSM_groups": ("landuse.classify", "find_unclassified_osm_tokens"),
+    "district_to_nodes_from_edges": ("regions", "districts_to_nodes_from_edges"),
+    "district_to_nodes_from_polygons": ("regions", "districts_to_nodes_from_polygons"),
+}
+
+_INTERNAL = "it is internal to cityImage"
+_UNUSED = "nothing in cityImage raises it"
+
+# old name -> (module, private name, why it goes)
+PRIVATE: dict[str, tuple[str, str, str]] = {
+    "Settings": ("angles", "_Settings", _INTERNAL),
+    "get_coord_angle": ("angles", "_get_coord_angle", _INTERNAL),
+    "assert_all_polygons": ("landmarks", "_assert_all_polygons", _INTERNAL),
+    "downsample_coords": ("visibility3d", "_downsample_coords", _INTERNAL),
+    "filter_distance": ("visibility3d", "_filter_distance", _INTERNAL),
+    "merge_gpkg_chunks_to_gdf": ("visibility3d", "_merge_gpkg_chunks_to_gdf", _INTERNAL),
+    "obstructions_2d": ("visibility3d", "_obstructions_2d", _INTERNAL),
+    "columnError": ("centrality", "_ColumnError", _UNUSED),
+    "nameError": ("centrality", "_NameError", _UNUSED),
+}
+
+# old function -> (its module, the public function that replaces it)
+REPLACED: dict[str, tuple[str, str]] = {
+    "compute_global_scores": ("landmarks", "score_buildings_global"),
+    "compute_local_scores": ("landmarks", "score_buildings_local"),
+}
+
+_MOVED_BY_MODULE: dict[str, tuple[str, ...]] = {
+    "landuse": (
+        "AMENITY_GROUPS",
+        "BUILDING_GROUPS",
+        "BUILDING_USE_PREFIX",
+        "CRAFT_GROUPS",
+        "EXCLUDE_AMENITIES",
+        "FALSEY_OSM_TAG_VALUES",
+        "INDUSTRIAL_GROUPS",
+        "LEISURE_GROUPS",
+        "NULL_STRINGS",
+        "OFFICE_GROUPS",
+        "OSM_DOMAINS",
+        "OSM_DOMAIN_GROUPS",
+        "OSM_DOMAIN_VALUE_TO_GROUP",
+        "OSM_MACRO_GROUP_LABELS",
+        "PLACE_OF_WORSHIP_GROUPS",
+        "POW_RELIGIOUS_BUILDINGS",
+        "RESOLUTION_RULES",
+        "SHOP_GROUPS",
+        "TOURISM_GROUPS",
+        "UNCLASSIFIED",
+        "apply_resolution_rules",
+        "build_duplicate_tokens_map",
+        "drop_redundant_group_label",
+        "find_land_use_values_matching",
+    ),
+    "schema": (
+        "AREA",
+        "BASE",
+        "BUILDING_ID",
+        "EDGE_ID",
+        "GEOMETRY",
+        "HEIGHT",
+        "LAND_USES",
+        "LAND_USES_OVERLAP",
+        "LAND_USES_RAW",
+        "NODE_ID",
+        "OPTIONAL_BUILDINGS_COLUMNS",
+        "REQUIRED_BUILDINGS_COLUMNS",
+        "REQUIRED_EDGES_COLUMNS",
+        "REQUIRED_NODES_COLUMNS",
+        "SchemaReport",
+        "missing_columns",
+        "require_columns",
+        "require_geometry",
+        "require_land_use_lists",
+    ),
+    "scoring": (
+        "DEFAULT_GLOBAL_COMPONENT_WEIGHTS",
+        "DEFAULT_GLOBAL_INDEX_WEIGHTS",
+        "DEFAULT_LOCAL_COMPONENT_WEIGHTS",
+        "DEFAULT_LOCAL_INDEX_WEIGHTS",
+        "validate_score_weights",
+    ),
+    "barriers": (
+        "barrier_osm_feature_tags",
+        "park_barriers_from_osm_features",
+        "railway_barriers_from_osm_features",
+        "road_barriers_from_osm_features",
+        "water_barriers_from_osm_features",
+    ),
+    "graph": ("dual_id_dict",),
+    "network": ("reset_index_graph_gdfs",),
+    "angles": ("AngleError", "angle_line_geometries"),
+    "plotting": ("kindlmann", "lighten_color", "normalize", "random_colors_list"),
+}
+
+# name -> the module it stays public in
+MOVED: dict[str, str] = {
+    name: module for module, names in _MOVED_BY_MODULE.items() for name in names
+}
+
+# modules that re-export another module's names, and so answer for their old names too
+_REEXPORTED_BY = {"landuse.classify": "landuse", "landuse.derive": "landuse"}
+
+
+def _warn(old: str, advice: str, stacklevel: int) -> None:
+    """Warn at the caller's line: ``stacklevel`` frames above this one."""
+    warnings.warn(
+        f"{old} is deprecated and will be removed in cityImage {REMOVED_IN}; {advice}",
+        FutureWarning,
+        stacklevel=stacklevel,
+    )
+
+
+def _entries() -> dict[str, tuple[str, str, str]]:
+    """Every deprecated name: old -> (module, name now, advice for the warning)."""
+    entries = {old: (module, new, f"use {{where}}.{new}") for old, (module, new) in RENAMED.items()}
+    entries.update({old: (module, new, why) for old, (module, new, why) in PRIVATE.items()})
+    return entries
+
+
+def warn_replaced(old: str, new: str) -> None:
+    """The warning of a ``REPLACED`` function, from within it, at its caller's line."""
+    # caller -> the deprecated function -> warn_replaced -> _warn
+    _warn(f"cityImage.{old}", f"use cityImage.{new}", stacklevel=4)
+
+
+def top_level(name: str) -> Any:
+    """The object a deprecated top-level name stands for, with its warning; AttributeError when
+    ``name`` is not deprecated."""
+    if name in REPLACED:  # it warns when called
+        return getattr(import_module(f"cityImage.{REPLACED[name][0]}"), name)
+    if name in MOVED:
+        module = MOVED[name]
+        # caller -> cityImage.__getattr__ -> top_level -> _warn
+        _warn(
+            f"cityImage.{name}",
+            f"use cityImage.{module}.{name}, where it stays",
+            stacklevel=4,
+        )
+        return getattr(import_module(f"cityImage.{module}"), name)
+    entries = _entries()
+    if name in entries:
+        module, new, advice = entries[name]
+        # caller -> cityImage.__getattr__ -> top_level -> _warn
+        _warn(f"cityImage.{name}", advice.format(where="cityImage"), stacklevel=4)
+        return getattr(import_module(f"cityImage.{module}"), new)
+    raise AttributeError(f"module 'cityImage' has no attribute {name!r}")
+
+
+def module_getattr(module_name: str) -> Callable[[str], Any]:
+    """A module-level ``__getattr__`` for ``cityImage.<module>``: its deprecated names, each
+    with its warning."""
+    short = module_name.removeprefix("cityImage.")
+    own = {
+        old: (new, advice)
+        for old, (module, new, advice) in _entries().items()
+        if module == short or _REEXPORTED_BY.get(module) == short
+    }
+
+    def __getattr__(name: str) -> Any:
+        if name in own:
+            new, advice = own[name]
+            _warn(f"{module_name}.{name}", advice.format(where=module_name), stacklevel=3)
+            return getattr(sys.modules[module_name], new)
+        raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
+
+    return __getattr__

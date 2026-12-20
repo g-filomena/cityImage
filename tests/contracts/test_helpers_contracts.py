@@ -6,7 +6,7 @@
 - ``classify_land_use``: a value takes the class of the category listing it (in any case and
   spacing), others are kept; a list cell gives its classes once each, in order; a missing or empty
   cell is missing (None or NaN). The input is not modified.
-- OSM land-use triplets ``"<token>:<group>:<domain>"``: ``find_unclassified_tokens_OSM_groups``
+- OSM land-use triplets ``"<token>:<group>:<domain>"``: ``find_unclassified_osm_tokens``
   finds the UNCLASSIFIED ones; ``apply_manual_triplet_overrides`` changes their group where the
   token has an override, and nothing else; ``find_land_use_values_matching`` finds the labels
   matching a pattern; ``build_duplicate_tokens_map`` the values listed in several groups.
@@ -76,7 +76,7 @@ def test_weight_nodes(nodes, services, radius, layout):
 def test_dual_id_dict():
     graph = nx.Graph()
     graph.add_nodes_from([(0, {"edgeID": 17}), (1, {"edgeID": 4}), (2, {"edgeID": 9})])
-    assert ci.dual_id_dict({0: 0.5, 2: 1.0}, graph, "edgeID") == {17: 0.5, 9: 1.0}
+    assert ci.graph.dual_id_dict({0: 0.5, 2: 1.0}, graph, "edgeID") == {17: 0.5, 9: 1.0}
 
 
 # --- classify_land_use ----------------------------------------------------------------------
@@ -133,7 +133,7 @@ def test_classify_land_use_needs_one_class_per_category():
 
 # --- OSM land-use triplets ------------------------------------------------------------------
 
-GROUPS = sorted({group for groups in ci.OSM_DOMAIN_GROUPS.values() for group in groups})
+GROUPS = sorted({group for groups in ci.landuse.OSM_DOMAIN_GROUPS.values() for group in groups})
 triplets = st.one_of(
     st.builds(
         lambda token, group, domain: f"{token}:{group}:{domain}",
@@ -159,9 +159,9 @@ def test_unclassified_tokens_and_their_overrides(column):
     every = [t for cell in column for t in _triplets_of(cell)]
     unclassified = [t for t in every if t.count(":") == 2 and t.split(":")[1] == UNCLASSIFIED]
 
-    counts = ci.find_unclassified_tokens_OSM_groups(frame, mode="triplet")
+    counts = ci.find_unclassified_osm_tokens(frame, mode="triplet")
     assert dict(counts) == dict(Counter(unclassified))
-    tokens = ci.find_unclassified_tokens_OSM_groups(frame, return_counts=False)
+    tokens = ci.find_unclassified_osm_tokens(frame, return_counts=False)
     assert tokens == sorted({t.split(":")[0] for t in unclassified})
 
     overrides = {"bakery": GROUPS[0], "chapel": GROUPS[-1]}
@@ -205,17 +205,19 @@ def test_find_land_use_values_matching(column, ignore_case):
     ]
     rx = re.compile("^shop", re.IGNORECASE if ignore_case else 0)
     matched = [v for v in labels if rx.search(v)]
-    counts = ci.find_land_use_values_matching(frame, pattern="^shop", ignore_case=ignore_case)
+    counts = ci.landuse.find_land_use_values_matching(
+        frame, pattern="^shop", ignore_case=ignore_case
+    )
     assert dict(counts) == dict(Counter(matched))
-    assert ci.find_land_use_values_matching(
+    assert ci.landuse.find_land_use_values_matching(
         frame, pattern="^shop", ignore_case=ignore_case, return_counts=False
     ) == sorted(set(matched))
 
 
 def test_build_duplicate_tokens_map():
-    duplicates = ci.build_duplicate_tokens_map()
+    duplicates = ci.landuse.build_duplicate_tokens_map()
     places = {}
-    for domain, groups in ci.OSM_DOMAIN_GROUPS.items():
+    for domain, groups in ci.landuse.OSM_DOMAIN_GROUPS.items():
         for group, values in groups.items():
             for value in values:
                 if value:
@@ -234,9 +236,9 @@ def test_build_duplicate_tokens_map():
     width2=st.floats(-100, 100),
 )
 def test_normalize(n, a, width1, b, width2):
-    got = ci.normalize(n, (a, a + width1), (b, b + width2))
+    got = ci.plotting.normalize(n, (a, a + width1), (b, b + width2))
     assert got == pytest.approx(b + width2 * (n - a) / width1, rel=1e-9, abs=1e-9)
-    assert ci.normalize(a, (a, a + width1), (b, b + width2)) == pytest.approx(b)
+    assert ci.plotting.normalize(a, (a, a + width1), (b, b + width2)) == pytest.approx(b)
 
 
 @given(
@@ -244,12 +246,12 @@ def test_normalize(n, a, width1, b, width2):
     amount=st.floats(0, 1),
 )
 def test_lighten_color(rgb, amount):
-    lighter = ci.lighten_color(rgb, amount)
+    lighter = ci.plotting.lighten_color(rgb, amount)
     hue, light, saturation = colorsys.rgb_to_hls(*rgb)
     new_hue, new_light, _ = colorsys.rgb_to_hls(*lighter)
     assert new_light >= light - 1e-9
     assert all(0 - 1e-9 <= c <= 1 + 1e-9 for c in lighter)
-    assert ci.lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
+    assert ci.plotting.lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
     if saturation > 1e-6 and 1e-6 < new_light < 1 - 1e-6:
         turn = abs(new_hue - hue) % 1.0  # a hue is an angle: 0 and 1 are the same hue
         assert min(turn, 1.0 - turn) <= 1e-6
@@ -270,7 +272,7 @@ def test_rand_cmap(nlabels, type_color):
 @pytest.mark.parametrize("hsv", [False, True])
 @pytest.mark.parametrize("nlabels", [0, 1, 5])
 def test_random_colors_list(nlabels, hsv):
-    colors = ci.random_colors_list(nlabels, vmin=0.3, vmax=0.6, hsv=hsv)
+    colors = ci.plotting.random_colors_list(nlabels, vmin=0.3, vmax=0.6, hsv=hsv)
     assert len(colors) == nlabels
     for color in colors:
         assert len(color) == 3 and all(0 <= c <= 1 for c in color)
@@ -279,7 +281,7 @@ def test_random_colors_list(nlabels, hsv):
 
 
 def test_kindlmann_runs_from_black_to_white():
-    cmap = ci.kindlmann()
+    cmap = ci.plotting.kindlmann()
     assert cmap(0.0)[:3] == pytest.approx((0, 0, 0)) and cmap(1.0)[:3] == pytest.approx((1, 1, 1))
 
 

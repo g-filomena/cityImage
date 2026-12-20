@@ -19,7 +19,7 @@ def test_graph_from_gdf_preserves_node_and_edge_attributes_without_mutating_inpu
     edges["list_edge_attr"] = [["a"], ["b"], ["c"], ["d"]]
     original_node_index = nodes.index.copy()
 
-    graph = ci.graph_fromGDF(nodes, edges)
+    graph = ci.graph_from_gdf(nodes, edges)
 
     assert sorted(graph.nodes()) == [1, 2, 3, 4]
     assert sorted(graph.edges()) == [(1, 2), (1, 4), (2, 3), (3, 4)]
@@ -40,7 +40,7 @@ def test_graph_from_gdf_keeps_the_shortest_of_parallel_edges():
     detour["geometry"] = [LineString([start, middle, end])]
 
     for frames in ([edges, detour], [detour, edges]):  # whichever comes first
-        graph = ci.graph_fromGDF(nodes, pd.concat(frames))
+        graph = ci.graph_from_gdf(nodes, pd.concat(frames))
         assert graph[1][2]["edgeID"] == 101
 
 
@@ -50,7 +50,7 @@ def test_multigraph_from_gdf_preserves_parallel_edge_keys_when_present():
     edges["edgeID"] = [1, 2]
     edges["key"] = [0, 1]
 
-    graph = ci.multiGraph_fromGDF(nodes, edges)
+    graph = ci.multigraph_from_gdf(nodes, edges)
 
     assert isinstance(graph, nx.MultiGraph)
     assert graph.number_of_edges(1, 2) == 2
@@ -61,7 +61,7 @@ def test_dual_gdf_and_dual_graph_preserve_imageability_semantics():
     nodes, edges = minimal_network()
 
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, CRS, angle="degree")
-    dual_graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual_graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     assert nodes_dual.sort_values("edgeID")["edgeID"].tolist() == [101, 102, 103, 104]
     assert edges_dual.sort_values(["u", "v"])[["u", "v"]].to_records(index=False).tolist() == [
@@ -79,10 +79,10 @@ def test_dual_gdf_and_dual_graph_preserve_imageability_semantics():
 def test_nodes_degree_and_dual_id_dict_helpers_remain_available():
     nodes, edges = minimal_network()
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, CRS)
-    graph = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
-    assert ci.nodes_degree(edges) == {1: 2, 2: 2, 3: 2, 4: 2}
-    assert ci.dual_id_dict({101: 7, 102: 8}, graph, "edgeID") == {101: 7, 102: 8}
+    assert ci.node_degrees(edges) == {1: 2, 2: 2, 3: 2, 4: 2}
+    assert ci.graph.dual_id_dict({101: 7, 102: 8}, graph, "edgeID") == {101: 7, 102: 8}
 
 
 def test_from_nx_to_gdf_is_only_a_geometry_bearing_graph_adapter():
@@ -91,7 +91,7 @@ def test_from_nx_to_gdf_is_only_a_geometry_bearing_graph_adapter():
     graph.add_node(2, geometry=Point(1, 0))
     graph.add_edge(1, 2, edgeID=10, geometry=LineString([(0, 0), (1, 0)]))
 
-    nodes, edges = ci.from_nx_to_gdf(graph, CRS)
+    nodes, edges = ci.gdfs_from_graph(graph, CRS)
 
     assert nodes.sort_values("nodeID")["nodeID"].tolist() == [1, 2]
     assert edges["edgeID"].tolist() == [10]
@@ -114,7 +114,7 @@ def test_graph_edges_keep_their_u_and_v():
         crs="EPSG:3857",
     )
 
-    for graph in (ci.graph_fromGDF(nodes, edges), ci.multiGraph_fromGDF(nodes, edges)):
+    for graph in (ci.graph_from_gdf(nodes, edges), ci.multigraph_from_gdf(nodes, edges)):
         data = next(iter(graph.edges(data=True)))[2]
         assert (data["u"], data["v"], data["oneway"]) == (7, 5, True)
 

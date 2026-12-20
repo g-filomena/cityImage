@@ -100,13 +100,13 @@ def test_validate_reports_and_raises():
     nodes, edges = cat.network_in("grid", "id_index")
     report = ci.validate_edges_gdf(edges.drop(columns=["u"]))
     assert not report.ok and report.missing_columns == ("u",)
-    assert ci.missing_columns(nodes, ["nodeID", "z", "w"]) == ("w",)
+    assert ci.schema.missing_columns(nodes, ["nodeID", "z", "w"]) == ("w",)
     broken = nodes.copy()
     broken.loc[broken.index[0], "geometry"] = Point()
     with pytest.raises(ci.SchemaError):
         ci.validate_nodes_gdf(broken)
     with pytest.raises(ci.SchemaError):
-        ci.require_columns(nodes, ["nodeID", "w"])
+        ci.schema.require_columns(nodes, ["nodeID", "w"])
     with pytest.raises(TypeError):
         ci.standardize_nodes_gdf(pd.DataFrame(nodes.drop(columns="geometry")))
 

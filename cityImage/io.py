@@ -17,7 +17,7 @@ from .buildings import (
     known_bases,
     select_buildings_by_study_area,
 )
-from .geometry import gdf_multipolygon_to_polygon
+from .geometry import multipolygons_to_polygons
 from .network import network_from_lines
 from .schema import LAND_USES_RAW
 
@@ -130,7 +130,7 @@ def buildings_from_file(
         buildings = buildings.reset_index(drop=True)
         buildings["buildingID"] = buildings.index.astype(int)
 
-    buildings = gdf_multipolygon_to_polygon(buildings, columnID="buildingID")
+    buildings = multipolygons_to_polygons(buildings, columnID="buildingID")
     buildings = standardize_buildings_gdf(
         buildings,
         building_id_column="buildingID",

@@ -60,7 +60,7 @@ class _FakeLandmarkModule:
         out["prag"] = 0.0
         return out
 
-    def compute_global_scores(
+    def _compute_global_scores(
         self,
         buildings_gdf,
         global_indexes_weights,
@@ -71,7 +71,7 @@ class _FakeLandmarkModule:
         out["gScore"] = 0.0
         return out
 
-    def compute_local_scores(
+    def _compute_local_scores(
         self,
         buildings_gdf,
         local_indexes_weights,

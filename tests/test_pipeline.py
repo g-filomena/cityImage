@@ -80,7 +80,7 @@ def test_streets_crossing_the_river_are_marked(york_image):
 def test_paths_are_angular_betweenness_of_the_dual_graph(york_image):
     paths, nodes = york_image.paths, york_image.nodes
     nodes_dual, edges_dual = ci.dual_gdf(nodes, paths, paths.crs)
-    dual = ci.dual_graph_fromGDF(nodes_dual, edges_dual)
+    dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
     # igraph, as calculate_centrality: unlike networkx it counts as tied two routes whose angle
     # sums differ only by float rounding, so the two disagree where such ties occur.
     expected = ci.calculate_centrality(dual, "betweenness", weight="rad")
@@ -91,7 +91,7 @@ def test_paths_are_angular_betweenness_of_the_dual_graph(york_image):
 
 def test_nodes_are_betweenness_of_the_primal_graph(york_image):
     nodes = york_image.nodes
-    graph = ci.graph_fromGDF(nodes, york_image.paths)
+    graph = ci.graph_from_gdf(nodes, york_image.paths)
     expected = nx.betweenness_centrality(graph, weight="length", normalized=False)
     got = nodes.set_index("nodeID")["Bc"]
     for node_id, value in expected.items():

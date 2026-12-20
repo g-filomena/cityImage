@@ -98,7 +98,8 @@ def classify_sparse_land_uses(
     """Classify sparse/non-OSM land-use attributes attached to buildings.
 
     The output column is always a list[str] column so it can feed directly into
-    `pragmatic_score`.
+    `pragmatic_score`; an empty cell gets ``[default_land_use]``. For one label per building
+    (a scalar, None for an empty cell), use :func:`classify_land_use`.
     """
     if source_column not in buildings_gdf.columns:
         raise ValueError(f"GeoDataFrame must contain '{source_column}'")
@@ -161,8 +162,13 @@ def attach_sparse_land_uses(
 ) -> gpd.GeoDataFrame:
     """Spatially attach sparse/non-OSM land-use labels to buildings.
 
-    For polygon land-use layers, overlap weights are based on intersection area.
-    For point/line layers, weights are based on intersecting feature counts.
+    For polygon land-use layers, overlap weights are based on intersection area (a piece of at
+    most ``min_overlap_area`` square CRS units is left out). For point/line layers, weights are
+    based on intersecting feature counts. Labels are raw values, classified with ``mapping``; a
+    building with none gets ``[default_land_use]``.
+
+    For labels already classified, weighed by the share of the building each polygon covers
+    (one under ``min_overlap_threshold`` left out), use :func:`land_use_from_other_gdf`.
     """
     if source_column not in land_uses_gdf.columns:
         raise ValueError(f"land_uses_gdf must contain '{source_column}'")

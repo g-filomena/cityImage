@@ -8,10 +8,10 @@
 - ``center_line``: of a line and itself, that line; of a line and a shifted copy, the line shifted
   half way; the same whatever the copies' vertex counts and directions; its ends are the means of
   the ends; 3D only when every line is.
-- ``split_line_at_MultiPoint``: one piece more than the distinct points inside the line, the
+- ``split_line_at_points``: one piece more than the distinct points inside the line, the
   pieces in order along it, end to end, none of zero length, their lengths adding up to the line's.
-- ``fix_multiparts_LineString_gdf``: only LineStrings left, every row's length and attributes kept.
-- ``gdf_multipolygon_to_polygon``: only Polygons left, the area kept, IDs kept unless a row was
+- ``fix_multilinestrings``: only LineStrings left, every row's length and attributes kept.
+- ``multipolygons_to_polygons``: only Polygons left, the area kept, IDs kept unless a row was
   split (then unique).
 - None modifies its input.
 """
@@ -94,8 +94,8 @@ def _shared_end(a, b):
 @given(lines=joined_lines(), mode=st.sampled_from(MODES))
 def test_angle_range_and_units(lines, mode):
     a, b = lines
-    radians = ci.angle_line_geometries(a, b, degree=False, calculation_type=mode)
-    degrees = ci.angle_line_geometries(a, b, degree=True, calculation_type=mode)
+    radians = ci.angles.angle_line_geometries(a, b, degree=False, calculation_type=mode)
+    degrees = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type=mode)
     assert 0.0 <= radians <= math.pi
     assert 0.0 <= degrees <= 180.0
     assert math.isclose(math.degrees(radians), degrees, abs_tol=1e-9)
@@ -106,11 +106,11 @@ def test_angle_range_and_units(lines, mode):
 )
 def test_angle_is_symmetric_and_does_not_depend_on_direction(lines, mode, flip_a, flip_b):
     a, b = lines
-    reference = ci.angle_line_geometries(a, b, degree=True, calculation_type=mode)
+    reference = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type=mode)
     a2 = _reversed(a) if flip_a else a
     b2 = _reversed(b) if flip_b else b
     assert math.isclose(
-        ci.angle_line_geometries(b2, a2, degree=True, calculation_type=mode),
+        ci.angles.angle_line_geometries(b2, a2, degree=True, calculation_type=mode),
         reference,
         abs_tol=1e-7,
     )
@@ -125,7 +125,7 @@ def test_angle_is_symmetric_and_does_not_depend_on_direction(lines, mode, flip_a
 )
 def test_angle_does_not_change_with_a_rotation_or_a_shift(lines, mode, rotation, dx, dy):
     a, b = lines
-    reference = ci.angle_line_geometries(a, b, degree=True, calculation_type=mode)
+    reference = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type=mode)
     origin = Point(_shared_end(a, b))
     # moved as one, so the shared end stays exactly shared
     both = affinity.translate(
@@ -133,7 +133,7 @@ def test_angle_does_not_change_with_a_rotation_or_a_shift(lines, mode, rotation,
     )
     a2, b2 = both.geoms
     assume(_shared_end_exact(a2, b2))
-    moved = ci.angle_line_geometries(a2, b2, degree=True, calculation_type=mode)
+    moved = ci.angles.angle_line_geometries(a2, b2, degree=True, calculation_type=mode)
     assert math.isclose(moved, reference, abs_tol=1e-6)
 
 
@@ -144,9 +144,9 @@ def _shared_end_exact(a, b):
 @given(lines=joined_lines(max_points=2))
 def test_angle_modes_agree_on_straight_segments(lines):
     a, b = lines
-    vectors = ci.angle_line_geometries(a, b, degree=True, calculation_type="vectors")
-    deflection = ci.angle_line_geometries(a, b, degree=True, calculation_type="deflection")
-    change = ci.angle_line_geometries(a, b, degree=True, calculation_type="angular_change")
+    vectors = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type="vectors")
+    deflection = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type="deflection")
+    change = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type="angular_change")
     assert math.isclose(vectors + deflection, 180.0, abs_tol=1e-7)
     assert math.isclose(change, deflection, abs_tol=1e-7)
 
@@ -156,24 +156,26 @@ def test_angular_change_looks_at_the_segments_at_the_shared_end(lines):
     a, b = lines
     shared = _shared_end(a, b)
     local = [_first_segment_from(a, shared), _first_segment_from(b, shared)]
-    expected = 180.0 - ci.angle_line_geometries(*local, degree=True, calculation_type="vectors")
-    got = ci.angle_line_geometries(a, b, degree=True, calculation_type="angular_change")
+    expected = 180.0 - ci.angles.angle_line_geometries(
+        *local, degree=True, calculation_type="vectors"
+    )
+    got = ci.angles.angle_line_geometries(a, b, degree=True, calculation_type="angular_change")
     assert math.isclose(got, expected, abs_tol=1e-7)
 
 
 @given(a=polylines(z=False), b=polylines(z=False), mode=st.sampled_from(MODES))
 def test_angle_of_lines_without_a_shared_end_raises(a, b, mode):
     assume(not ({a.coords[0], a.coords[-1]} & {b.coords[0], b.coords[-1]}))
-    with pytest.raises(ci.AngleError):
-        ci.angle_line_geometries(a, b, calculation_type=mode)
+    with pytest.raises(ci.angles.AngleError):
+        ci.angles.angle_line_geometries(a, b, calculation_type=mode)
 
 
 def test_angle_refuses_other_input():
     a, b = LineString([(0, 0), (1, 0)]), LineString([(1, 0), (1, 1)])
     with pytest.raises(TypeError):
-        ci.angle_line_geometries(Point(0, 0), b)
+        ci.angles.angle_line_geometries(Point(0, 0), b)
     with pytest.raises(ValueError):
-        ci.angle_line_geometries(a, b, calculation_type="bearing")
+        ci.angles.angle_line_geometries(a, b, calculation_type="bearing")
 
 
 @given(
@@ -183,7 +185,7 @@ def test_angle_refuses_other_input():
     angle=st.floats(-720, 720),
 )
 def test_get_coord_angle_is_at_the_distance_and_bearing(x, y, distance, angle):
-    px, py = ci.get_coord_angle((x, y), distance, angle)
+    px, py = ci.angles._get_coord_angle((x, y), distance, angle)
     assert math.isclose(math.dist((x, y), (px, py)), distance, abs_tol=1e-6)
     if distance > 1:
         bearing = math.degrees(math.atan2(px - x, py - y)) % 360  # from the y-axis, clockwise
@@ -221,7 +223,7 @@ def test_center_line_of_a_shifted_copy_is_half_way(line, dx, dy, flip):
 @given(line=polylines(), cuts=st.lists(st.floats(0.05, 0.95), min_size=1, max_size=4))
 def test_center_line_does_not_depend_on_the_vertex_count(line, cuts):
     """A copy with extra vertices on its own segments is the same line."""
-    denser = ci.split_line_at_MultiPoint(
+    denser = ci.split_line_at_points(
         line, [line.interpolate(f, normalized=True) for f in cuts], z=None
     )
     denser = LineString([c for k, piece in enumerate(denser) for c in piece.coords[k > 0 :]])
@@ -259,7 +261,7 @@ def test_center_line_is_2d_unless_every_line_is_3d_and_needs_two_lines():
         ci.center_line([flat])
 
 
-# --- split_line_at_MultiPoint ---------------------------------------------------------------
+# --- split_line_at_points ---------------------------------------------------------------
 
 
 @given(
@@ -273,7 +275,7 @@ def test_split_line_at_points(line, fractions, at_vertices):
     else:
         points = [line.interpolate(f, normalized=True) for f in fractions]
         points += points[:1]  # a point given twice
-    pieces = ci.split_line_at_MultiPoint(line, points, z=None)
+    pieces = ci.split_line_at_points(line, points, z=None)
     assert all(isinstance(p, LineString) for p in pieces)
     assert all(p.length > 0 for p in pieces), "a piece of zero length"
     assert sum(p.length for p in pieces) == pytest.approx(line.length, rel=1e-9)
@@ -290,9 +292,9 @@ def test_split_line_at_points(line, fractions, at_vertices):
 @given(line=polylines(z=True), fraction=st.floats(0.1, 0.9))
 def test_split_line_z_argument(line, fraction):
     point = line.interpolate(fraction, normalized=True)
-    kept = ci.split_line_at_MultiPoint(line, [point], z=None)
+    kept = ci.split_line_at_points(line, [point], z=None)
     assert all(p.has_z == line.has_z for p in kept)
-    flat = ci.split_line_at_MultiPoint(line, [point], z=7.0)
+    flat = ci.split_line_at_points(line, [point], z=7.0)
     assert all(c[2] == 7.0 for p in flat for c in p.coords)
 
 
@@ -315,7 +317,7 @@ def _multipart_lines():
 def test_fix_multiparts_linestring_gdf():
     gdf = _multipart_lines()
     copies = inv.snapshot(gdf)
-    out = ci.fix_multiparts_LineString_gdf(gdf)
+    out = ci.fix_multilinestrings(gdf)
     inv.assert_unchanged([gdf], copies)
     assert out.crs == gdf.crs
     assert (out.geometry.geom_type == "LineString").all()
@@ -329,7 +331,7 @@ def test_fix_multiparts_linestring_gdf():
 
 def test_fix_multiparts_linestring_gdf_without_multiparts_keeps_the_frame():
     _, edges = cat.network_in("grid", "sparse_ids")
-    out = ci.fix_multiparts_LineString_gdf(edges)
+    out = ci.fix_multilinestrings(edges)
     assert out.index.equals(edges.index) and out.geometry.equals(edges.geometry)
     assert out is not edges
 
@@ -353,7 +355,7 @@ def test_gdf_multipolygon_to_polygon(split):
     if not split:
         gdf = gdf.drop(index=2)
     copies = inv.snapshot(gdf)
-    out = ci.gdf_multipolygon_to_polygon(gdf)
+    out = ci.multipolygons_to_polygons(gdf)
     inv.assert_unchanged([gdf], copies)
     assert (out.geometry.geom_type == "Polygon").all()
     assert out.geometry.area.sum() == pytest.approx(gdf.geometry.area.sum())
