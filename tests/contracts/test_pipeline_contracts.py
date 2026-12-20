@@ -188,6 +188,31 @@ def test_to_file_writes_every_column(image, tmp_path):
         )
 
 
+def test_from_file_gives_back_what_to_file_wrote(image, tmp_path):
+    uses = [["retail", None], [], ["a, b", float("nan")], ("office",), {"religious"}]
+    landmarks = image.landmarks.copy()
+    landmarks["land_uses"] = [uses[k % len(uses)] for k in range(len(landmarks))]
+    landmarks["levels"] = [[np.int64(k), None, 2.5] for k in range(len(landmarks))]
+    img = ci.CityImage(
+        paths=image.paths,
+        nodes=image.nodes,
+        edges=image.edges,
+        districts=image.districts,
+        landmarks=landmarks,
+        config=image.config,
+        metadata=image.metadata,
+    )
+    path = str(tmp_path / "image.gpkg")
+    img.to_file(path)
+    back = ci.CityImage.from_file(path)
+    for name, layer in img.layers().items():
+        inv.assert_same_after_geopackage(layer, getattr(back, name), name=name)
+    assert list(back.paths.index) == list(back.paths["edgeID"])
+    assert list(back.nodes.index) == list(back.nodes["nodeID"])
+    assert back.metadata == image.metadata
+    assert back.config is None
+
+
 def test_to_file_of_points_and_polygons(tmp_path):
     img = ci.CityImage(
         paths=None,

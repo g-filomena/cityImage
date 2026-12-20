@@ -139,16 +139,17 @@ def test_check_finds_a_network_changed_in_place():
 
 @pytest.mark.parametrize("shape", SHAPES)
 def test_comes_back_the_same_from_a_geopackage(shape, tmp_path):
-    network = ci.StreetNetwork(*cat.network_in(shape, "sparse_ids"))
+    nodes, edges = cat.network_in(shape, "sparse_ids")
+    lists = [[], [3, None], [1, 2]]
+    edges = edges.assign(a_rivers=[lists[k % 3] for k in range(len(edges))])
+    network = ci.StreetNetwork(nodes, edges)
     path = str(tmp_path / "network.gpkg")
     network.to_file(path)
     back = ci.StreetNetwork.from_file(path)
     assert inv.network_signature(*back) == inv.network_signature(*network)
-    for frame, again in zip(network, back, strict=True):
+    for frame, again, name in zip(network, back, ("nodes", "edges"), strict=True):
         assert list(frame.index) == list(again.index)
-        for column in ("nodeID", "edgeID", "u", "v"):
-            if column in frame.columns:
-                assert list(frame[column]) == list(again[column])
+        inv.assert_same_after_geopackage(frame, again, name=name)
 
 
 def test_made_from_lines():

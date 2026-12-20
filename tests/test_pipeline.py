@@ -142,8 +142,8 @@ def test_to_file_writes_one_layer_per_element(york_image, tmp_path):
     york_image.to_file(str(path))
     layers = {name for name, _ in pyogrio.list_layers(path)}
     assert layers == {"paths", "nodes", "edges", "districts", "landmarks"}
-    landmarks = gpd.read_file(path, layer="landmarks")
-    assert landmarks["land_uses"].iloc[0] in {"residential", "retail"}
+    landmarks = ci.CityImage.from_file(str(path)).landmarks
+    assert landmarks["land_uses"].iloc[0] in (["residential"], ["retail"])
 
 
 def test_plot_draws_one_figure(york_image):

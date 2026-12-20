@@ -8,8 +8,21 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Added
+
+- `CityImage.from_file`: the image written by `CityImage.to_file`, each element from its layer
+  (`None` where the file has none), lists back as lists, `paths` and `nodes` indexed by ID, and
+  its `metadata`. Its `config` is `None`: a configuration cannot always be stored whole
+  (`district_place` may be a polygon); the text of the one used is in the layer metadata
+  (`cityImage_config`). `StreetNetwork.from_file` reads lists back too.
+
 ### Changed
 
+- **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON
+  (`["retail", null]`, `[0.6, 0.4]`); it was comma-separated text, which could not tell `[]` from
+  `[None]`, turned numbers into text and split an item holding a comma. Files written before
+  read back as text. `CityImage.to_file` also stores `metadata` (as JSON) and the configuration
+  (as text) in each layer's metadata.
 - `StreetNetwork.is_clean` stops at the first step that would change the network: on the docs'
   Boston network, unclean, 0.8 s instead of 2.1 s; a clean network still takes one pass of the
   steps. `clean_problems` reports the removal of elevators (`highway="elevator"`), which

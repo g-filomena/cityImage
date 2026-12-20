@@ -156,6 +156,7 @@ img.landmarks   # buildings, with their global landmark score (gScore) and lynch
 img.plot()                 # one map of the five elements (extra: plot)
 img.explore()              # interactive web map, one layer per element (extra: interactive)
 img.to_file("boston.gpkg")  # one GeoPackage layer per element
+img = ci.CityImage.from_file("boston.gpkg")  # and back, lists and metadata included
 ```
 
 Every layer keeps all its features with their scores. As in Filomena, Verstegen & Manley

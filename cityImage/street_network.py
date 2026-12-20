@@ -91,10 +91,13 @@ class StreetNetwork:
     def from_file(
         cls, path: str, *, nodes_layer: str = "nodes", edges_layer: str = "edges"
     ) -> StreetNetwork:
-        """The network written by :meth:`to_file`, or any two layers in cityImage's schema."""
+        """The network written by :meth:`to_file`, or any two layers in cityImage's schema. A
+        column of lists that :meth:`to_file` wrote comes back as lists."""
+        from .pipeline import _from_gpkg
+
         return cls(
-            gpd.read_file(path, layer=nodes_layer),
-            gpd.read_file(path, layer=edges_layer),
+            _from_gpkg(gpd.read_file(path, layer=nodes_layer)),
+            _from_gpkg(gpd.read_file(path, layer=edges_layer)),
         )
 
     def to_file(self, path: str, *, nodes_layer: str = "nodes", edges_layer: str = "edges") -> None:

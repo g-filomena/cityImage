@@ -105,6 +105,7 @@ One call downloads a place from OpenStreetMap and returns the five elements:
    img.plot()                 # one map of the five elements (extra: plot)
    img.explore()              # interactive web map (extra: interactive)
    img.to_file("boston.gpkg")  # one GeoPackage layer per element
+   img = ci.CityImage.from_file("boston.gpkg")  # and back, lists and metadata included
 
 As in Filomena, Verstegen & Manley (2019), the scores of nodes, paths and
 landmarks are rescaled to 0–1 and ranked in Lynch's ranges (0.125, 0.25, 0.5,

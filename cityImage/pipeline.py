@@ -27,6 +27,7 @@ only the strongest elements. Districts and edges are not ranked.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import warnings
@@ -54,12 +55,21 @@ from .regions import (
     identify_regions,
     polygonise_partitions,
 )
-from .schema import validate_buildings_gdf, validate_edges_gdf, validate_nodes_gdf
+from .schema import (
+    EDGE_ID,
+    NODE_ID,
+    validate_buildings_gdf,
+    validate_edges_gdf,
+    validate_nodes_gdf,
+)
 from .scoring import LandmarkScoringConfig, score_cityimage_buildings
 
 logger = logging.getLogger(__name__)
 
 ELEMENTS = ("paths", "nodes", "edges", "districts", "landmarks")
+# keys of the layer metadata CityImage.to_file stores
+_METADATA_KEY = "cityImage_metadata"
+_CONFIG_KEY = "cityImage_config"
 # Lynch's ranges, the share of interviewees mentioning an element (12.5-25%, 25-50%, 50-75%, over
 # 75%), applied to the rescaled scores as in Filomena, Verstegen & Manley (2019).
 LYNCH_BINS = (0.125, 0.25, 0.5, 0.75)
@@ -219,7 +229,7 @@ class CityImage:
     edges: gpd.GeoDataFrame | None
     districts: gpd.GeoDataFrame | None
     landmarks: gpd.GeoDataFrame | None
-    config: CityImageConfig
+    config: CityImageConfig | None
     metadata: dict[str, Any]
 
     def layers(self) -> dict[str, gpd.GeoDataFrame]:
@@ -234,12 +244,49 @@ class CityImage:
         """Write every computed element to a GeoPackage, one layer each (``paths``, ...).
 
         Every column is written. List-like values (e.g. a building's land uses) are written as
-        comma-separated text. A column whose name a GeoPackage would take for another (one
+        JSON lists (``["retail", null]``), which :meth:`from_file` reads back as lists. A column whose name a GeoPackage would take for another (one
         differing only in case, as OSM's ``fixme`` and ``FIXME``, or ``fid``) is written with a
         suffix, ``_2``, ``_3`` ..., and a warning is logged.
+
+        ``metadata`` is stored with every layer, as JSON, and read back by :meth:`from_file`;
+        the configuration is stored as text, for the reader, and not read back.
         """
+        stored = {
+            _METADATA_KEY: json.dumps(self.metadata, default=str, ensure_ascii=False),
+            _CONFIG_KEY: repr(self.config),
+        }
         for name, layer in self.layers().items():
-            _gpkg_ready(layer).to_file(path, layer=name, driver="GPKG")
+            _gpkg_ready(layer).to_file(
+                path, layer=name, driver="GPKG", engine="pyogrio", layer_metadata=stored
+            )
+
+    @classmethod
+    def from_file(cls, path: str) -> CityImage:
+        """The image written by :meth:`to_file`: each element from its layer (``None`` where the
+        file has none), with its lists back as lists and ``paths`` and ``nodes`` indexed by ID,
+        and the ``metadata`` stored with it (empty when there is none). ``config`` is ``None``:
+        a configuration cannot always be stored whole (``district_place`` may be a polygon), and
+        the text of the one used is in the file's layer metadata, under ``cityImage_config``.
+        """
+        import pyogrio
+
+        present = set(gpd.list_layers(path)["name"])
+        layers: dict[str, gpd.GeoDataFrame | None] = {}
+        metadata: dict[str, Any] = {}
+        for name in ELEMENTS:
+            if name not in present:
+                layers[name] = None
+                continue
+            layer = _from_gpkg(gpd.read_file(path, layer=name))
+            index = {"paths": EDGE_ID, "nodes": NODE_ID}.get(name)
+            if index in layer.columns:
+                layer = layer.set_index(index, drop=False)
+                layer.index.name = None
+            layers[name] = layer
+            stored = pyogrio.read_info(path, layer=name).get("layer_metadata") or {}
+            if not metadata and _METADATA_KEY in stored:
+                metadata = json.loads(stored[_METADATA_KEY])
+        return cls(**layers, config=None, metadata=metadata)
 
     def plot(self, **kwargs: Any) -> Any:
         """Map the five elements on one figure; needs the ``plot`` extra.
@@ -853,8 +900,9 @@ def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     - Column names become text, and a name a GeoPackage would take for another (names differ
       only in case there, as OSM's ``fixme`` and ``FIXME``; ``fid`` is its feature ID) gets a
       suffix, ``_2``, ``_3`` ...; each renaming is logged.
-    - List-like values become comma-separated text (a missing item an empty place), dicts their
-      text; durations and integers beyond 64 bits, which it has no type for, become text.
+    - List-like values become JSON lists (a missing item ``null``), which :func:`_from_gpkg`
+      reads back; dicts their text; durations and integers beyond 64 bits, which it has no type
+      for, become text.
     """
     out = gdf.copy()
     geometry = out.geometry.name
@@ -894,12 +942,16 @@ def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return out
 
 
+_LIST_LIKE = (list, tuple, set, np.ndarray)
+
+
 def _gpkg_value(value: Any) -> Any:
-    """A value of an object column as a GeoPackage can store it. A list-like becomes its items
-    joined by ", ", a missing item (None, NaN) an empty place, so that lists read back with their
-    items where they were (``land_uses`` and ``land_uses_overlap`` go by position)."""
-    if isinstance(value, (list, tuple, set, np.ndarray)):
-        return ", ".join("" if _is_missing_scalar(item) else str(item) for item in value)
+    """A value of an object column as a GeoPackage can store it. A list-like becomes a JSON list
+    (``["retail", null]``): a missing item (None, NaN, ...) is ``null`` in its place, so that
+    lists read back with their items where they were (``land_uses`` and ``land_uses_overlap`` go
+    by position), numbers stay numbers and an item may hold a comma."""
+    if isinstance(value, _LIST_LIKE):
+        return json.dumps(_json_item(value), ensure_ascii=False)
     if isinstance(value, dict):
         return str(value)
     if isinstance(value, pd.Timedelta):
@@ -908,3 +960,46 @@ def _gpkg_value(value: Any) -> Any:
     if is_integer and not np.iinfo("int64").min <= int(value) <= np.iinfo("int64").max:
         return str(value)
     return value
+
+
+def _json_item(item: Any) -> Any:
+    """An item of a list as JSON holds it: a missing value is None (``null``), a number or a
+    bool its Python self, a list-like a list (a set in a fixed order), anything else its text."""
+    if isinstance(item, _LIST_LIKE):
+        items = sorted(item, key=str) if isinstance(item, set) else list(item)
+        return [_json_item(x) for x in items]
+    if _is_missing_scalar(item):
+        return None
+    if isinstance(item, (bool, np.bool_)):
+        return bool(item)
+    if isinstance(item, (int, np.integer)):
+        return int(item)
+    if isinstance(item, (float, np.floating)):
+        return float(item)
+    return item if isinstance(item, str) else str(item)
+
+
+def _from_gpkg(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """A layer read from a GeoPackage written by :func:`_gpkg_ready`, with its lists back: a text
+    column whose every value is a JSON list becomes a column of lists (``null`` items None, a
+    missing cell None). Other columns are left as read."""
+    geometry = gdf.geometry.name
+    for column in gdf.columns:
+        dtype = gdf[column].dtype
+        if column == geometry or not (
+            pd.api.types.is_object_dtype(dtype) or pd.api.types.is_string_dtype(dtype)
+        ):
+            continue
+        values = gdf[column].tolist()
+        texts = [value for value in values if not _is_missing_scalar(value)]
+        if not texts or not all(
+            isinstance(text, str) and text.startswith("[") and text.endswith("]") for text in texts
+        ):
+            continue
+        try:
+            lists = [None if _is_missing_scalar(value) else json.loads(value) for value in values]
+        except ValueError:
+            continue
+        if all(item is None or isinstance(item, list) for item in lists):
+            gdf[column] = pd.Series(lists, index=gdf.index, dtype=object)
+    return gdf

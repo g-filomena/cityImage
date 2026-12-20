@@ -174,3 +174,46 @@ def geometry_union_length(edges) -> float:
 
 def roundtrip_wkb(geom):
     return wkb.loads(wkb.dumps(geom))
+
+
+def _plain(value):
+    """A value as compared after a GeoPackage round trip: a list-like a list of plain items (a
+    set sorted by text), a missing value None, a number or bool its Python self."""
+    if isinstance(value, (list, tuple, set, np.ndarray)):
+        items = sorted(value, key=str) if isinstance(value, set) else list(value)
+        return [_plain(item) for item in items]
+    if value is None or value is pd.NA or (not isinstance(value, str) and pd.isna(value)):
+        return None
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value)
+    return value
+
+
+def assert_same_after_geopackage(frame, again, *, name=""):
+    """``again``, read back from a GeoPackage, has ``frame``'s rows and columns, its geometries,
+    and its values: lists as lists, item by item, a missing item where it was; numbers, bools and
+    text as they were, a column of mixed types as text. Values a GeoPackage has no type for
+    (durations, dicts) are only present."""
+    assert len(again) == len(frame), f"{name}: rows lost"
+    assert [str(c) for c in frame.columns if c != frame.geometry.name] == [
+        c for c in again.columns if c != again.geometry.name
+    ], f"{name}: columns differ"
+    assert list(frame.geometry.to_wkb()) == list(again.geometry.to_wkb()), f"{name}: geometry"
+    for column in frame.columns:
+        if column == frame.geometry.name:
+            continue
+        values = frame[column]
+        if pd.api.types.is_timedelta64_dtype(values):
+            continue
+        if values.dtype == object and any(isinstance(v, dict) for v in values):
+            continue
+        mine = [_plain(v) for v in values]
+        theirs = [_plain(v) for v in again[str(column)]]
+        kinds = {type(v) for v in mine if v is not None and not isinstance(v, list)}
+        if len(kinds) > 1:  # one type to a column: mixed values are written as text
+            mine = [v if v is None else str(v) for v in mine]
+        assert mine == theirs, f"{name}: column {column!r} differs"
