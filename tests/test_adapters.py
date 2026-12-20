@@ -10,13 +10,13 @@ def test_standardize_osmnx_like_nodes_edges():
         {"value": [1, 2]},
         geometry=[Point(0, 0), Point(1, 0)],
         index=pd.Index([100, 200], name="osmid"),
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
     edges = gpd.GeoDataFrame(
         {"speed": [30]},
         geometry=[LineString([(0, 0), (1, 0)])],
         index=pd.MultiIndex.from_tuples([(100, 200, 0)], names=["u", "v", "key"]),
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     nodes_out = ci.standardize_nodes_gdf(nodes)
@@ -37,7 +37,7 @@ def test_standardize_buildings_with_scalar_land_use_raw_provenance():
             Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]),
             Polygon([(2, 0), (3, 0), (3, 1), (2, 1)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     out = ci.standardize_buildings_gdf(
@@ -59,7 +59,7 @@ def test_standardize_buildings_with_scalar_land_use_raw_provenance():
 def test_standardize_cityimage_inputs_returns_only_provided_tables():
     buildings = gpd.GeoDataFrame(
         geometry=[Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     outputs = ci.standardize_cityimage_inputs(buildings_gdf=buildings)

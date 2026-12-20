@@ -33,9 +33,10 @@ from shapely.geometry import (
     MultiLineString,
     MultiPolygon,
     Polygon,
-    box,
 )
 from shapely.ops import polygonize_full, unary_union
+
+from .geometry import _working_crs
 
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
 PRIMARY_ROAD_BARRIER_HIGHWAYS = {"primary"}
@@ -91,35 +92,6 @@ def _empty_barriers(crs: Any = None, barrier_type: str | None = None) -> gpd.Geo
     if barrier_type is not None:
         data["barrier_type"] = pd.Series(dtype="object")
     return gpd.GeoDataFrame(data, geometry=gpd.GeoSeries([], crs=crs), crs=crs)
-
-
-def _resolve_crs(crs: Any, *frames: gpd.GeoDataFrame | None) -> Any:
-    """Return ``crs``, or the local UTM zone when none is given and the input is longitude/latitude.
-
-    The barrier rules measure areas, lengths and buffers in CRS units, which on longitude/latitude
-    input are degrees: lakes and parks would fall below every area threshold and a 10-unit buffer
-    would spread a railway over 20 degrees. Such input is projected to its UTM zone, as
-    ``buildings_from_osm`` and ``network_from_osm`` do. Input without a CRS is used as it is, in
-    its own units.
-    """
-    if crs is not None:
-        return crs
-    geographic = [
-        frame
-        for frame in frames
-        if isinstance(frame, gpd.GeoDataFrame)
-        and not frame.empty
-        and frame.crs is not None
-        and frame.crs.is_geographic
-    ]
-    if not geographic:
-        return None
-    # The zone of the frames' joint extent, found from their bounding boxes alone.
-    extents = [
-        gpd.GeoSeries([box(*frame.total_bounds)], crs=frame.crs).to_crs("EPSG:4326")
-        for frame in geographic
-    ]
-    return gpd.GeoSeries(pd.concat(extents, ignore_index=True), crs="EPSG:4326").estimate_utm_crs()
 
 
 def _as_projected(gdf: gpd.GeoDataFrame | None, crs: Any = None) -> gpd.GeoDataFrame:
@@ -204,7 +176,7 @@ def road_barriers_from_osm_features(
     barriers. Secondary roads, with ``include_secondary``, are ``"secondary_road"`` barriers:
     edges of the image, but not structuring ones (see :func:`assign_structuring_barriers`).
     """
-    crs = _resolve_crs(crs, roads_gdf)
+    crs = _working_crs(crs, roads_gdf)
     roads = _as_projected(roads_gdf, crs)
     if roads.empty:
         return _empty_barriers(crs=crs, barrier_type="road")
@@ -237,7 +209,7 @@ def water_barriers_from_osm_features(
     min_lake_boundary_length: float = 500,
 ) -> gpd.GeoDataFrame:
     """Build water barrier features from already-downloaded OSM water features."""
-    crs = _resolve_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
+    crs = _working_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
     parts: list[gpd.GeoDataFrame] = []
 
     waterways = _as_projected(waterways_gdf, crs)
@@ -277,7 +249,7 @@ def railway_barriers_from_osm_features(
     keep_light_rail: bool = False,
 ) -> gpd.GeoDataFrame:
     """Build railway barrier features from already-downloaded OSM railway features."""
-    crs = _resolve_crs(crs, railways_gdf)
+    crs = _working_crs(crs, railways_gdf)
     railways = _as_projected(railways_gdf, crs)
     if railways.empty:
         return _empty_barriers(crs=crs, barrier_type="railway")
@@ -307,7 +279,7 @@ def park_barriers_from_osm_features(
     min_area: float = 100000,
 ) -> gpd.GeoDataFrame:
     """Build park barrier features from already-downloaded OSM leisure features."""
-    crs = _resolve_crs(crs, parks_gdf)
+    crs = _working_crs(crs, parks_gdf)
     parks = _as_projected(parks_gdf, crs)
     if parks.empty:
         return _empty_barriers(crs=crs, barrier_type="park")
@@ -344,10 +316,11 @@ def barriers_from_osm_features(
 ) -> gpd.GeoDataFrame:
     """Build a combined cityImage barrier layer from already-downloaded OSM features.
 
-    With ``crs=None``, longitude/latitude input is projected to its local UTM zone, one CRS for
-    every barrier type.
+    The barrier rules measure areas, lengths and buffers in metres: a ``crs`` must be projected in
+    metres, and with ``crs=None`` input in another CRS (longitude/latitude, feet, Mercator) is
+    projected to the UTM zone of the joint extent, one CRS for every barrier type.
     """
-    crs = _resolve_crs(
+    crs = _working_crs(
         crs, roads_gdf, waterways_gdf, water_gdf, coastline_gdf, railways_gdf, parks_gdf
     )
     parts = [

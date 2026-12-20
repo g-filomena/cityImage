@@ -13,7 +13,7 @@ def test_buildings_from_osm_converts_raw_features_to_cityimage_schema(monkeypatc
     raw_buildings = gpd.GeoDataFrame(
         {"building": ["yes"], "amenity": ["school"]},
         geometry=[Polygon([(0, 0), (30, 0), (30, 30), (0, 30)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     monkeypatch.setattr(
@@ -26,7 +26,7 @@ def test_buildings_from_osm_converts_raw_features_to_cityimage_schema(monkeypatc
 
     buildings = osm.buildings_from_osm(
         "Any place",
-        crs="EPSG:3857",
+        crs="EPSG:32632",
         min_area=1,
     )
 

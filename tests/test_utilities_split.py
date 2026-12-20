@@ -41,7 +41,7 @@ def test_multipart_lines_are_merged_or_exploded_without_dataframe_append():
     gdf = gpd.GeoDataFrame(
         {"id": [1]},
         geometry=[MultiLineString([[(0, 0), (1, 0)], [(1, 0), (2, 0)]])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     fixed = ci.fix_multilinestrings(gdf)
@@ -54,7 +54,7 @@ def test_multipolygon_to_polygon_preserves_polygon_output_and_area():
     gdf = gpd.GeoDataFrame(
         {"buildingID": [10]},
         geometry=[MultiPolygon([Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     out = ci.multipolygons_to_polygons(gdf)

@@ -21,7 +21,7 @@ from shapely.geometry import (
 import cityImage as ci
 from cityImage.barriers import _simplify_barrier
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def test_simplify_barrier_handles_every_geometry_type():

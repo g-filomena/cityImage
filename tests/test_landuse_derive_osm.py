@@ -7,7 +7,7 @@ from shapely.geometry import Polygon
 
 import cityImage as ci
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def _square(i):

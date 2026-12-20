@@ -454,9 +454,10 @@ EXTRACTORS = {
 def _assert_barrier_frame(out, crs=None):
     assert isinstance(out, gpd.GeoDataFrame) and "barrier_type" in out.columns
     if crs is None:
-        assert out.crs is not None and not out.crs.is_geographic, "the barriers are not projected"
+        assert out.crs is not None, "the barriers have no CRS"
     else:
         assert out.crs == crs
+    inv.assert_in_metres(out)
     assert out.geometry.geom_type.isin(["LineString", "MultiLineString"]).all(), set(
         out.geometry.geom_type
     )

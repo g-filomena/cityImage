@@ -55,6 +55,17 @@ removed in 4.0. The top level goes from 175 names to 103.
 
 ### Changed
 
+- **⚠ behaviour** cityImage works in metres only. Every `crs` that chooses the CRS to work in
+  (`features_from_osm`, `network_from_osm`, `buildings_from_osm`, `barriers_from_osm`,
+  `barriers_from_osm_features` and the four `*_barriers_from_osm_features`, `network_from_file`,
+  `buildings_from_file`, `network_from_lines`, `image_of_the_city`) takes `None`, for the local
+  UTM zone, or a CRS projected in metres; degrees, feet and world Mercator projections (Web
+  Mercator, EPSG:3857, and Mercator, EPSG:3395, whose metres stretch away from the equator)
+  raise a ValueError, before anything is downloaded or read. They gave lengths, areas and
+  tolerances in those units without a word. With `crs=None`, barriers and `image_of_the_city`
+  project input in such a CRS to its UTM zone (they did so for longitude/latitude only).
+  Building areas are no longer computed on an empty frame, which made GeoPandas warn of a
+  geographic CRS.
 - **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON
   (`["retail", null]`, `[0.6, 0.4]`); it was comma-separated text, which could not tell `[]` from
   `[None]`, turned numbers into text and split an item holding a comma. Files written before

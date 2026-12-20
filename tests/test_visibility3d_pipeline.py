@@ -16,7 +16,7 @@ import cityImage as ci
 pytest.importorskip("dask")
 pytest.importorskip("psutil")
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def _nodes():

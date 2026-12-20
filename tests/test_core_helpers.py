@@ -25,7 +25,7 @@ from cityImage.schema import (
     validate_nodes_gdf,
 )
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 # --------------------------------------------------------------------------- geometry

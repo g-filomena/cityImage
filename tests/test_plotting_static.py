@@ -28,7 +28,7 @@ from cityImage.plotting.static import (  # noqa: E402
 
 pytest.importorskip("mapclassify")
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 @pytest.fixture(autouse=True)

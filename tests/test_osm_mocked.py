@@ -19,7 +19,6 @@ from cityImage.osm import (
     _distance_arg,
     _empty_network,
     _empty_osm_features,
-    _normalise_crs,
     _unit_overlaps_for_land_uses,
     _validate_download_method,
     barriers_from_osm,
@@ -44,7 +43,7 @@ class InsufficientResponseError(Exception):
 
 def test_pure_helpers():
     assert list(_empty_osm_features({"building": True}).columns) == ["building", "geometry"]
-    nodes, edges = _empty_network("EPSG:3857")
+    nodes, edges = _empty_network("EPSG:32632")
     assert nodes.empty and edges.empty
 
     assert _distance_arg(500, "OSMplace") == 500
@@ -55,9 +54,6 @@ def test_pure_helpers():
     assert _unit_overlaps_for_land_uses(None) == []
     assert _unit_overlaps_for_land_uses([]) == []
     assert _unit_overlaps_for_land_uses("solo") == [1.0]
-
-    assert _normalise_crs(3857) == "EPSG:3857"
-    assert _normalise_crs("EPSG:4326") == "EPSG:4326"
 
     _validate_download_method("OSMplace")  # no raise
     with pytest.raises(ValueError, match="download_method must be one of"):
@@ -111,8 +107,8 @@ def test_features_from_osm_handles_insufficient_response(monkeypatch):
         raise InsufficientResponseError("no data")
 
     monkeypatch.setattr(osm, "ox", types.SimpleNamespace(features_from_place=_raise))
-    out = features_from_osm("Nowhere", {"building": True}, crs="EPSG:3857")
-    assert out.empty and out.crs.to_epsg() == 3857  # empty frame reprojected
+    out = features_from_osm("Nowhere", {"building": True}, crs="EPSG:32632")
+    assert out.empty and out.crs.to_epsg() == 32632  # empty frame reprojected
 
 
 def test_features_from_osm_reraises_other_errors(monkeypatch):
@@ -243,7 +239,7 @@ def test_network_from_osm_returns_empty_on_insufficient_response(monkeypatch):
         raise InsufficientResponseError("no data")
 
     monkeypatch.setattr(osm, "ox", types.SimpleNamespace(graph_from_place=_raise))
-    nodes, edges = network_from_osm("Nowhere", crs="EPSG:3857")
+    nodes, edges = network_from_osm("Nowhere", crs="EPSG:32632")
     assert nodes.empty and edges.empty
 
 

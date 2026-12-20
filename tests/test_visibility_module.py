@@ -22,7 +22,7 @@ def test_visibility_polygon2d_does_not_import_heavy_3d_stack():
     building = Polygon([(0, 0), (2, 0), (2, 2), (0, 2)])
     obstructions = gpd.GeoDataFrame(
         geometry=[building, Polygon([(4, -1), (5, -1), (5, 3), (4, 3)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     area = ci.visibility_polygon2d(building, obstructions, obstructions.sindex, 20)

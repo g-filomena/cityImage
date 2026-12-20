@@ -16,7 +16,7 @@ def test_select_buildings_by_study_area_with_polygon():
             Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]),
             Polygon([(5, 5), (6, 5), (6, 6), (5, 6)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
     study_area = Polygon([(-1, -1), (2, -1), (2, 2), (-1, 2)])
 
@@ -29,7 +29,7 @@ def test_standardize_buildings_preserves_raw_land_use_provenance():
     raw = gpd.GeoDataFrame(
         {"height_m": [10.0], "kind": ["retail"]},
         geometry=[Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     standardized = ci.standardize_buildings_gdf(

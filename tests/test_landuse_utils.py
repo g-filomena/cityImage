@@ -74,7 +74,7 @@ def test_find_land_use_values_matching_counts_and_unique():
     buildings = gpd.GeoDataFrame(
         {"land_uses": [["shop_bakery", "residential"], ["shop_bakery"], ["office"]]},
         geometry=[Point(i, 0) for i in range(3)],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     counts = ci.landuse.find_land_use_values_matching(

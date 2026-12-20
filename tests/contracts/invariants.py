@@ -217,3 +217,13 @@ def assert_same_after_geopackage(frame, again, *, name=""):
         if len(kinds) > 1:  # one type to a column: mixed values are written as text
             mine = [v if v is None else str(v) for v in mine]
         assert mine == theirs, f"{name}: column {column!r} differs"
+
+
+def assert_in_metres(*frames):
+    """Each non-empty frame is in a CRS that measures in metres (cityImage works in nothing
+    else): projected, in metres, not a world Mercator."""
+    from cityImage.geometry import _is_metric
+
+    for frame in frames:
+        if len(frame):
+            assert frame.crs is not None and _is_metric(frame.crs), f"not in metres: {frame.crs}"

@@ -21,7 +21,7 @@ def _scalar_landuse_gdf():
     return gpd.GeoDataFrame(
         {"lu_eng": ["church", "bank", "unknown"]},
         geometry=[Polygon([(0, 0), (1, 0), (1, 1), (0, 1)])] * 3,
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
 
@@ -63,7 +63,7 @@ def test_landuse_constants_and_utils_are_available_from_new_package_namespace():
             Polygon([(2, 0), (3, 0), (3, 1), (2, 1)]),
             Polygon([(4, 0), (5, 0), (5, 1), (4, 1)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     matches = landuse.find_land_use_values_matching(

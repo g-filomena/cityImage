@@ -9,7 +9,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 import cityImage as ci
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def test_standardize_nodes_from_id_column_and_point_coords():

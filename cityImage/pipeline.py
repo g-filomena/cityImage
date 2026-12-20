@@ -45,6 +45,7 @@ from .barriers import _park_areas, _structuring_barriers, assign_structuring_bar
 from .buildings import known_heights
 from .centrality import calculate_centrality
 from .data_utils import _is_missing_scalar, rescale
+from .geometry import _metric_crs, _working_crs
 from .graph import dual_gdf, dual_graph_from_gdf, graph_from_gdf
 from .network_topology import clean_network
 from .regions import (
@@ -331,8 +332,9 @@ def image_of_the_city(
         a polygon, as ``download_method`` says (see ``network_from_osm``). Layers given as
         GeoDataFrames are not downloaded.
     crs
-        Projected CRS of the result. ``None`` takes the local UTM zone of the downloaded network,
-        or the CRS of ``edges`` (their local UTM zone when they are in longitude/latitude).
+        Projected CRS of the result, in metres (degrees, feet and world Mercator projections
+        raise a ValueError). ``None`` takes the local UTM zone of the downloaded network, or the
+        CRS of ``edges`` (their local UTM zone when it does not measure in metres).
     download_method, distance
         As in ``network_from_osm``.
     nodes, edges
@@ -358,6 +360,7 @@ def image_of_the_city(
         When an element cannot be computed (no buildings, no barriers, no districts) or a part of
         it is left out (no building heights: no visual landmark component).
     """
+    crs = _metric_crs(crs)  # before anything is downloaded
     config = config or CityImageConfig()
     requested = _requested_elements(elements)
     if (nodes is None) != (edges is None):
@@ -390,9 +393,8 @@ def image_of_the_city(
     else:
         _require_schema(validate_nodes_gdf(nodes), "nodes")
         _require_schema(validate_edges_gdf(edges), "edges")
-        if crs is None and edges.crs is not None and edges.crs.is_geographic and not edges.empty:
-            # Every step measures in CRS units: degrees would merge streets 5 degrees apart.
-            crs = edges.estimate_utm_crs()
+        # Every step measures in metres: degrees would merge streets 5 degrees apart.
+        crs = _working_crs(crs, edges)
         if crs is not None:
             nodes, edges = nodes.to_crs(crs), edges.to_crs(crs)
         metadata["network"] = "given"

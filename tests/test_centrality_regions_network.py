@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Point, Polygon
 import cityImage as ci
 from cityImage.centrality import append_edges_metrics, weight_nodes
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def _path_graph():

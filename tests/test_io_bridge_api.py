@@ -12,14 +12,14 @@ def test_network_from_file_delegates_file_io_to_geopandas_and_schema_to_cityimag
     raw_edges = gpd.GeoDataFrame(
         {"road_name": ["a"]},
         geometry=[LineString([(0, 0), (10, 0)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     monkeypatch.setattr(gpd, "read_file", lambda input_path: raw_edges.copy())
 
     nodes, edges = io.network_from_file(
         "dummy.gpkg",
-        "EPSG:3857",
+        "EPSG:32632",
         other_columns=["road_name"],
     )
 
@@ -33,14 +33,14 @@ def test_buildings_from_file_preserves_height_base_and_land_use_fields(monkeypat
     raw_buildings = gpd.GeoDataFrame(
         {"h": [12.0], "b": [1.0], "lu": ["retail"]},
         geometry=[Polygon([(0, 0), (20, 0), (20, 20), (0, 20)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     monkeypatch.setattr(gpd, "read_file", lambda input_path: raw_buildings.copy())
 
     buildings = io.buildings_from_file(
         "dummy.gpkg",
-        "EPSG:3857",
+        "EPSG:32632",
         height_field="h",
         base_field="b",
         land_uses_raw_field="lu",

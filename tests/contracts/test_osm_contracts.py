@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import geopandas as gpd
 import networkx as nx
 import numpy as np
@@ -111,7 +113,7 @@ def _metres(coords):
 
 
 @settings(max_examples=150, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(graph=osm_graphs(), crs=st.sampled_from([None, "EPSG:32632", "EPSG:3857"]))
+@given(graph=osm_graphs(), crs=st.sampled_from([None, "EPSG:32632", "EPSG:3035"]))
 def test_network_from_osm(graph, crs, monkeypatch):
     before = nx.MultiDiGraph(graph)
     monkeypatch.setattr(osm.ox, "graph_from_place", lambda *a, **k: graph)
@@ -121,6 +123,7 @@ def test_network_from_osm(graph, crs, monkeypatch):
         crs or ox.projection.project_gdf(gpd.GeoDataFrame(geometry=[Point(LON, LAT)], crs=4326)).crs
     )
     inv.assert_valid_network(nodes, edges, expected_crs)  # length: the geometry's, in the CRS
+    inv.assert_in_metres(nodes, edges)
 
     # every OSM edge is one edge, between the nodes at its OSM ends
     osm_of = dict(zip(nodes["nodeID"], nodes.geometry, strict=True))
@@ -203,14 +206,19 @@ def building_features(draw):
 def test_buildings_from_osm(features, crs, min_area, keep_heights, monkeypatch):
     copies = inv.snapshot(features)
     monkeypatch.setattr(osm.ox, "features_from_place", lambda *a, **k: features.copy())
-    buildings = ci.buildings_from_osm(
-        "Torino", crs=crs, min_area=min_area, keep_osm_heights=keep_heights
-    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        buildings = ci.buildings_from_osm(
+            "Torino", crs=crs, min_area=min_area, keep_osm_heights=keep_heights
+        )
+    # nothing is measured in degrees, not even an empty frame's areas
+    assert not [w for w in caught if "geographic CRS" in str(w.message)]
+    inv.assert_in_metres(buildings)
     inv.assert_unchanged([features], copies)
     assert ci.validate_buildings_gdf(buildings).ok
     assert buildings["buildingID"].tolist() == list(range(len(buildings)))
     assert (buildings.geometry.geom_type == "Polygon").all()
-    if min_area:
+    if min_area and len(buildings):
         assert (buildings.geometry.area >= min_area - 1e-9).all()
 
     # each building is a polygon (or a part of a MultiPolygon) of the features, projected

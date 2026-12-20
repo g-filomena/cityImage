@@ -12,12 +12,12 @@ def test_network_from_lines_builds_cityimage_nodes_and_edges():
     lines = gpd.GeoDataFrame(
         {"road_name": ["a", "b"]},
         geometry=[LineString([(0, 0), (1, 0)]), LineString([(1, 0), (2, 0)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     nodes, edges = ci.network_from_lines(
         lines,
-        "EPSG:3857",
+        "EPSG:32632",
         dict_columns={"name": "road_name"},
     )
 
@@ -35,12 +35,12 @@ def test_reset_index_graph_gdfs_preserves_edge_node_relationships():
     nodes = gpd.GeoDataFrame(
         {"nodeID": [10, 20], "x": [0.0, 1.0], "y": [0.0, 0.0]},
         geometry=[LineString([(0, 0), (0, 0)]).centroid, LineString([(1, 0), (1, 0)]).centroid],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
     edges = gpd.GeoDataFrame(
         {"edgeID": [99], "u": [10], "v": [20], "length": [1.0]},
         geometry=[LineString([(0, 0), (1, 0)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     nodes_out, edges_out = ci.network.reset_index_graph_gdfs(nodes, edges)

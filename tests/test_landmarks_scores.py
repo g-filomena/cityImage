@@ -16,7 +16,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 
 import cityImage as ci
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 GLOBAL_INDEXES = {
     "3dvis": 0.5,

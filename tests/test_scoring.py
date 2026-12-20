@@ -20,7 +20,7 @@ def _buildings_gdf() -> gpd.GeoDataFrame:
             ],
         },
         geometry="geometry",
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
 

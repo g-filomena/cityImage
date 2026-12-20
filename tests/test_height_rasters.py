@@ -17,7 +17,7 @@ rasterio = pytest.importorskip("rasterio")
 pytest.importorskip("rasterstats")
 from rasterio.transform import from_origin  # noqa: E402
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def _write_raster(path, value, *, crs=CRS, size=20):

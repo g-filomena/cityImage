@@ -20,7 +20,7 @@ from shapely.geometry import Point
 from .adapters import standardize_buildings_gdf
 from .barriers import barrier_osm_feature_tags, barriers_from_osm_features
 from .data_utils import _is_missing_scalar
-from .geometry import multipolygons_to_polygons
+from .geometry import _areas, _metric_crs, multipolygons_to_polygons
 from .landuse import classify_raw_land_uses_into_osm_groups, raw_land_uses_from_osm
 from .network import _resolve_list_edges_gdf, reset_index_graph_gdfs
 
@@ -112,11 +112,6 @@ def _unit_overlaps_for_land_uses(value):
     return [weight if is_known else 0.0 for is_known in known]
 
 
-def _normalise_crs(crs: Any) -> Any:
-    """Accept integer EPSG codes as a convenience."""
-    return f"EPSG:{crs}" if isinstance(crs, int) else crs
-
-
 def _validate_download_method(download_method: str) -> None:
     if download_method not in OSM_DOWNLOAD_METHODS:
         raise ValueError(
@@ -135,8 +130,10 @@ def features_from_osm(
     """Download raw OSM features through OSMnx and optionally project them.
 
     OSMnx owns acquisition. cityImage keeps this wrapper to centralise the
-    download-method dispatch used by the OSM bridge helpers.
+    download-method dispatch used by the OSM bridge helpers. With ``crs=None`` the features stay
+    in longitude/latitude, as downloaded; a ``crs`` must be projected in metres.
     """
+    crs = _metric_crs(crs)  # before downloading: a refused CRS costs no query
     _validate_download_method(download_method)
     osm_tags = dict(tags)
 
@@ -165,7 +162,6 @@ def features_from_osm(
         else:
             raise
 
-    crs = _normalise_crs(crs)
     if crs is not None and not features.empty:
         features = features.to_crs(crs)
     elif crs is not None:
@@ -311,11 +307,13 @@ def network_from_osm(
     schema and keeps the selected metadata. ``network_type="walk"`` (or ``"foot"``,
     ``"pedestrian"``) downloads with :data:`WALK_FILTER`, both directions walkable.
 
-    The edges' ``length`` is the length of their geometry in the CRS units, as everywhere else in
-    cityImage, not OSMnx's (metres along the ground): the two differ slightly in a UTM CRS, and
-    much in Web Mercator (EPSG:3857).
+    ``crs=None`` projects to the local UTM zone; a ``crs`` must be projected in metres (degrees,
+    feet and world Mercator projections, Web Mercator included, raise a ValueError, before
+    anything is downloaded). The edges' ``length`` is the length of their geometry in the CRS, as
+    everywhere else in cityImage, not OSMnx's (metres along the ground, measured before
+    projecting): the two differ slightly in a UTM CRS.
     """
-    crs = _normalise_crs(crs)
+    crs = _metric_crs(crs)
     _validate_download_method(download_method)
 
     filter_kwargs: dict[str, Any] = {}
@@ -406,7 +404,7 @@ def buildings_from_osm(
     from another source (``assign_building_heights_from_other_gdf``, rasters) can be assigned
     instead.
     """
-    crs = _normalise_crs(crs)
+    crs = _metric_crs(crs)
     buildings = features_from_osm(
         query,
         {"building": True},
@@ -431,7 +429,7 @@ def buildings_from_osm(
         new_group_column="land_uses",
     )
 
-    buildings["area"] = buildings.geometry.area
+    buildings["area"] = _areas(buildings.geometry)
     if min_area is not None:
         buildings = buildings[buildings["area"] >= min_area].copy()
 
@@ -463,7 +461,7 @@ def barriers_from_osm(
     features are then split by kind as separate queries would have returned them. cityImage
     applies its barrier extraction semantics and returns a single barrier GeoDataFrame.
     """
-    crs = _normalise_crs(crs)
+    crs = _metric_crs(crs)
     tags_by_name = barrier_osm_feature_tags(
         include_primary=include_primary, include_secondary=include_secondary
     )

@@ -105,13 +105,13 @@ def test_graph_edges_keep_their_u_and_v():
     import cityImage as ci
 
     nodes = gpd.GeoDataFrame(
-        {"nodeID": [5, 7]}, geometry=[Point(0, 0), Point(10, 0)], crs="EPSG:3857"
+        {"nodeID": [5, 7]}, geometry=[Point(0, 0), Point(10, 0)], crs="EPSG:32632"
     )
     # Drawn from node 7 to node 5, one-way that way.
     edges = gpd.GeoDataFrame(
         {"edgeID": [0], "u": [7], "v": [5], "oneway": [True], "length": [10.0]},
         geometry=[LineString([(10, 0), (0, 0)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     for graph in (ci.graph_from_gdf(nodes, edges), ci.multigraph_from_gdf(nodes, edges)):
@@ -127,15 +127,15 @@ def test_dual_gdf_of_a_single_street_has_no_dual_edges(angle):
     import cityImage as ci
 
     nodes = gpd.GeoDataFrame(
-        {"nodeID": [0, 1]}, geometry=[Point(0, 0), Point(10, 0)], crs="EPSG:3857"
+        {"nodeID": [0, 1]}, geometry=[Point(0, 0), Point(10, 0)], crs="EPSG:32632"
     )
     edges = gpd.GeoDataFrame(
         {"edgeID": [0], "u": [0], "v": [1], "length": [10.0]},
         geometry=[LineString([(0, 0), (10, 0)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
-    nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, "EPSG:3857", angle=angle)
+    nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, "EPSG:32632", angle=angle)
 
     assert nodes_dual["edgeID"].tolist() == [0]
     assert edges_dual.empty
@@ -152,15 +152,15 @@ def test_dual_gdf_writes_the_deflection_in_degrees_and_radians(angle):
     import cityImage as ci
 
     nodes = gpd.GeoDataFrame(
-        {"nodeID": [0, 1, 2]}, geometry=[Point(0, 0), Point(10, 0), Point(10, 10)], crs="EPSG:3857"
+        {"nodeID": [0, 1, 2]}, geometry=[Point(0, 0), Point(10, 0), Point(10, 10)], crs="EPSG:32632"
     )
     edges = gpd.GeoDataFrame(
         {"edgeID": [0, 1], "u": [0, 1], "v": [1, 2], "length": [10.0, 10.0]},
         geometry=[LineString([(0, 0), (10, 0)]), LineString([(10, 0), (10, 10)])],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
-    _, edges_dual = ci.dual_gdf(nodes, edges, "EPSG:3857", angle=angle)
+    _, edges_dual = ci.dual_gdf(nodes, edges, "EPSG:32632", angle=angle)
 
     assert edges_dual["deg"].tolist() == pytest.approx([90.0])
     assert edges_dual["rad"].tolist() == pytest.approx([math.pi / 2])

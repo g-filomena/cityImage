@@ -12,7 +12,7 @@ from shapely.geometry import Point, Polygon
 
 import cityImage as ci
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def _buildings():

@@ -33,7 +33,7 @@ def _buildings():
             Polygon([(0, 0), (1, 0), (1, 1), (0, 1)]),
             Polygon([(2, 0), (3, 0), (3, 1), (2, 1)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
 
@@ -61,7 +61,7 @@ def test_historic_osm_loader_is_not_part_of_core_public_api():
 def test_visibility_score_empty_sight_lines_returns_gdf_not_tuple():
     out = ci.visibility_score(
         _buildings(),
-        sight_lines=gpd.GeoDataFrame(geometry=[], crs="EPSG:3857"),
+        sight_lines=gpd.GeoDataFrame(geometry=[], crs="EPSG:32632"),
     )
 
     assert hasattr(out, "geometry")

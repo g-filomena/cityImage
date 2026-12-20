@@ -8,15 +8,21 @@ removed during the hard API cleanup; use GeoPandas/Shapely directly for those.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import geopandas as gpd
 import pandas as pd
-from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point
+import pyproj
+from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point, box
 from shapely.ops import linemerge, split
 
 from ._deprecation import module_getattr
 from .angles import _round_coord
+
+# World Mercator projections (Web Mercator included): in metres, but a metre on the map is
+# 1/cos(latitude) metres on the ground, 1.4 at Turin's latitude.
+_WORLD_MERCATOR = re.compile(r"^Mercator\b|Pseudo Mercator")
 
 
 def _union_all(geometries: Any) -> Any:
@@ -24,6 +30,78 @@ def _union_all(geometries: Any) -> Any:
     if hasattr(geometries, "union_all"):
         return geometries.union_all()
     return geometries.unary_union
+
+
+def _projection_method(crs: pyproj.CRS) -> str:
+    """The name of a CRS's projection method (of its projected part, for a compound CRS)."""
+    if crs.coordinate_operation is not None:
+        return crs.coordinate_operation.method_name
+    for sub in crs.sub_crs_list:
+        if sub.is_projected and sub.coordinate_operation is not None:
+            return sub.coordinate_operation.method_name
+    return ""
+
+
+def _is_metric(crs: Any) -> bool:
+    """Whether a CRS measures in metres: projected, every axis in metres, and not a world
+    Mercator (Web Mercator, Mercator), whose metres stretch away from the equator."""
+    crs = pyproj.CRS.from_user_input(crs)
+    return (
+        crs.is_projected
+        and all(axis.unit_name in ("metre", "meter") for axis in crs.axis_info)
+        and not _WORLD_MERCATOR.search(_projection_method(crs))
+    )
+
+
+def _metric_crs(crs: Any) -> Any:
+    """``crs`` checked to measure in metres (see _is_metric), an integer as ``"EPSG:<code>"``;
+    None stays None (the caller then takes the local UTM zone). Raises a ValueError otherwise:
+    cityImage measures lengths, areas, buffers and tolerances in CRS units, taken as metres."""
+    if crs is None:
+        return None
+    if isinstance(crs, int):
+        crs = f"EPSG:{crs}"
+    if not _is_metric(crs):
+        name = pyproj.CRS.from_user_input(crs).name
+        raise ValueError(
+            f"crs must be a projected CRS in metres for the place, such as its UTM zone, not "
+            f"{name!r}: cityImage measures lengths, areas and distances in it (degrees, feet and "
+            "world Mercator projections are refused). Leave crs=None for the local UTM zone."
+        )
+    return crs
+
+
+def _working_crs(crs: Any, *frames: gpd.GeoDataFrame | None) -> Any:
+    """The CRS to work in: ``crs``, checked (_metric_crs); when it is None and some non-empty
+    frame is in a CRS that does not measure in metres (longitude/latitude, feet, Mercator), the
+    UTM zone of the frames' joint extent; otherwise None (the frames are used in their own CRS,
+    or units when they have none)."""
+    if crs is not None:
+        return _metric_crs(crs)
+    other = [
+        frame
+        for frame in frames
+        if isinstance(frame, gpd.GeoDataFrame)
+        and not frame.empty
+        and frame.crs is not None
+        and not _is_metric(frame.crs)
+    ]
+    if not other:
+        return None
+    # The zone of the frames' joint extent, found from their bounding boxes alone.
+    extents = [
+        gpd.GeoSeries([box(*frame.total_bounds)], crs=frame.crs).to_crs("EPSG:4326")
+        for frame in other
+    ]
+    return gpd.GeoSeries(pd.concat(extents, ignore_index=True), crs="EPSG:4326").estimate_utm_crs()
+
+
+def _areas(geometries: gpd.GeoSeries) -> pd.Series:
+    """The areas of the geometries; for none, an empty float series (GeoPandas warns about a
+    geographic CRS even with nothing to measure)."""
+    if len(geometries) == 0:
+        return pd.Series([], index=geometries.index, dtype=float)
+    return geometries.area
 
 
 def center_line(line_geometries: list[LineString]) -> LineString:
@@ -221,7 +299,7 @@ def multipolygons_to_polygons(
     if split and columnID in out.columns:
         out[columnID] = out.index
 
-    out["area"] = out.geometry.area
+    out["area"] = _areas(out.geometry)
     return out
 
 

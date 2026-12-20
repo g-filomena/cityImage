@@ -17,7 +17,7 @@ import cityImage as ci
 
 
 def _building_fixture():
-    crs = "EPSG:3857"
+    crs = "EPSG:32632"
     buildings = gpd.GeoDataFrame(
         {"buildingID": [1, 2]},
         geometry=[

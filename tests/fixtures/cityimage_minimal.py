@@ -12,7 +12,7 @@ from pathlib import Path
 import geopandas as gpd
 from shapely.geometry import LineString, Point, Polygon
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 # Real (small) York, Ontario street network shipped in the repo, used for offline
 # topology/barrier/region regression tests. A central subset is clipped so a clean_network pass

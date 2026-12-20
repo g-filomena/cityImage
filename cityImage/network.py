@@ -19,7 +19,7 @@ import pandas as pd
 from shapely.geometry import LineString, Point
 
 from .angles import _round_coord as _coord_key
-from .geometry import fix_multilinestrings
+from .geometry import _metric_crs, fix_multilinestrings
 
 # OSM road types from the most important to the least; a type not listed comes after them all.
 _HIGHWAY_ORDER = (
@@ -148,6 +148,7 @@ def network_from_lines(
     networks with OSMnx, then pass the resulting line GeoDataFrame here when
     endpoint-derived node construction is actually needed.
     """
+    crs = _metric_crs(crs)
     if other_columns is None:
         other_columns = []
     if dict_columns is None:

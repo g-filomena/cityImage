@@ -270,7 +270,7 @@ def tadoussac_network(out: Path, record: dict) -> None:
         "downloaded": _now(),
     }
     area = box(*TADOUSSAC_BOUNDS)
-    ways = ci.features_from_osm(area, {"highway": True}, download_method="polygon", crs="EPSG:4326")
+    ways = ci.features_from_osm(area, {"highway": True}, download_method="polygon")  # lon/lat
     ways = ways[ways.geometry.geom_type == "LineString"]
     ways = gpd.clip(ways, area).explode(index_parts=False)
     ways = ways[ways.geometry.geom_type == "LineString"]

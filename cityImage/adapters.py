@@ -14,6 +14,7 @@ from typing import Any
 import geopandas as gpd
 import pandas as pd
 
+from .geometry import _areas
 from .landuse.utils import _to_list
 from .schema import (
     AREA,
@@ -201,7 +202,7 @@ def standardize_buildings_gdf(
     )
 
     if add_area and AREA in gdf.columns:
-        gdf[AREA] = gdf[AREA].fillna(gdf.geometry.area)
+        gdf[AREA] = gdf[AREA].fillna(_areas(gdf.geometry))
 
     if validate:
         report = validate_buildings_gdf(

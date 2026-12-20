@@ -40,7 +40,6 @@ THROUGH = {
     "regions_from_dual_partition": "identify_regions",
     "regions_from_primal_partition": "identify_regions_primal",
     "reset_index_graph_gdfs": "network_from_osm",
-    "features_from_osm": "buildings_from_osm",
     "ensure_building_schema_defaults": "standardize_buildings_gdf",
     "require_geometry": "validate_nodes_gdf",
     "require_land_use_lists": "validate_buildings_gdf",

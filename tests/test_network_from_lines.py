@@ -10,7 +10,7 @@ from shapely.geometry import LineString, MultiLineString
 import cityImage as ci
 from cityImage.network import _resolve_list_edges_gdf
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def test_resolve_list_edges_gdf_flattens_and_scores_list_attributes():

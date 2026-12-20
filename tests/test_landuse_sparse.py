@@ -33,7 +33,7 @@ def test_cityimage_top_level_sparse_landuse_api_resolves_via_lazy_loading():
             Polygon([(2, 0), (3, 0), (3, 1), (2, 1)]),
             Polygon([(4, 0), (5, 0), (5, 1), (4, 1)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     out = ci.classify_sparse_land_uses(
@@ -57,7 +57,7 @@ def test_classify_sparse_land_uses_from_non_osm_column():
             Polygon([(2, 0), (3, 0), (3, 1), (2, 1)]),
             Polygon([(4, 0), (5, 0), (5, 1), (4, 1)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     out = ci.classify_sparse_land_uses(
@@ -80,7 +80,7 @@ def test_attach_sparse_land_uses_from_external_polygons():
             Polygon([(0, 0), (2, 0), (2, 2), (0, 2)]),
             Polygon([(3, 0), (5, 0), (5, 2), (3, 2)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     sparse_land_uses = gpd.GeoDataFrame(
@@ -89,7 +89,7 @@ def test_attach_sparse_land_uses_from_external_polygons():
             Polygon([(0, 0), (1, 0), (1, 2), (0, 2)]),
             Polygon([(1, 0), (2, 0), (2, 2), (1, 2)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
 
     out = ci.attach_sparse_land_uses(

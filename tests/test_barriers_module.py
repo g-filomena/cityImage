@@ -12,7 +12,7 @@ from shapely.geometry import LineString, Polygon
 import cityImage as ci
 from tests.fixtures.cityimage_minimal import york_network
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 
 
 def test_road_barriers_from_osm_features_filters_major_roads_and_tunnels():

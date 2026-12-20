@@ -17,14 +17,9 @@ from .buildings import (
     known_bases,
     select_buildings_by_study_area,
 )
-from .geometry import multipolygons_to_polygons
+from .geometry import _areas, _metric_crs, multipolygons_to_polygons
 from .network import network_from_lines
 from .schema import LAND_USES_RAW
-
-
-def _normalise_crs(crs: Any) -> Any:
-    """Accept integer EPSG codes as a convenience."""
-    return f"EPSG:{crs}" if isinstance(crs, int) else crs
 
 
 def _polygonal_buildings(buildings: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -50,7 +45,8 @@ def network_from_file(
     input_path : str
         Path to a vector file readable by GeoPandas.
     crs : Any
-        Target CRS for output nodes and edges.
+        Target CRS for output nodes and edges: projected, in metres (degrees, feet and world
+        Mercator projections raise a ValueError).
     dict_columns : Mapping[str, str | None], optional
         Mapping from cityImage edge columns to source columns.
     other_columns : Sequence[str], optional
@@ -61,7 +57,7 @@ def network_from_file(
     tuple[geopandas.GeoDataFrame, geopandas.GeoDataFrame]
         Nodes and edges in cityImage schema.
     """
-    crs = _normalise_crs(crs)
+    crs = _metric_crs(crs)
     edges_raw = gpd.read_file(input_path)
     return network_from_lines(
         edges_raw,
@@ -96,11 +92,11 @@ def buildings_from_file(
     The landmark scores give such a building no visual score (NaN, adding nothing to the landmark
     score), and leave the visual component out when no building has a height. Heights are the caller's to supply.
     """
-    crs = _normalise_crs(crs)
+    crs = _metric_crs(crs)
     buildings = gpd.read_file(input_path).to_crs(crs).copy()
     buildings = _polygonal_buildings(buildings)
 
-    buildings["area"] = buildings.geometry.area
+    buildings["area"] = _areas(buildings.geometry)
     buildings = buildings[buildings["area"] >= min_area].copy()
 
     if height_field is not None and height_field not in buildings.columns:

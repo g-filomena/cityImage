@@ -11,7 +11,7 @@ import cityImage.network_topology as nt
 from tests.fixtures.cityimage_minimal import york_raw_network
 
 
-def _nodes(rows, crs="EPSG:3857"):
+def _nodes(rows, crs="EPSG:32632"):
     gdf = gpd.GeoDataFrame(
         rows,
         geometry=[Point(row["x"], row["y"]) for row in rows],
@@ -20,7 +20,7 @@ def _nodes(rows, crs="EPSG:3857"):
     return gdf.set_index("nodeID", drop=False)
 
 
-def _edges(rows, crs="EPSG:3857"):
+def _edges(rows, crs="EPSG:32632"):
     gdf = gpd.GeoDataFrame(rows, geometry=[row["geometry"] for row in rows], crs=crs)
     gdf["length"] = gdf.geometry.length
     return gdf.set_index("edgeID", drop=False)
@@ -566,9 +566,9 @@ def test_clean_network_keeps_a_street_joined_only_at_an_unnoded_crossing():
             LineString([(100, 0), (200, 0)]),
             LineString([(50, -50), (50, 0), (50, 50)]),
         ],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
-    nodes, edges = network_from_lines(lines, "EPSG:3857")
+    nodes, edges = network_from_lines(lines, "EPSG:32632")
 
     clean_nodes, clean_edges = nt.clean_network(
         nodes, edges, remove_islands=True, fix_topology=True, same_vertexes_edges=False
@@ -1386,12 +1386,12 @@ def test_clean_duplicate_nodes_merges_only_nodes_at_the_same_height():
     nodes = gpd.GeoDataFrame(
         {"nodeID": [1, 2, 3, 4], "z": [0.0, 5.0, 0.0, 5.0]},
         geometry=[Point(0, 0), Point(0, 0), Point(0, 0), Point(10, 10)],
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
     edges = gpd.GeoDataFrame(
         {"edgeID": [1, 2], "u": [3, 2], "v": [4, 4]},
         geometry=[LineString([(0, 0), (10, 10)])] * 2,
-        crs="EPSG:3857",
+        crs="EPSG:32632",
     )
     original = edges.copy()
 

@@ -13,7 +13,7 @@ from shapely.geometry import Point
 import cityImage as ci
 from cityImage import landuse
 
-CRS = "EPSG:3857"
+CRS = "EPSG:32632"
 U = landuse.UNCLASSIFIED
 
 
