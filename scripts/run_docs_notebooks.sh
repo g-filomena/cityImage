@@ -13,7 +13,7 @@ RUN=$1; shift
 mkdir -p "$RUN/data" "$RUN/logs"
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PYTHON:-python}
-NBS=${*:-NetworkCleaning Nodes_Paths_fromOSM Nodes_Paths_Local_Files Barriers Districts_fromOSM Districts_Local_Files Landmarks_fromOSM Landmarks_Local_Files}
+NBS=${*:-NetworkCleaning Nodes_Paths_fromOSM Nodes_Paths_Local_Files Barriers Districts_fromOSM Districts_Sensitivity Districts_Local_Files Landmarks_fromOSM Landmarks_Local_Files}
 "$PY" -c "import cityImage, osmnx; print('cityImage', cityImage.__version__, cityImage.__file__, 'osmnx', osmnx.__version__)"
 cd "$REPO/docs/notebooks" || exit 1
 for nb in $NBS; do

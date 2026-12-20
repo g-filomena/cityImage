@@ -9,12 +9,13 @@ then go through each step, with its own functions and parameters.
    :maxdepth: 1
 
    Quickstart <quickstart.md>
-   Nodes and Paths from OpenStreetMap Data <Nodes_Paths_fromOSM.ipynb>
-   Nodes and Paths from Local Files <Nodes_Paths_Local_Files.ipynb>
-   Districts from OpenStreetMap Data <Districts_fromOSM.ipynb>
-   Districts from Local Files <Districts_Local_Files.ipynb>
+   Nodes and paths (OSM) <Nodes_Paths_fromOSM.ipynb>
+   Nodes and paths (local files) <Nodes_Paths_Local_Files.ipynb>
+   Districts (OSM) <Districts_fromOSM.ipynb>
+   Districts: sensitivity (Boston) <Districts_Sensitivity.ipynb>
+   Districts (local files) <Districts_Local_Files.ipynb>
    Barriers <Barriers.ipynb>
-   Landmarks from OpenStreetMap Data <Landmarks_fromOSM.ipynb>
-   Landmarks from Local Files <Landmarks_Local_Files.ipynb>
-   Appendix: Street Network Cleaning <NetworkCleaning.ipynb>
+   Landmarks (OSM) <Landmarks_fromOSM.ipynb>
+   Landmarks (local files) <Landmarks_Local_Files.ipynb>
+   Network cleaning <NetworkCleaning.ipynb>
  
