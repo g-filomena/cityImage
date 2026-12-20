@@ -187,10 +187,24 @@ def _with_flat_edge(n, e):
     return n, pd.concat([e, extra])
 
 
+def _with_elevator(n, e):
+    """An elevator beside a street, between its two nodes, far enough not to be the same street:
+    removing it is the only change."""
+    extra = e.iloc[[0]].copy()
+    start, end = (n.loc[n["nodeID"] == e[side].iloc[0]].geometry.iloc[0] for side in ("u", "v"))
+    bend = Point((start.x + end.x) / 2 + 30.0, (start.y + end.y) / 2 + 30.0)
+    extra["edgeID"] = e["edgeID"].max() + 1
+    extra["geometry"] = [LineString([start, bend, end])]
+    e = e.assign(highway="residential")
+    extra["highway"] = "elevator"
+    return n, pd.concat([e, extra])
+
+
 UNCLEAN = {
     "two nodes on one point": _with_shared_point,
     "a node without an edge": _with_orphan,
     "an edge of zero length": _with_flat_edge,
+    "an elevator": _with_elevator,
 }
 
 

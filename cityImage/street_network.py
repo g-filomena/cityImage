@@ -132,7 +132,8 @@ class StreetNetwork:
     def clean_problems(self, **options: Any) -> list[str]:
         """What :func:`~cityImage.clean_network`, called with these options, would change, one
         line per step (e.g. ``"simplify_graph removes 3 nodes, removes 3 edges"``); empty when it
-        would leave the network as it is. As long to run as ``clean_network`` itself."""
+        would leave the network as it is. As long to run as ``clean_network`` itself; for a yes or
+        no, :meth:`is_clean` is quicker."""
         from .network_topology import _clean_report
 
         return _clean_report(self.nodes, self.edges, **options)
@@ -145,8 +146,13 @@ class StreetNetwork:
         loop street is clean with ``self_loops=False``, which keeps loop streets, and not with
         the default, which removes them. ``clean_network`` always returns a network that is clean
         with the options it was given.
+
+        It stops at the first step that would change the network, so an unclean network is
+        answered quickly; a clean one takes one pass of ``clean_network``'s steps.
         """
-        return not self.clean_problems(**options)
+        from .network_topology import _is_clean
+
+        return _is_clean(self.nodes, self.edges, **options)
 
 
 def _checked(nodes: Any, edges: Any) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:

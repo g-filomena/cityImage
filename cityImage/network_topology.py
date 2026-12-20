@@ -479,10 +479,12 @@ def _clean(
     preserve_direction=False,
     nodes_to_keep_regardless=None,
     same_vertexes_tolerance=5.0,
+    first_change_only=False,
 ):
     """clean_network's work, with what each step changed: (nodes, edges, changes), where
     ``changes`` maps a step's name to [nodes removed, nodes added, edges removed, edges added,
-    edges whose geometry changed], summed over the passes."""
+    edges whose geometry changed], summed over the passes. With ``first_change_only``, raises
+    _Changed at the first step that changes the network instead (see _is_clean)."""
     keep = list(nodes_to_keep_regardless or [])
     changes = defaultdict(lambda: [0, 0, 0, 0, 0])
     crs = nodes_gdf.crs
@@ -498,11 +500,20 @@ def _clean(
         record[1] += len(new_nodes - node_ids)
         record[2] += len(edge_ids - new_edges)
         record[3] += len(new_edges - edge_ids)
+        if first_change_only and any(record):
+            raise _Changed(name)
 
     def without_self_loops(nodes, edges):
         edges = edges[edges["u"] != edges["v"]]
         return _drop_unused_nodes(nodes, edges), edges
 
+    def without_elevators(nodes, edges):
+        if "highway" not in edges.columns:
+            return nodes, edges
+        return nodes, edges[edges["highway"] != "elevator"]
+
+    # an elevator is not a street
+    run("remove_elevators", without_elevators)
     # removes fake self-loops wrongly coded by the data source
     run("fix_fake_self_loops", fix_fake_self_loops)
     # Topology first: ways that cross at a shared vertex without either ending there are not joined
@@ -552,8 +563,26 @@ def _clean(
     before = edges_gdf.geometry.to_wkb()
     edges_gdf = correct_edge_geometries(nodes_gdf, edges_gdf)  # correct edges coordinates
     changes["correct_edge_geometries"][4] += int((edges_gdf.geometry.to_wkb() != before).sum())
+    if first_change_only:
+        if changes["correct_edge_geometries"][4]:
+            raise _Changed("correct_edge_geometries")
+        return nodes_gdf, edges_gdf, {}
     nodes_gdf, edges_gdf = _finalize_dataframes(nodes_gdf, edges_gdf, crs)
     return nodes_gdf, edges_gdf, {name: record for name, record in changes.items() if any(record)}
+
+
+class _Changed(Exception):
+    """A step of _clean changed the network (raised with ``first_change_only``)."""
+
+
+def _is_clean(nodes_gdf, edges_gdf, **options):
+    """Whether clean_network, with these options, would leave the network as it is; the same
+    answer as an empty _clean_report, but it stops at the first step that changes something."""
+    try:
+        _clean(nodes_gdf, edges_gdf, first_change_only=True, **options)
+    except _Changed:
+        return False
+    return True
 
 
 def _clean_report(nodes_gdf, edges_gdf, **options):
@@ -603,10 +632,6 @@ def _prepare_dataframes(nodes_gdf, edges_gdf):
     nodes_gdf.index.name, edges_gdf.index.name = None, None
     nodes_gdf["x"], nodes_gdf["y"] = nodes_gdf.geometry.x, nodes_gdf.geometry.y
     edges_gdf = edges_gdf.sort_index()
-
-    if "highway" in edges_gdf.columns:
-        edges_gdf = edges_gdf[edges_gdf["highway"] != "elevator"]
-
     return nodes_gdf, edges_gdf
 
 
