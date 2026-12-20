@@ -171,6 +171,47 @@ def test_clean_network_on_random_networks(lines, opts, layout):
 
 
 @given(lines=street_lines(), opts=options)
+# found by the thorough profile: merged pieces of equal length tied on their name, and the tie
+# went by ID; the name then chose which copy of a street mapped twice was kept (a one-way over
+# two-way pieces), and so whether the next pseudo-node could merge
+@example(
+    lines=_lines(
+        *[
+            [(0, 0), (20, 0)],
+            [(20, 0), (40, 0)],
+            [(0, 40), (20, 40)],
+            [(20, 40), (40, 40)],
+            [(0, 40), (0, 80)],
+            [(40, 40), (40, 80)],
+            [(40, 80), (80, 80)],
+            [(40, 80), (40, 120)],
+            [(40, 120), (80, 120)],
+            [(80, 0), (120, 0)],
+            [(80, 0), (80, 40)],
+            [(80, 40), (120, 40)],
+            [(80, 40), (80, 80)],
+            [(80, 80), (120, 80)],
+            [(80, 80), (80, 120)],
+            [(80, 120), (120, 120)],
+            [(120, 0), (120, 20)],
+            [(120, 20), (120, 40)],
+            [(120, 40), (120, 60)],
+            [(120, 60), (120, 80)],
+            [(120, 80), (120, 100)],
+            [(120, 100), (120, 120)],
+            [(0, 40), (40, 40), (80, 40), (120, 40)],
+        ],
+        oneway=[False] * 22 + [True],
+    ),
+    opts={
+        "dead_ends": False,
+        "remove_islands": False,
+        "same_vertexes_edges": True,
+        "self_loops": False,
+        "fix_topology": False,
+        "preserve_direction": True,
+    },
+)
 def test_clean_network_on_random_networks_does_not_depend_on_the_layout(lines, opts):
     nodes, edges = _build(lines)
     reference = inv.network_signature(
