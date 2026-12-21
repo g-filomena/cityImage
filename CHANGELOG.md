@@ -8,14 +8,17 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
-## [3.2.0] — 2026-12-20
+## [3.2.0] — 2026-12-21
+
+Tagged on GitHub only, not published on PyPI or conda-forge: these changes reach them with 3.3.0.
 
 ### Added
 
 - `CityImageConfig(centrality_margin=...)`: metres added around the study area for the
   centralities of nodes and paths (`Bc`, `Sc`, `Ab`). Computed on the study area alone they are
-  inflated in its centre and deflated at its edge (Boston, study area within a 4 km network: nodes
-  Spearman 0.73 with the wider network's values, same Lynch class for 62%). With a margin the
+  inflated in its centre and deflated at its edge (Boston, 1.5 km around the Common against the
+  same area with a 1000 m margin: Spearman 0.87 for the nodes and 0.95 for the paths, the same
+  Lynch class for 86% and 94%). With a margin the
   wider network is downloaded and cleaned too, the centralities are computed on it and taken over
   by the study area's nodes and paths, which are unchanged; scores are rescaled and ranked over
   the study area. 0 by default (the study area alone, as before).
