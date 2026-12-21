@@ -10,238 +10,133 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Added
 
-- `district_polygons(edges_gdf, column, area)`: the districts of a partition of the streets drawn
-  as the union of the Voronoi cells of their streets' centroids (the dual graph's nodes), cut to
-  `area`. They tile it: every point is in the district of the nearest centroid.
+- `district_polygons(edges_gdf, column, area)`: the districts of a partition of the streets, as
+  the union of the Voronoi cells of their streets' centroids, cut to `area`, which they tile.
 - `image_of_the_city(district_nodes=..., district_edges=...)`: the network the districts
   partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
-  motorways left out as for a downloaded one. Given once, it lets several runs (seeds,
-  resolutions, options) skip downloading and cleaning it.
-- `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (so `StreetNetwork`
-  and the `standardize_*` functions too) warn when a frame with rows is in a CRS that does not
-  measure in metres (degrees, feet, a world Mercator): cityImage takes CRS units as metres.
+  motorways left out as a downloaded one, so several runs can share it.
+- `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
+  and the `standardize_*` functions) warn when a frame with rows is in a CRS that does not
+  measure in metres.
 
 ### Changed
 
-- **⚠ behaviour** `image_of_the_city`'s districts are drawn from the streets' centroids
-  (`district_polygons`) over the study area, which they now cover whole and without overlap
-  (the districts drawn from blocks covered 72–94% of it, and a district left without nodes left
-  a hole); a partition too small to keep gives its area to its neighbours. Each node takes the
-  district of the polygon it lies in; nodes are no longer amended and have no `gateway` column.
-  The districts are MultiPolygons. On Freiburg, Sarajevo and Boston, 95–97.5% of the streets'
-  length lies in its own district's polygon (79–92% before).
+- **⚠ behaviour** `image_of_the_city` draws the districts with `district_polygons` over the study
+  area, which they tile; a partition too small to keep gives its area to its neighbours. Each
+  node takes the district it lies in: nodes are not amended and have no `gateway` column. The
+  districts are MultiPolygons. They were drawn from the blocks, and left gaps.
 - **⚠ behaviour** The coastline is a barrier of its own, `barrier_type="coastline"` (it was
-  `"water"`, with rivers, canals and lakes): it is still structuring (`sep_barr`) and water for
-  `along_water`. When the barriers hold a coastline, `image_of_the_city`'s districts leave out
-  the sea: the study area is cut along the coastline, keeping the pieces with nodes. Rivers,
-  railways and roads do not cut the districts; they act on the partition only
-  (`district_barriers`).
-- **⚠ behaviour** `3dvis` divides each sight-line measure (the longest line, and for
-  `method="combined"` also the mean length and the number of lines) by its largest value over
-  the buildings reached, instead of rescaling it min-max. The least visible building a sight
-  line reaches used to score 0, like a building none reaches; it now scores above 0, and only
-  an unreached building scores 0.
+  `"water"`); it is structuring (`sep_barr`) and read by `along_water`. When the barriers hold a
+  coastline, the districts leave out the sea. Rivers, railways and roads act on the partition
+  only (`district_barriers`), not on the district polygons.
+- **⚠ behaviour** `3dvis` divides each sight-line measure by its largest value over the buildings
+  reached, instead of rescaling it min-max: only a building no sight line reaches scores 0.
 - The landmark notebooks use the package's default weights.
-- `dual_gdf` and `dual_graph_from_gdf` are faster, with the same output: on Boston's drive
-  network (26 000 streets), 9.1 s -> 3.7 s together. The turns are computed from the streets'
-  coordinates instead of a pair of new lines each, and the dual edges' lines in one call.
-- `compute_3d_sight_lines` is faster, with the same sight lines: on the Boston docs data (one
-  observer in 20, 2514 targets) 257 s -> 148 s. Whether a building blocks a line is read from
-  where the line meets the footprint's edges (numpy, with GEOS's point test for the pieces
-  inside) instead of building their intersection, and the line-box clip of the candidate search
-  takes the larger and smaller of two columns directly.
+- `dual_gdf`, `dual_graph_from_gdf` and `compute_3d_sight_lines` are faster, with the same
+  results.
 
 ### Deprecated
 
-- `amend_nodes_membership` and `find_gateways`: amending the districts of a network's nodes
-  and finding their gateways are PedSimCity's (`pipeline/districts.py`); the nodes keep the
-  district they lie in (`districts_to_nodes_from_polygons`). Until 4.0 they work as before, with
-  a `FutureWarning` when called.
-- `plot_city_image(gateways=...)`: `image_of_the_city` gives its nodes no gateways.
-- `polygonise_partitions`: the districts are drawn from the streets' centroids
-  (`district_polygons`). Until 4.0 it works as before, with a `FutureWarning` when called.
-- `Plot` and `MultiPlot` are internal to the plots (`plot_gdf`, `plot_grid_gdfs_column`,
-  `plot_grid_gdf_columns`); `plotting.lighten_color`, `plotting.normalize` and
-  `plotting.random_colors_list` are used by nothing in cityImage. Until 4.0 the old names work,
-  with a `FutureWarning`.
-- `CityImageConfig(district_network=...)`: the districts always partition the drive network
-  (the paths network when there is no place to download from). Until 4.0, `"same"` still
-  partitions the paths network, with a `FutureWarning`.
-- `CityImageConfig(district_excluded_highways=...)`: the districts' network always leaves out
-  the motorways (`pipeline.DISTRICT_EXCLUDED_HIGHWAYS`: `motorway`, `motorway_link`). Until 4.0,
-  the highway values given are left out instead, with a `FutureWarning`.
+Each works until 4.0, with a `FutureWarning`.
+
+- `amend_nodes_membership`, `find_gateways` and `plot_city_image(gateways=...)`: amending the
+  districts of a network's nodes and finding gateways are PedSimCity's; the nodes keep the
+  district they lie in (`districts_to_nodes_from_polygons`).
+- `polygonise_partitions`: use `district_polygons`.
+- `Plot` and `MultiPlot` (internal to `plot_gdf` and the grid plots), and
+  `plotting.lighten_color`, `plotting.normalize`, `plotting.random_colors_list` (unused).
+- `CityImageConfig(district_network=...)`: the districts partition the drive network (the paths
+  network when there is no place to download from); `"same"` still partitions the paths network.
+- `CityImageConfig(district_excluded_highways=...)`: the districts' network leaves out
+  `pipeline.DISTRICT_EXCLUDED_HIGHWAYS` (`motorway`, `motorway_link`); the values given are
+  still left out instead.
 
 ## [3.2.0] — 2026-12-21
 
-Tagged on GitHub only, not published on PyPI or conda-forge: these changes reach them with 3.3.0.
+Tagged on GitHub only: on PyPI and conda-forge these changes come with 3.3.0.
 
 ### Added
 
 - `CityImageConfig(centrality_margin=...)`: metres added around the study area for the
-  centralities of nodes and paths (`Bc`, `Sc`, `Ab`). Computed on the study area alone they are
-  inflated in its centre and deflated at its edge (Boston, 1.5 km around the Common against the
-  same area with a 1000 m margin: Spearman 0.87 for the nodes and 0.95 for the paths, the same
-  Lynch class for 86% and 94%). With a margin the
-  wider network is downloaded and cleaned too, the centralities are computed on it and taken over
-  by the study area's nodes and paths, which are unchanged; scores are rescaled and ranked over
-  the study area. 0 by default (the study area alone, as before).
-- `edge_betweenness_centrality`: the betweenness of the edges of a NetworkX graph, computed with
-  igraph, with the values and keys of `networkx.edge_betweenness_centrality` (so it goes straight
-  to `append_edges_metrics`). On the docs' Boston network it takes 2 s instead of over a minute.
-  Its values differ from NetworkX's only where shortest paths tie under rounding (see
-  *Documentation*), and with weights of 0, which NetworkX mishandles (see *Fixed*).
-
-- `barriers_along_edges`: the barriers along every street segment at once, as a Series; the rule
-  is that of `barriers_along`, which does one segment.
-
+  centralities of nodes and paths (`Bc`, `Sc`, `Ab`), which on the study area alone are inflated
+  in its centre and deflated at its edge. The wider network is downloaded and cleaned too; the
+  study area's nodes and paths take its values and are otherwise unchanged; scores are rescaled
+  and ranked over the study area. 0 by default.
+- `edge_betweenness_centrality`: the edge betweenness of a NetworkX graph, computed with igraph,
+  with the values and keys of `networkx.edge_betweenness_centrality` (ready for
+  `append_edges_metrics`). Values differ from NetworkX's only where shortest paths tie under
+  rounding, and with weights of 0 (see *Fixed*).
+- `barriers_along_edges`: the barriers along every street segment at once, as a Series, by the
+  rule of `barriers_along`.
 - `CityImageConfig(open_space_districts=True)`: every park of at least `parks_min_area` is a
-  district of its own, with `open_space` True in `districts`. A park has no blocks, so no
-  district of streets covered it (Boston Common was a hole in the districts). The other
-  districts are cut along the parks' outlines, and the nodes within a park take its district.
-  The parks are those of the barriers, downloaded (over the district area) or given as for
-  `district_barriers`. A park's district is, as every district, its part within the study area,
-  kept when at least `parks_min_area` or when nodes are in it. Off by default.
-
-- CI: a `minimum-deps` job installs every direct dependency at the lowest version
-  `pyproject.toml` allows (`uv --resolution lowest-direct`, Python 3.10) and runs the tests.
-
-- `StreetNetwork`: a street network's nodes and edges, checked when it is made. It refuses
-  (`SchemaError`) a pair that is not a network: missing, repeated or non-integer IDs, a `u` or `v`
-  that is not a node, an edge that does not start and end exactly on its nodes' points, geometries
-  other than Points and LineStrings, frames without a CRS or in different ones. It keeps copies
-  indexed by ID, with `x`/`y` and `length` taken from the geometry, so a GeoPackage reload needs no
-  `set_index`. `is_clean(**options)` tells whether `clean_network`, with the same options and
-  defaults, would leave the network as it is, and `clean_problems(**options)` which step would
-  change what; `clean_network` always returns a network clean with the options it was given.
-  `from_lines`, `from_osm`, `from_file` and `to_file` make and write one; unpacking gives the two
-  frames (`nodes, edges = network`).
-
-- The network functions take a `StreetNetwork` in place of `(nodes_gdf, edges_gdf)` and then
-  answer with a `StreetNetwork`: the cleaning steps (`clean_network`, `simplify_graph`,
-  `fix_network_topology`, `fix_fake_self_loops`, `clean_duplicate_nodes`, `clean_duplicate_edges`,
-  `clean_same_vertices_edges`, `fix_dead_ends`, `remove_disconnected_islands`,
-  `correct_edge_geometries`, `consolidate_nodes`, which then consolidates the edges too) and the
-  district steps (`districts_to_nodes_from_edges`, `districts_to_edges_from_nodes`,
-  `amend_nodes_membership`, `find_gateways`). `graph_from_gdf` and
-  `dual_gdf` take one too and answer as for the pair. Calls with the pair are unchanged.
-
-- `CityImage.from_file`: the image written by `CityImage.to_file`, each element from its layer
-  (`None` where the file has none), lists back as lists, `paths` and `nodes` indexed by ID, and
-  its `metadata`. Its `config` is `None`: a configuration cannot always be stored whole
-  (`district_place` may be a polygon); the text of the one used is in the layer metadata
+  district of its own (`open_space` True), cut out of the others; the nodes in a park take its
+  district. The parks are those of the barriers. Off by default.
+- `StreetNetwork`: a street network's nodes and edges, checked when made. It refuses
+  (`SchemaError`) missing, repeated or non-integer IDs, a `u` or `v` that is not a node, an edge
+  that does not start and end exactly on its nodes' points, geometries other than Points and
+  LineStrings, and frames without a CRS or in different ones. It keeps copies indexed by ID, with
+  `x`/`y` and `length` from the geometry. `is_clean(**options)` tells whether `clean_network`
+  with those options would leave it as it is, `clean_problems(**options)` which step would change
+  what. `from_lines`, `from_osm`, `from_file` and `to_file` make and write one; unpacking gives
+  the two frames (`nodes, edges = network`).
+- The cleaning steps (`clean_network` and each of its steps, `correct_edge_geometries`,
+  `consolidate_nodes`), `districts_to_nodes_from_edges` and `districts_to_edges_from_nodes` take a
+  `StreetNetwork` in place of `(nodes_gdf, edges_gdf)` and answer with one; `graph_from_gdf` and
+  `dual_gdf` take one too.
+- `CityImage.from_file`: reads what `CityImage.to_file` writes, each element from its layer
+  (`None` where there is none), lists as lists, `paths` and `nodes` indexed by ID, and
+  `metadata`. Its `config` is `None`; the configuration's text is in the layer metadata
   (`cityImage_config`). `StreetNetwork.from_file` reads lists back too.
-- `graph_from_gdf(..., multi=True)`: a `MultiGraph`, every street an edge, parallel streets
-  included (what `multiGraph_fromGDF` gave).
+- `graph_from_gdf(..., multi=True)`: a `MultiGraph` of every street, parallel ones included.
+- CI tests the lowest versions of the dependencies that `pyproject.toml` allows
+  (`minimum-deps`).
 
 ### Changed
 
 - **⚠ behaviour** `fac` (the facade area of the visual score) is the height times the side of the
-  building's minimum rotated rectangle facing the street nearest it: `visibility_score` takes
+  building's minimum rotated rectangle facing its nearest street: `visibility_score` takes
   `edges_gdf`, and `score_building_components` and `image_of_the_city` pass it their streets.
-  Without streets, the shorter side of that rectangle. It was the shorter side of the building's
-  bounding box on the map's axes, so the same 10 x 40 m building measured 10, 20, 29 or 35 m as
-  it turned by 0, 15, 30 or 45 degrees (in Boston the bounding box was over twice the rotated
-  rectangle for one building in five).
-- **⚠ behaviour** an unknown land use has no pragmatic score. `pragmatic_score` reads a missing
-  or empty `land_uses` list, and an entry that is missing, empty or `"unknown"`, as no land use:
-  such a building's `prag` (and `pScore`) is NaN, and it adds nothing to its neighbours' shares;
-  a building whose neighbours have no known land use is NaN too, an isolated one still 1. An
-  unknown land use was read as `"unclassified"`, so `prag` measured how much of the data had land
-  uses. `buildings_from_osm` no longer gives `"residential"` to a building whose tags give no
-  land use (`building=yes` alone, three buildings in four in Boston): its `land_uses` is empty
-  (`default_land_use="residential"` for the old behaviour). The landmark scores skip the unknown
-  `pScore`, as they skip every unknown component.
-- **⚠ behaviour** `polygonise_partitions(blocks=True)`, and so the districts of
-  `image_of_the_city`, are made of the blocks of the whole network: each block, at least
-  `min_block_width` wide, goes to the partition owning the longest part of its outline, so that a
-  block on the border of two districts belongs to one of them. A district drawn from the blocks
-  its own streets close left out every border block (a third of the study area in Freiburg) and
-  districts overlapped. Outside the blocks a district has a margin of `buffer`; where two
-  margins meet, each point goes to the nearest district. Districts never overlap; on the
-  gallery's cities they cover 72-94% of the study area (was 38-62%). Partitions, node
-  membership and gateways are unchanged.
-- `explore()` draws the edges as one hatched band around all the barriers: two carriageways of a
-  road, or a coast with a road or a railway along it, join instead of overlapping (only the
-  drawing; `edges` keeps every barrier).
-- **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the
-  hull of the nodes). The partition still runs on the wider district network (`district_place`,
-  or the study area and `district_margin`); the polygons were returned whole, so a district
-  reached by a few nodes of the study area could stretch the image for kilometres beyond it (in
-  Boston, 2 km over the Charles).
-
-- `along_water`, `along_within_parks`, `assign_structuring_barriers` and `barriers_along` test
-  every street against the barriers at once, through the spatial index, instead of one street at
-  a time against every barrier. The results are the same but for the fixes under *Fixed*
-  (crossing barriers, bridges, park holes). `barriers_along` no longer uses its
-  `edges_gdf_sindex` argument. On the Paris network of the *Barriers* notebook (154,068
-  segments) the four take about 10 s instead of about 20 minutes.
-- `compute_3d_sight_lines` looks for the buildings that may block a sight line with pieces of the
-  line, at most 200 m long, instead of the whole line's bounding box, which for a long diagonal
-  line holds thousands of buildings it never meets. The candidates, and so the sight lines, are
-  the same; the 2D step is three to four times faster.
-- `find_gateways` compares the districts at the two ends of every street at once, instead of
-  filtering every street for each node. The gateways are the same.
-- `amend_nodes_membership` finds the neighbours of the nodes to amend once per pass, instead of
-  filtering every street for each node, and checks the districts' connectivity on one graph
-  per pass instead of one graph per district; `weight_nodes` counts the services near every
-  node at once, through the spatial index. The results are the same, and amending is several
-  times faster (0.7 s on the docs' Boston network; the connectivity check alone took 4 s).
-
-- `barriers_from_osm`, and so `image_of_the_city`, download every barrier feature (roads, water,
-  coastline, railways, parks) in one Overpass query instead of six. The features are split by
-  kind as the separate queries returned them, so the barriers are the same. A full
-  `image_of_the_city` run sends five queries instead of ten.
-
-- Minimum versions, the lowest that work with `numpy>=2.0` (found by the `minimum-deps` job):
-  `rasterio>=1.4` (`height`, `all`; 1.3 is built against numpy 1 and fails to import, and OSMnx,
-  which imports it when present, fails with it), `folium>=0.15` (`interactive`, `all`; 0.14 has
-  no `pane` for `GeoJson`), `matplotlib>=3.8.4` (`plot`, `all`; earlier 3.8 releases require
-  numpy 1) and `pyproj>=3.5` (what geopandas 1.1.1 already requires).
-
-- **⚠ behaviour** Landmark scores: the weighted sums (`gScore`, `lScore`, and a component made of
-  several indexes, as `sScore`) skip an unknown term instead of counting it as 0. The values are
-  the same wherever something is known; a building of which no term is known now has NaN, not 0
-  (only possible when the structural component is not computed, e.g. visual scores alone on a
-  building without a height). No score code turns an unknown into 0 any longer.
-
-- **⚠ behaviour** `cultural_score(score_column=...)`: a missing or non-numeric score is unknown,
-  not 0. It is skipped (the number skipped is logged), and a building whose historic elements all
-  have one gets NaN; a building with no historic element is still 0.
-
-- `clean_network` repeats its steps until a whole pass changes nothing, with no separate test of
-  when to stop that could disagree with a step (the networks are the same as before).
-
-- **⚠ behaviour** cityImage works in metres only. Every `crs` that chooses the CRS to work in
+  Without streets, the rectangle's shorter side. It was the shorter side of the bounding box,
+  which changed as a building turned.
+- **⚠ behaviour** An unknown land use has no pragmatic score. A missing or empty `land_uses`
+  list, and an entry missing, empty or `"unknown"`, is no land use: the building's `prag` and
+  `pScore` are NaN and it adds nothing to its neighbours' shares (an isolated building is still 1).
+  It was read as `"unclassified"`. `buildings_from_osm` no longer labels a building without
+  land-use tags `"residential"`.
+- **⚠ behaviour** Landmark scores: the weighted sums (`gScore`, `lScore`, and components of several
+  indexes, as `sScore`) skip an unknown term instead of counting it as 0, and are NaN where no
+  term is known. No score code turns an unknown into 0.
+- **⚠ behaviour** `cultural_score(score_column=...)`: a missing or non-numeric score is unknown
+  and skipped (the number is logged); a building whose historic elements all lack one is NaN, a
+  building with none is 0.
+- **⚠ behaviour** `image_of_the_city`: every district is its part within the study area (the hull
+  of the nodes); the partition still runs on the wider district network.
+- **⚠ behaviour** cityImage works in metres. Every `crs` that chooses the CRS to work in
   (`features_from_osm`, `network_from_osm`, `buildings_from_osm`, `barriers_from_osm`,
   `barriers_from_osm_features` and the four `*_barriers_from_osm_features`, `network_from_file`,
   `buildings_from_file`, `network_from_lines`, `image_of_the_city`) takes `None`, for the local
-  UTM zone, or a CRS projected in metres; degrees, feet and world Mercator projections (Web
-  Mercator, EPSG:3857, and Mercator, EPSG:3395, whose metres stretch away from the equator)
-  raise a ValueError, before anything is downloaded or read. They gave lengths, areas and
-  tolerances in those units without a word. With `crs=None`, barriers and `image_of_the_city`
-  project input in such a CRS to its UTM zone (they did so for longitude/latitude only).
-  Building areas are no longer computed on an empty frame, which made GeoPandas warn of a
-  geographic CRS.
-- **⚠ behaviour** `simplify_graph` (and so `clean_network`) keeps every `name`, `maxspeed`,
-  `lit` and `surface` of the segments it merges, as one text separated by `"; "`
-  (`"Via Roma; Via Po"`), as `network_from_osm` does for the ways OSMnx merges; it kept the
-  value covering the most length. A value already joined counts as its parts, so a name is never
-  repeated. The other columns keep the value covering the most length.
-- **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON
-  (`["retail", null]`, `[0.6, 0.4]`); it was comma-separated text, which could not tell `[]` from
-  `[None]`, turned numbers into text and split an item holding a comma. Files written before
-  read back as text. `CityImage.to_file` also stores `metadata` (as JSON) and the configuration
-  (as text) in each layer's metadata.
-- `StreetNetwork.is_clean` stops at the first step that would change the network: on the docs'
-  Boston network, unclean, 0.8 s instead of 2.1 s; a clean network still takes one pass of the
-  steps. `clean_problems` reports the removal of elevators (`highway="elevator"`), which
-  `clean_network` always did; `is_clean` took a network whose only problem was an elevator for
-  clean.
+  UTM zone, or a CRS projected in metres; degrees, feet and world Mercator projections
+  (EPSG:3857, EPSG:3395) raise a ValueError before anything is downloaded or read. With
+  `crs=None`, barriers and `image_of_the_city` project input in such a CRS to its UTM zone.
+- **⚠ behaviour** `simplify_graph` (and so `clean_network`) keeps every `name`, `maxspeed`, `lit`
+  and `surface` of the segments it merges, joined by `"; "` (`"Via Roma; Via Po"`), as
+  `network_from_osm` does; it kept the value covering the most length, as the other columns do.
+- **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file` write a list as JSON (it was
+  comma-separated text); files written before read back as text. `CityImage.to_file` also stores
+  `metadata` and the configuration in each layer's metadata.
+- `barriers_from_osm`, and so `image_of_the_city`, download every barrier kind in one Overpass
+  query, with the same barriers: a full `image_of_the_city` sends five queries.
+- `along_water`, `along_within_parks`, `assign_structuring_barriers`, `barriers_along` and
+  `compute_3d_sight_lines` are much faster, with the same results but for the fixes under
+  *Fixed*. `barriers_along` no longer uses its `edges_gdf_sindex` argument.
+- `explore()` draws the barriers as one hatched band, so barriers side by side join instead of
+  overlapping.
+- Minimum versions, the lowest that work with `numpy>=2.0`: `rasterio>=1.4`, `folium>=0.15`,
+  `matplotlib>=3.8.4`, `pyproj>=3.5`.
 
 ### Deprecated
 
-Every deprecated name still works in 3.2, with a `FutureWarning` that says what to use, and is
-removed in 4.0. The top level goes from 175 names to 103.
+Every deprecated name works until 4.0, with a `FutureWarning` that says what to use.
 
 - Renamed after PEP 8 (old names at the top level and in their module):
   - `graph_fromGDF` → `graph_from_gdf`
@@ -282,237 +177,137 @@ removed in 4.0. The top level goes from 175 names to 103.
   weights they score the same.
 - `pragmatic_score(default_land_use=...)`, `score_building_components(pragmatic_default_land_use=...)`
   and `LandmarkScoringConfig(pragmatic_default_land_use=...)`: a building without a known land use
-  has no pragmatic score; until 4.0 the argument still labels such buildings, with a
-  `FutureWarning`.
+  has no pragmatic score; the argument still labels such buildings.
 
 ### Fixed
 
-- **⚠ behaviour** `dual_gdf` measures the angle with a loop street (one whose two ends are the
-  same junction) along its segment at the junction, as the mean of the turns at its two ends (a
-  route through the loop goes in at one end and out at the other). From end to end a loop has no
-  direction, so its angle with every street at its junction was 0 and every
-  turn through it was free: a loop drew the angular shortest paths and took the highest angular
-  betweenness. Loops are removed by default (`clean_network(self_loops=True)`); this affected
-  networks cleaned with `self_loops=False` or given to `dual_gdf` as they are.
-- **⚠ behaviour** `road_barriers_from_osm_features(include_secondary=True)`, and so
-  `barriers_from_osm` and `CityImageConfig(include_secondary_barriers=True)`, give secondary
-  roads the `barrier_type` `"secondary_road"`, and `assign_structuring_barriers` leaves them out
-  of `sep_barr`, as its exclusion of that type meant. They were `"road"` barriers, and so
-  structuring.
-- **⚠ behaviour** With `CityImageConfig(district_barriers=True)` only the structuring barriers
-  (those of `sep_barr`: water, railways, major roads) cut the district polygons and keep nodes
-  out of a district. Parks and secondary roads did too, though they did not split the partition.
-- **⚠ behaviour** With `CityImageConfig(district_barriers=True)`, when the districts partition a
-  wider area than the study area (`district_network="drive"` with `district_place` or
-  `district_margin`), `image_of_the_city` downloads the barriers over that area. It downloaded
-  them around the study area only, so beyond it the districts went across rivers, railways and
-  major roads: on Boston (districts within 8 km of City Hall, study area 1.5 km) 3,690 streets
-  crossing a barrier were left in the partition, 71 of them over water, and 89 of 166 districts
-  reached across one. With the barriers of the whole area none is left, and the districts are
-  smaller and more (605 partitions, many of them under `min_district_size`). The `edges`
-  element still keeps only the barriers' stretch within the study area. Cutting the district
-  polygons along the barriers and keeping nodes on their side look only at the barriers near
-  each district and node, so the wider barriers do not slow them down (on Boston about 4 s
-  instead of over an hour); the results are the same, except that a node whose way to its
-  district crosses a barrier now looks for a district it reaches among the ten nearest only.
-- **⚠ behaviour** `buildings_height_from_dem_dtm`, `buildings_base_from_dtm` and
-  `assign_elevations_from_rasters` leave the raster's nodata cells, and cells below
-  `min_valid_elev`, out of a building's `base` and `height`. They used to count with their raw
-  values (rasterstats dropped the mask), so a footprint touching a nodata cell of -9999 got a
-  base far below the ground and a height far above it. A building over invalid cells only has a
-  NaN `base` (and `height`).
-- **⚠ behaviour** `structural_score` keeps the courtyards (holes) of 3D buildings when it drops
-  their z; it kept only the outer ring, so the 2D visibility and the neighbours were computed on
-  the filled outline.
-- **⚠ behaviour** `calculate_centrality(measure="betweenness", normalized=True)` normalises as
-  NetworkX does with igraph too; it ignored `normalized`, which only the NetworkX backend applied.
-- `calculate_centrality(measure="betweenness")` on a graph with an edge weight of 0 (two
-  collinear segments in the dual graph, weighted by angle) computes, instead of failing in
-  igraph ("Edge weights must be positive"). A 0 counts as 1e-8 of the total weight: of two
-  routes of the same total, the shortest paths are those with fewer edges of weight 0. NetworkX,
-  which takes weights of 0 as they are, counts some shortest paths more than once through them
-  (1.5 instead of 1 for the middle of three nodes, normalised).
-- `calculate_centrality(weight=None)` counts every edge as 1, and the parallel edges of a
-  `MultiGraph` as one way between their nodes, as NetworkX does; it failed.
-- `compute_3d_sight_lines` takes `MultiPolygon` obstructions; it failed with `AttributeError`.
-- **⚠ behaviour** `parse_height`, and so every height the package reads (`known_heights`), reads
-  feet and inches (`"40'"`, `"40 ft"`, `"40'6\""`, `"12'5"`, `"40′6″"`, in any case, as OSM tags
-  may carry them) and converts them to metres; `"40'"` was 40 m. A number without a unit is in
-  metres, as in OSM.
-- **⚠ behaviour** `buildings_from_file` reads `base_field` (or a `base` column) as heights are
-  read, numbers in strings included (`"12,5 m"`), and a missing or unreadable base is 0, as
-  `compute_3d_sight_lines` takes it (`known_bases`). It was copied as it was, NaN included.
-- **⚠ behaviour** `classify_land_use` gives a list for a list-like cell, also of one value, and
-  a class for a scalar one; a list of one value gave a class. A cell with nothing to classify
-  (missing, empty, or blank text) gives a missing value (a list of missing values gave an empty
-  list, blank text came back as it was).
-- `plot_grid_gdfs_column` and `plot_grid_gdf_columns` draw a grid of one panel (`nrows=1,
-  ncols=1`); they failed with `AttributeError`.
-- A grid plot of one panel with `legend=True` and user-defined `bins` shows its legend; the
-  legend shared by a figure went only on the second panel.
-- `plot_gdf` and the grid plots draw `MultiLineString` layers as `LineString` ones, with their
-  colours and widths (they came out in one colour, at the default width), and `MultiPoint`
-  layers as `Point` ones.
-- **⚠ behaviour** `random_colors_list` returns RGB colours unless `hsv=True`, as documented; it
-  always returned HSV ones.
-- The colorbar of `plot_gdf` and the grid plots labels its ticks with the decimals the most
-  precise one needs for three significant figures, the same for all (`0.000 0.010 ... 0.042`,
-  `0.00 0.25 ... 1.02`; none from 100 up), instead of one decimal, which showed every tick of a
-  range under 0.05 as `0.0` and 0.25 as `0.2`. Its last tick is the maximum (with `>` when
-  `cbar_max_symbol=True`, also for a maximum set below the data's through `norm`), and a tick
-  within 5% of the range below it is left out, so the two labels no longer overlap.
-- The figures use Times New Roman where it is installed, else Liberation Serif, DejaVu Serif or
-  matplotlib's `serif`; asked for by name where it was missing (most Linux systems), it made
-  matplotlib warn on every text drawn.
-- `rand_cmap` takes `seed`: the same seed gives the same colours, without touching NumPy's
-  global random state. The categorical maps of `plot_gdf` and the grid plots, and the districts
-  of `plot_city_image`, are drawn with a fixed seed, so a figure has the same colours each time.
-- Importing cityImage no longer sets pandas' display precision to 3 for the whole session.
-- `explore_city_image` escapes the text shown in its tooltips (street names from OSM), which
-  folium writes into the page as HTML: a name holding `<` or `&` showed garbled, or ran as
-  markup.
-- `clean_duplicate_nodes` merges a node only into one at the same point *and* the same `z`
-  (before, a duplicate could be mapped to a node above it, on a bridge), and does not modify the
-  edges it is given.
-- Point maps drawn with a classification `scheme` or by category no longer emit matplotlib's
-  "No data for colormapping provided via 'c'" warning once per class (geopandas >= 1.2).
-- No calls deprecated by pandas 3 (`inplace=`, `.at` setting a new column) or GeoPandas
-  (`unary_union`) are left in `network_topology`, `visibility3d`, `landmarks` and `centrality`.
-
-#### Found by the contract tests
-
-A suite of contract tests (`tests/contracts/`) now runs every public function over a catalogue of
-difficult inputs (parallel and loop streets, islands, unnoded crossings, one-way streets, 3D
-lines, float noise, empty frames, NaN, Multi* geometries, repeated or non-default indexes, rows in
-another order) and, with Hypothesis, over random networks, buildings, rasters and OSM responses,
-against oracles written independently. It found the following.
-
 *Networks*
 
-- **⚠ behaviour** `network_from_lines`, `clean_duplicate_nodes` and the rest of the cleaning
-  share one notion of "the same point" (coordinates rounded to 1e-10): line ends a float's noise
-  apart make one node, the ends are moved onto it, and lines left with no length are dropped.
-  Before, such ends made separate nodes, and `clean_network` run twice could change the network
-  again.
-- `simplify_graph` recomputes the `length` of a merged edge (it kept the first piece's), and
-  removes the merged nodes by `nodeID`: on a frame with a plain index it removed other nodes.
-- `correct_edge_geometries` finds the nodes by `nodeID` (it used the index) and does not modify
-  its input.
-- Every cleaning step returns its frames indexed as they came in (by ID, or 0..n-1, never with
-  gaps), the index name included.
+- **⚠ behaviour** `dual_gdf` measures the angle with a loop street (both ends at one junction)
+  along its segment at the junction, as the mean of the turns at its two ends; it was 0, so a
+  loop drew the angular shortest paths. Loops are removed by default
+  (`clean_network(self_loops=True)`).
+- **⚠ behaviour** Angles between segments are computed with `atan2`: exact for collinear
+  segments, where `acos` gave turns of up to 1e-6 degrees.
+- **⚠ behaviour** `network_from_lines`, `clean_duplicate_nodes` and the rest of the cleaning share
+  one notion of the same point (coordinates rounded to 1e-10): line ends a float's noise apart
+  make one node, and lines left with no length are dropped.
+- `clean_duplicate_nodes` merges a node only into one at the same point and the same `z` (not
+  one above it, on a bridge), and does not modify the edges it is given.
+- `simplify_graph` recomputes the `length` of a merged edge, and removes the merged nodes by
+  `nodeID` (on a plain index it removed others).
+- **⚠ behaviour** `simplify_graph`: when the pieces of a merged edge tie on an attribute, the
+  value first by its text is kept, whatever the IDs.
+- **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`,
+  `clean_same_vertices_edges`), the one kept has the most attributes, then comes first by its
+  values, whatever the order of the rows.
 - **⚠ behaviour** `remove_disconnected_islands` keeps, of components of the same size, the
-  longest, then the one with the lowest point; it kept the one with the lowest IDs.
-- **⚠ behaviour** Of copies of the same street (`clean_duplicate_edges`, `clean_same_vertices_edges`), the one
-  kept is the one with the most attributes, then the first by its values; it was the first by ID
-  or row order, so the result (e.g. its `oneway`) depended on the order of the rows.
-- **⚠ behaviour** `simplify_graph`: when the pieces of a merged edge tie on an attribute (two
-  names over the same length), the value first by its text is kept; it was the first piece's by
-  ID, so the merged edge's `name` or `oneway`, and through them which copy of a street mapped
-  twice `clean_network` kept, depended on the IDs.
-- `consolidate_edges` keeps real loop streets (it dropped them); `consolidate_nodes` takes an
-  empty network, and with `consolidate_edges_too=True` drops a consolidated node left without
-  edges (it stayed as an orphan).
-- `split_line_at_points` ignores points on, or a rounding error from, the line's ends, and
-  points repeated or a rounding error from a vertex: it cut pieces of almost no length there.
-- **⚠ behaviour** Angles between segments are computed with `atan2` instead of `acos`: exact for
-  collinear segments (`acos` gave up to 1e-6 degrees, and so non-zero turns on straight streets).
-- **⚠ behaviour** `network_from_osm` gives the edges the `length` of their projected geometry, in
-  the CRS units, as every other function does; it kept OSMnx's (metres along the ground, measured
-  before projecting), so `clean_network` changed the length of streets it did not touch (by less
-  than 0.1% in a UTM CRS, much more in Web Mercator).
-- **⚠ behaviour** `network_from_osm`: an edge OSMnx merged from ways of different road types
-  takes the most important of them as its `highway` (motorway, trunk, primary, secondary,
-  tertiary, unclassified, residential, living_street, the `_link`s, service, track, pedestrian,
-  footway, bridleway, cycleway, corridor, path, steps; other types after these); it took the first
-  of the list, which depends on the edge's direction, so the same street could be `path` or
-  `steps`, `trunk` or `trunk_link`. Its `name` is all the names, in alphabetical order and
-  separated by `"; "` as in OSM (`"Bertoldstraße; Stühlingerbrücke"`); it was the first of them.
-  `maxspeed`, `lit` and `surface` are likewise all their values, as text (`"30; 50"`, numbers in
-  order); they stayed lists, in the order of the edge's direction. `lanes` is the largest number
-  of the list; it was the largest as text (`"2"` over `"10"`). `bridge` and `tunnel` are 0 for
-  `no` (and `0`, False), as for the barriers; any value counted as one. Found comparing 3.1.0
-  and 3.2.0 on Freiburg, Sarajevo and Boston.
+  longest, then the one with the lowest point, whatever the IDs.
+- `correct_edge_geometries` finds the nodes by `nodeID` and does not modify its input.
+- Every cleaning step returns its frames indexed as they came in, the index name included.
+- `consolidate_edges` keeps real loop streets; `consolidate_nodes` takes an empty network, and
+  with `consolidate_edges_too=True` drops a consolidated node left without edges.
+- `split_line_at_points` ignores points on, or a rounding error from, the line's ends and
+  vertices.
+- **⚠ behaviour** `network_from_osm` gives the edges the `length` of their projected geometry, as
+  every other function does (it kept OSMnx's length along the ground).
+- **⚠ behaviour** `network_from_osm`, on an edge OSMnx merged from several ways: `highway` is the
+  most important of their road types (`network._HIGHWAY_ORDER`), `name` all the names in
+  alphabetical order joined by `"; "`, `maxspeed`, `lit` and `surface` all their values as text,
+  `lanes` the largest number; `bridge` and `tunnel` are 0 for `no` (and `0`, False). They
+  depended on the edge's direction, or stayed lists.
 
 *Centrality and districts*
 
-- `calculate_centrality` with igraph keeps the isolated nodes at the end of the graph (it failed
-  with `IndexError`/`KeyError`, also on the dual graph of a single street).
-- **⚠ behaviour** Closeness is 0 for a node that reaches no other; it was NaN.
-- **⚠ behaviour** Districts no longer depend on the order of the rows. `identify_regions` and
-  `identify_regions_primal` run Louvain on the graph with its nodes in the order of their
-  position, and number the districts by size, then by lowest point; a node takes the district
-  most frequent among all its nearest streets or polygons (then the lowest), skipping streets
-  without one; `amend_nodes_membership` breaks ties by geometry (larger part, then lowest point;
-  between districts with as many neighbours, the nearest, then the lowest label). The partitions
-  of a given network change.
-- `CityImage.to_file` writes every column: names that a GeoPackage takes for the same (differing
-  only in case, as OSM's `fixme` and `FIXME`, or `fid`) get a suffix `_2`, `_3` ..., with a
-  warning, and durations and integers beyond int64 are written as text. It failed with
-  `FieldError` on such names, and an integer `fid` column vanished silently.
+- **⚠ behaviour** `calculate_centrality(measure="betweenness", normalized=True)` normalises with
+  igraph too, as NetworkX does.
+- `calculate_centrality(measure="betweenness")` takes edge weights of 0 (two collinear segments
+  of the dual graph, weighted by angle), counted as 1e-8 of the total weight.
+- `calculate_centrality(weight=None)` counts every edge as 1, and parallel edges as one way
+  between their nodes, as NetworkX does.
+- `calculate_centrality` with igraph keeps the isolated nodes.
+- **⚠ behaviour** Closeness is 0 for a node that reaches no other (it was NaN).
+- **⚠ behaviour** Districts do not depend on the order of the rows: `identify_regions` and
+  `identify_regions_primal` run Louvain on the nodes in order of position, and number the
+  districts by size, then by lowest point. The partitions of a given network change.
+- **⚠ behaviour** With `CityImageConfig(district_barriers=True)` and a district network wider
+  than the study area, the barriers are downloaded over that area (they were downloaded around
+  the study area only, so beyond it the partition crossed rivers, railways and major roads).
+  `edges` keeps the barriers within the study area.
 
 *Barriers*
 
+- **⚠ behaviour** `road_barriers_from_osm_features(include_secondary=True)`, and so
+  `barriers_from_osm` and `CityImageConfig(include_secondary_barriers=True)`, give secondary
+  roads `barrier_type="secondary_road"`, which is not structuring (`sep_barr`); they were
+  `"road"`.
 - **⚠ behaviour** `barriers_along`, `barriers_along_edges` and `along_water` leave out a barrier
-  that crosses the street, as their docstrings said; they left out only those touching it. A
-  barrier of several rows (one `barrierID`) is judged as one, and listed once.
-- **⚠ behaviour** `along_water` keeps `a_rivers` on bridges: the water along the street, except
-  the water it crosses. It emptied it.
+  that crosses the street, as documented (they left out only those touching it); a barrier of
+  several rows (one `barrierID`) is judged and listed once.
+- **⚠ behaviour** `along_water` keeps `a_rivers` on bridges: the water along the street, but
+  the water it crosses.
 - **⚠ behaviour** `park_barriers_from_osm_features` keeps the holes of a park wider than 20 m
-  (each a ring of its own, of type `"park"`), and `along_within_parks` and the open-space
-  districts take a park's area without them: a street in an enclave within a park is not "within"
-  it. The holes were filled.
+  (rings of type `"park"`), and `along_within_parks` and the open-space districts take a park
+  without them.
 
-*Schema, buildings and land uses*
+*Buildings, heights and land uses*
 
-- **⚠ behaviour** `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` report a
-  frame whose IDs repeat or are missing as not valid, and the `standardize_*` functions raise a
-  `ValueError` saying why; such frames went through.
-- `ensure_building_schema_defaults` reads `base` as `known_bases` does (0 where missing).
-- **⚠ behaviour** `select_buildings_by_study_area(method="polygon")` without a polygon raises a
-  `ValueError`; it returned every building. An empty frame gives an empty copy.
-- **⚠ behaviour** `land_use_from_polygons` weighs a land-use polygon identical to a building
-  with the others; a shortcut gave the building that polygon's labels only (and none at all when
-  it had none), so the result depended on the order of the polygons.
-- **⚠ behaviour** `attach_sparse_land_uses` reads list-like cells as lists (they were read as
-  text, `"['Retail', 'offices']"`), and orders a building's land uses by weight, then by name; the
-  order was that of the rows.
-- `buildings_from_osm` returns an empty frame when there is no polygonal building (an empty
-  answer, or points only); it failed, with or without `crs`. Without `crs` the empty frame is in
-  lon/lat, as an empty network.
-
-*Heights and visibility*
-
-- `assign_building_heights_from_other_gdf` works when no detailed building overlaps a building;
-  it failed with `ValueError`.
-- `buildings_height_from_dem_dtm` and `assign_height_from_dtm` return the caller's geometry; they
-  returned it repaired (`buffer(0)`) and, when the rasters were in another CRS, projected there
-  and back.
+- **⚠ behaviour** `buildings_height_from_dem_dtm`, `buildings_base_from_dtm` and
+  `assign_elevations_from_rasters` leave the raster's nodata cells, and cells below
+  `min_valid_elev`, out of `base` and `height`; a building over invalid cells only has NaN.
 - **⚠ behaviour** `assign_height_from_dtm` (and so `assign_elevations_from_rasters`) gives a node
-  off the raster a NaN `z`; it got the nodata value, or 0 when the raster declares none.
-- `compute_3d_sight_lines` with no visible line returns a frame with the columns and dtypes of
-  one with lines; it had `geometry` only.
-- **⚠ behaviour** `landmark_weight_sensitivity` counts every building tied with the `top_k`-th in
-  the top `top_k`; which of them were counted depended on the order of the rows, so
-  `top_k_overlap` could be 1 or 0 for the same buildings.
+  off the raster a NaN `z` (it got the nodata value, or 0).
+- **⚠ behaviour** `parse_height`, and so every height read (`known_heights`), converts feet and
+  inches (`"40'"`, `"40 ft"`, `"40'6\""`, `"40′6″"`) to metres; a number without a unit is in
+  metres, as in OSM.
+- **⚠ behaviour** `buildings_from_file` reads `base_field` (or a `base` column) as heights are
+  read, and a missing or unreadable base is 0 (`known_bases`); `ensure_building_schema_defaults`
+  reads `base` the same way.
+- **⚠ behaviour** `structural_score` keeps the courtyards of 3D buildings when it drops their z.
+- `assign_building_heights_from_other_gdf` works when no detailed building overlaps a building.
+- `buildings_height_from_dem_dtm` and `assign_height_from_dtm` return the caller's geometry,
+  neither repaired nor reprojected.
+- `buildings_from_osm` returns an empty frame when there is no polygonal building.
+- **⚠ behaviour** `select_buildings_by_study_area(method="polygon")` without a polygon raises a
+  `ValueError` (it returned every building).
+- **⚠ behaviour** `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` report
+  repeated or missing IDs as not valid, and the `standardize_*` functions raise a `ValueError`.
+- **⚠ behaviour** `classify_land_use` gives a list for a list-like cell, even of one value, and a
+  class for a scalar; a cell with nothing to classify gives a missing value.
+- **⚠ behaviour** `land_use_from_polygons` weighs a land-use polygon identical to a building
+  with the others, whatever the order of the polygons.
+- **⚠ behaviour** `attach_sparse_land_uses` reads list-like cells as lists, and orders a
+  building's land uses by weight, then by name.
+- `None`, NaN, `pd.NA` and `NaT` are one missing value everywhere (land-use tokens and shares,
+  highway types, the districts' node order).
 
-*Plots*
+*Visibility and scores*
 
-- `plot_gdf` and the grid plots draw frames with a repeated index label, a column with one value
-  only or without any (drawn in the grey of a missing category), and frames with no row; they
-  failed. `rand_cmap` takes one label (or none).
+- `compute_3d_sight_lines` takes `MultiPolygon` obstructions, and with no visible line returns a
+  frame with the columns and dtypes of one with lines.
+- **⚠ behaviour** `landmark_weight_sensitivity` counts in the top `top_k` every building tied
+  with the `top_k`-th, whatever the order of the rows.
 
-- A missing value read as text in a few helpers: in land-use tokens NaN, `pd.NA` and `NaT` became
-  the labels `nan`, `na` and `nat` (only `None` was skipped); in `buildings_from_osm` a missing
-  land-use entry got a share (NaN alone gave `[1.0]`) or shortened `land_uses_overlap` against
-  `land_uses`; in `image_of_the_city` a `pd.NA` highway read as a type `NA`; in the district
-  partition's node order a NaN `x`/`y` did not fall back to the geometry. `None`, NaN, `pd.NA` and
-  `NaT` are now one missing value in all of them, tested by one helper (`_is_missing_scalar`, in
-  `data_utils`; it had two copies).
+*Files and plots*
 
-- **⚠ behaviour** `CityImage.to_file` and `StreetNetwork.to_file`: a missing item of a list is
-  written as an empty place (`"retail, "`), whether it was `None` or NaN; it was the text `None`
-  or `nan`, which reads back as a value. The places are kept, so `land_uses` and
-  `land_uses_overlap` stay aligned.
+- `CityImage.to_file` writes every column: names a GeoPackage takes for the same (differing only
+  in case, or `fid`) get a suffix `_2`, `_3` ..., with a warning, and durations and integers
+  beyond int64 are written as text.
+- `plot_gdf` and the grid plots draw a grid of one panel, with its legend; `MultiLineString` and
+  `MultiPoint` layers as `LineString` and `Point` ones; frames with a repeated index label, a
+  column with one value or none, and frames with no row.
+- **⚠ behaviour** `random_colors_list` returns RGB colours unless `hsv=True`, as documented.
+- The colorbar labels its ticks with the decimals three significant figures need, the same for
+  all; its last tick is the maximum (with `>` when `cbar_max_symbol=True`), and a tick too close
+  to it is left out.
+- The figures use Times New Roman where it is installed, else Liberation Serif, DejaVu Serif or
+  matplotlib's `serif`, without a warning on every text.
+- `rand_cmap` takes `seed`, without touching NumPy's global random state; the categorical maps
+  and the districts of `plot_city_image` use a fixed seed, so a figure keeps its colours.
+- Point maps drawn by class or category no longer warn once per class.
+- `explore_city_image` escapes the text of its tooltips (street names from OSM).
+- Importing cityImage no longer sets pandas' display precision.
+- No calls deprecated by pandas 3 or GeoPandas are left.
 
 ### Documentation
 
@@ -520,11 +315,8 @@ against oracles written independently. It found the following.
   Overpass servers without being banned, and how to point cityImage at an Overpass instance of
   one's own.
 - The notebooks compute the edge betweenness and the angular betweenness of the dual graph with
-  igraph (`edge_betweenness_centrality`, `calculate_centrality`) instead of NetworkX: 20 minutes
-  less on the Boston networks. The angular betweenness changes a little: igraph counts as equal
-  two routes whose angles add up to the same total in a different order, NetworkX keeps one of
-  them by the last bit of the sum. On Boston's dual graph, against exact (integer) arithmetic,
-  igraph moves 0.13% of the total betweenness, NetworkX 0.73%.
+  igraph (`edge_betweenness_centrality`, `calculate_centrality`). The angular betweenness changes
+  a little, where routes tie under rounding.
 
 ## [3.1.0] — 2026-12-13
 
