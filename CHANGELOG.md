@@ -8,6 +8,12 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Added
+
+- `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (so `StreetNetwork`
+  and the `standardize_*` functions too) warn when a frame with rows is in a CRS that does not
+  measure in metres (degrees, feet, a world Mercator): cityImage takes CRS units as metres.
+
 ### Changed
 
 - **⚠ behaviour** `3dvis` divides each sight-line measure (the longest line, and for

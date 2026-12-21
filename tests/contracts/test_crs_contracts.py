@@ -5,7 +5,8 @@ UTM zone, or a projected CRS in metres; it refuses any other (degrees, feet, wor
 a ValueError before it reads or downloads anything. ``LABEL`` lists the functions whose ``crs``
 only names, or checks, the CRS of frames they are given. Every public function with a ``crs``
 parameter is in one of the two, so a new one has to be classified here. The CRS a ``WORKING``
-function accepts is the one its frames come out in.
+function accepts is the one its frames come out in. ``validate_nodes_gdf``, ``validate_edges_gdf``
+and ``validate_buildings_gdf`` warn, at the caller's line, for a frame in a CRS not in metres.
 """
 
 from __future__ import annotations
@@ -92,3 +93,29 @@ def test_a_crs_not_in_metres_is_refused_before_anything_is_read(name, crs, monke
     ]
     with pytest.raises(ValueError, match="projected CRS in metres"):
         function(*[None] * len(required), crs=crs)
+
+
+def _frames(crs):
+    from tests.contracts import catalogue as cat
+
+    nodes, edges = cat.network_in("crescent", "id_index")
+    buildings = gpd.GeoDataFrame({"buildingID": [1]}, geometry=[nodes.geometry.iloc[0].buffer(5)])
+    return {
+        "nodes_gdf": nodes.set_crs(crs, allow_override=True),
+        "edges_gdf": edges.set_crs(crs, allow_override=True),
+        "buildings_gdf": buildings.set_crs(crs),
+    }
+
+
+@pytest.mark.parametrize("crs", REFUSED + ACCEPTED[:1], ids=str)
+@pytest.mark.parametrize("frame", ["nodes_gdf", "edges_gdf", "buildings_gdf"])
+def test_validating_a_frame_warns_when_its_crs_is_not_in_metres(frame, crs):
+    import warnings
+
+    validate = getattr(cityImage, f"validate_{frame}")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        validate(_frames(crs)[frame])
+    mine = [w for w in caught if "does not measure in metres" in str(w.message)]
+    assert len(mine) == (crs in REFUSED)
+    assert all(w.filename == __file__ for w in mine)

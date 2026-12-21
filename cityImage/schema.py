@@ -8,6 +8,7 @@ cityImage to own the whole loading/cleaning pipeline.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -168,14 +169,33 @@ def _id_problem(gdf: pd.DataFrame, column: str) -> str:
     return ""
 
 
+def _warn_if_not_in_metres(gdf: gpd.GeoDataFrame, frame_name: str) -> None:
+    """A UserWarning, at the line that called cityImage, when ``gdf`` has rows and a CRS that does
+    not measure in metres (degrees, feet, a world Mercator): cityImage takes CRS units as metres."""
+    from ._deprecation import _first_frame_outside_cityimage
+    from .geometry import _is_metric
+
+    if gdf.empty or gdf.crs is None or _is_metric(gdf.crs):
+        return
+    warnings.warn(
+        f"{frame_name} is in {gdf.crs.name!r}, which does not measure in metres: cityImage takes "
+        f"lengths, areas and distances in CRS units as metres; project it first, e.g. "
+        f"{frame_name}.to_crs({frame_name}.estimate_utm_crs())",
+        UserWarning,
+        stacklevel=_first_frame_outside_cityimage(),
+    )
+
+
 def validate_nodes_gdf(nodes_gdf: gpd.GeoDataFrame) -> SchemaReport:
     """Validate the minimal cityImage node table contract: the columns, the geometries, and a
-    ``nodeID`` that is never missing nor repeated."""
+    ``nodeID`` that is never missing nor repeated. A frame in a CRS that does not measure in metres
+    gets a UserWarning."""
     missing = missing_columns(nodes_gdf, REQUIRED_NODES_COLUMNS)
     if missing:
         return SchemaReport("nodes_gdf", False, missing, "missing required columns")
 
     require_geometry(nodes_gdf, frame_name="nodes_gdf")
+    _warn_if_not_in_metres(nodes_gdf, "nodes_gdf")
     problem = _id_problem(nodes_gdf, NODE_ID)
     if problem:
         return SchemaReport("nodes_gdf", False, (), problem)
@@ -184,12 +204,14 @@ def validate_nodes_gdf(nodes_gdf: gpd.GeoDataFrame) -> SchemaReport:
 
 def validate_edges_gdf(edges_gdf: gpd.GeoDataFrame) -> SchemaReport:
     """Validate the minimal cityImage edge table contract: the columns, the geometries, and an
-    ``edgeID`` that is never missing nor repeated."""
+    ``edgeID`` that is never missing nor repeated. A frame in a CRS that does not measure in metres
+    gets a UserWarning."""
     missing = missing_columns(edges_gdf, REQUIRED_EDGES_COLUMNS)
     if missing:
         return SchemaReport("edges_gdf", False, missing, "missing required columns")
 
     require_geometry(edges_gdf, frame_name="edges_gdf")
+    _warn_if_not_in_metres(edges_gdf, "edges_gdf")
     problem = _id_problem(edges_gdf, EDGE_ID)
     if problem:
         return SchemaReport("edges_gdf", False, (), problem)
@@ -203,7 +225,8 @@ def validate_buildings_gdf(
     require_height: bool = False,
 ) -> SchemaReport:
     """Validate the minimal cityImage building table contract: the columns, the geometries, and a
-    ``buildingID`` that is never missing nor repeated."""
+    ``buildingID`` that is never missing nor repeated. A frame in a CRS that does not measure in metres
+    gets a UserWarning."""
     required = list(REQUIRED_BUILDINGS_COLUMNS)
     if require_height:
         required.append(HEIGHT)
@@ -215,6 +238,7 @@ def validate_buildings_gdf(
         return SchemaReport("buildings_gdf", False, missing, "missing required columns")
 
     require_geometry(buildings_gdf, frame_name="buildings_gdf")
+    _warn_if_not_in_metres(buildings_gdf, "buildings_gdf")
     problem = _id_problem(buildings_gdf, BUILDING_ID)
     if problem:
         return SchemaReport("buildings_gdf", False, (), problem)
