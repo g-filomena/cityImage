@@ -151,3 +151,9 @@ docs/logoOriginal.png
 
 # Hypothesis example database
 .hypothesis/
+
+# local analysis scripts (district experiments, test profiling), not part of the package
+scripts/district_gaps.py
+scripts/district_voronoi.py
+scripts/profile_tests.py
+scripts/profile_notebook_cell.py
