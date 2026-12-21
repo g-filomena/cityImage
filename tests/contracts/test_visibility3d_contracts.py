@@ -291,6 +291,57 @@ def test_compute_3d_sight_lines_with_nothing_visible_has_the_columns(tmp_path):
 # --- helpers without dask -------------------------------------------------------------------
 
 
+def _blocks_by_intersection(endpoint, footprint, top, eps=1e-6):
+    """The rule of ``_footprint_blocks`` read off GEOS's intersection of the line's plan with
+    the footprint: more than ``eps`` long, and one of its vertices at or under the roof."""
+    crossing = LineString(endpoint[:, :2]).intersection(footprint)
+    if crossing.length <= eps:
+        return False
+    start, direction = endpoint[0, :2], endpoint[1, :2] - endpoint[0, :2]
+    t = (shapely.get_coordinates(crossing) - start) @ direction / (direction @ direction)
+    z = endpoint[0, 2] + t * (endpoint[1, 2] - endpoint[0, 2])
+    return bool((z <= top + eps).any())
+
+
+def test_a_footprint_blocks_a_line_as_their_intersection_says():
+    # Lines between the footprints' own vertices (along an edge, through a corner, touching
+    # one, across a hole, between two parts) and points around them, at heights about the
+    # roofs: the footprint test agrees with the intersection, pair by pair.
+    from cityImage.visibility3d import _AnalyticOccluders, _footprint_blocks
+
+    square = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    footprints = [
+        square,
+        Polygon([(20, 0), (30, 0), (30, 4), (24, 4), (24, 10), (20, 10)]),  # an L
+        Polygon(
+            [(40, 0), (52, 0), (52, 12), (40, 12)], [[(44, 4), (48, 4), (48, 8), (44, 8)]]
+        ),  # a courtyard
+        MultiPolygon(
+            [Polygon([(0, 20), (5, 20), (5, 25)]), Polygon([(5, 25), (10, 25), (10, 30)])]
+        ),
+        Polygon([(20, 20), (30, 20), (30, 20.0000001), (20, 20.0000001)]),  # a sliver
+    ]
+    tops = [10.0, 12.0, 8.0, 9.0, 11.0]
+    buildings = gpd.GeoDataFrame(
+        {"buildingID": [1, 2, 3, 4, 5], "height": tops, "base": 0.0}, geometry=footprints
+    )
+    occluders = _AnalyticOccluders(buildings)
+
+    rng = np.random.default_rng(0)
+    vertices = np.unique(shapely.get_coordinates(np.array(footprints, dtype=object)), axis=0)
+    points = np.vstack([vertices, rng.uniform(-5, 57, size=(40, 2)), [[5, -5], [5, 15], [-5, 0]]])
+    a, b = np.triu_indices(len(points), 1)
+    plans = np.stack([points[a], points[b]], axis=1)
+    heights = rng.choice([0.0, 8.0, 9.0, 10.0, 12.0, 15.0], size=(len(plans), 2, 1))
+    endpoint = np.concatenate([plans, heights], axis=2)
+
+    for k, (footprint, top) in enumerate(zip(footprints, tops, strict=True)):
+        blocks = _footprint_blocks(endpoint, np.full(len(endpoint), k), occluders)
+        expected = [_blocks_by_intersection(line, footprint, top) for line in endpoint]
+        assert blocks.tolist() == expected, k
+    assert not _footprint_blocks(endpoint[:5], np.full(5, -1), occluders).any()
+
+
 @st.composite
 def rings(draw):
     n = draw(st.integers(3, 12))

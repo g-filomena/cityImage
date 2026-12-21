@@ -45,8 +45,11 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - `dual_gdf` and `dual_graph_from_gdf` are faster, with the same output: on Boston's drive
   network (26 000 streets), 9.1 s -> 3.7 s together. The turns are computed from the streets'
   coordinates instead of a pair of new lines each, and the dual edges' lines in one call.
-- `compute_3d_sight_lines` finds the candidate obstructions about a quarter faster, with the same
-  sight lines (the line-box clip takes the larger and smaller of two columns directly).
+- `compute_3d_sight_lines` is faster, with the same sight lines: on the Boston docs data (one
+  observer in 20, 2514 targets) 257 s -> 148 s. Whether a building blocks a line is read from
+  where the line meets the footprint's edges (numpy, with GEOS's point test for the pieces
+  inside) instead of building their intersection, and the line-box clip of the candidate search
+  takes the larger and smaller of two columns directly.
 
 ### Deprecated
 

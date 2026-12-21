@@ -1146,14 +1146,18 @@ def _find_obstructions_2d(sub_chunk, obstructions_gdf, obstructions_sindex, slic
 
 ## Step 3 ###########################
 class _AnalyticOccluders:
-    """Footprint polygons and roof heights for the analytic 3D visibility test.
+    """Footprints and roof heights for the analytic 3D visibility test.
 
     The obstruction buildings are vertical extrusions (flat roofs), so a sight line is
     occluded by a building exactly when the line's planimetric projection crosses the
     building footprint AND the line dips to or below the roof somewhere over that crossing.
-    That is a closed-form test on the footprint polygon and the ``height + base`` roof
-    elevation — no triangulated mesh or ray tracing is needed. This holds the per-building
-    footprint polygon and roof top keyed by ``buildingID``.
+    That is a closed-form test on the footprint and the ``height + base`` roof elevation — no
+    triangulated mesh or ray tracing is needed (see ``_footprint_blocks``).
+
+    Buildings are held by position (``position`` maps a ``buildingID`` to it): ``polygons``
+    (prepared; None for a missing or empty footprint), ``tops``, and every edge of every ring
+    of the footprint (``edge_a`` -> ``edge_b``), a building's ``edge_count`` edges from
+    ``edge_start``.
     """
 
     def __init__(self, obstructions_gdf):
@@ -1169,9 +1173,107 @@ class _AnalyticOccluders:
             else:  # a ring or closed line
                 polys[i] = shapely.Polygon(geom)
         ids = obstructions_gdf["buildingID"].to_numpy()
-        tops = (obstructions_gdf["height"] + obstructions_gdf["base"]).to_numpy(dtype=float)
-        self.poly_by_id = dict(zip(ids, polys, strict=False))
-        self.top_by_id = dict(zip(ids, tops, strict=False))
+        self.position = {building: k for k, building in enumerate(ids)}
+        self.tops = (obstructions_gdf["height"] + obstructions_gdf["base"]).to_numpy(dtype=float)
+        self.polygons = polys
+        known = np.nonzero(np.array([poly is not None for poly in polys], dtype=bool))[0]
+        shapely.prepare(polys[known])
+
+        parts, part_of = shapely.get_parts(polys[known], return_index=True)
+        rings, ring_of = shapely.get_rings(parts, return_index=True)
+        coords, coord_of = shapely.get_coordinates(rings, return_index=True)
+        same_ring = coord_of[1:] == coord_of[:-1]
+        building = known[part_of[ring_of[coord_of[:-1][same_ring]]]]
+        order = np.argsort(building, kind="stable")
+        self.edge_a = coords[:-1][same_ring][order]
+        self.edge_b = coords[1:][same_ring][order]
+        self.edge_count = np.bincount(building, minlength=len(ids))
+        self.edge_start = np.cumsum(self.edge_count) - self.edge_count
+
+
+def _expand(count, start):
+    """For items owning ``count[k]`` consecutive entries from ``start[k]``: each entry's item
+    and its index."""
+    item = np.repeat(np.arange(count.size), count)
+    first = np.repeat(np.cumsum(count) - count, count)
+    return item, np.repeat(start, count) + (np.arange(item.size) - first)
+
+
+def _footprint_blocks(endpoint, positions, occluders, eps=1e-6, chunk=20000):
+    """Whether each building blocks each sight line: pair k is the line ``endpoint[k]``
+    (observer and target, x, y, z) and the building at ``positions[k]`` (-1: none).
+
+    The building blocks when the line's 2D projection runs through its closed footprint for
+    more than ``eps`` and the line is at or below its roof (``+ eps``) at one of the points
+    where it meets the footprint: where it crosses or touches its boundary, or an end of a
+    stretch inside. Height is linear along the line, so that is its lowest point there. This
+    is what the line's intersection with the footprint gives (its length and its vertices),
+    without building it: the line is cut where it meets the footprint's edges, and each piece
+    is inside or out as its midpoint (GEOS's point test on the prepared footprint).
+    """
+    if len(positions) > chunk:
+        return np.concatenate(
+            [
+                _footprint_blocks(endpoint[k : k + chunk], positions[k : k + chunk], occluders, eps)
+                for k in range(0, len(positions), chunk)
+            ]
+        )
+    import shapely
+
+    n = len(positions)
+    found = positions >= 0
+    pos = np.where(found, positions, 0)
+    p0 = endpoint[:, 0, :2]
+    d = endpoint[:, 1, :2] - p0
+    z0 = endpoint[:, 0, 2]
+    dz = endpoint[:, 1, 2] - z0
+    length = np.hypot(d[:, 0], d[:, 1])
+    count = np.where(found, occluders.edge_count[pos], 0)
+
+    # Where the line meets each edge, as t along the line: a crossing, or the two ends of an
+    # overlap with a collinear edge.
+    pair, edge = _expand(count, occluders.edge_start[pos])
+    q0 = occluders.edge_a[edge]
+    e = occluders.edge_b[edge] - q0
+    dd = d[pair]
+    w = q0 - p0[pair]
+    denom = dd[:, 0] * e[:, 1] - dd[:, 1] * e[:, 0]
+    w_cross_d = w[:, 0] * dd[:, 1] - w[:, 1] * dd[:, 0]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = (w[:, 0] * e[:, 1] - w[:, 1] * e[:, 0]) / denom
+        s = w_cross_d / denom
+        dd2 = np.einsum("ij,ij->i", dd, dd)
+        ta = np.einsum("ij,ij->i", w, dd) / dd2
+        tb = np.einsum("ij,ij->i", w + e, dd) / dd2
+    crosses = (denom != 0) & (t >= 0) & (t <= 1) & (s >= 0) & (s <= 1)
+    low = np.maximum(np.minimum(ta, tb), 0)
+    high = np.minimum(np.maximum(ta, tb), 1)
+    overlaps = (denom == 0) & (w_cross_d == 0) & (low <= high)
+    met_pair = np.concatenate([pair[crosses], pair[overlaps], pair[overlaps]])
+    met_t = np.concatenate([t[crosses], low[overlaps], high[overlaps]])
+
+    # The line cut there (and at its ends): each piece inside or out as its midpoint.
+    cut_pair = np.concatenate([met_pair, np.arange(n), np.arange(n)])
+    cut_t = np.concatenate([met_t, np.zeros(n), np.ones(n)])
+    order = np.lexsort((cut_t, cut_pair))
+    cut_pair, cut_t = cut_pair[order], cut_t[order]
+    piece = (cut_pair[1:] == cut_pair[:-1]) & (cut_t[1:] > cut_t[:-1])
+    piece_pair = cut_pair[:-1][piece]
+    t_from, t_to = cut_t[:-1][piece], cut_t[1:][piece]
+    middle = p0[piece_pair] + ((t_from + t_to) / 2)[:, None] * d[piece_pair]
+    inside = found[piece_pair] & shapely.intersects_xy(
+        occluders.polygons[pos[piece_pair]], middle[:, 0], middle[:, 1]
+    )
+    piece_pair, t_from, t_to = piece_pair[inside], t_from[inside], t_to[inside]
+
+    inside_length = np.bincount(
+        piece_pair, weights=(t_to - t_from) * length[piece_pair], minlength=n
+    )
+    point_pair = np.concatenate([met_pair, piece_pair, piece_pair])
+    point_t = np.concatenate([met_t, t_from, t_to])
+    low_enough = z0[point_pair] + point_t * dz[point_pair] <= occluders.tops[pos[point_pair]] + eps
+    under_roof = np.bincount(point_pair[low_enough], minlength=n) > 0
+    return found & (inside_length > eps) & under_roof
 
 
 def _analytic_obstructions_3d(
@@ -1179,21 +1281,20 @@ def _analytic_obstructions_3d(
 ):
     """Return the visible subset of candidate sight lines, tested analytically.
 
-    For every (line, candidate-building) pair, intersect the line's 2D projection with the
-    building footprint; where that intersection has positive length the line crosses the
-    footprint, and the building occludes the line when the line's height over the crossing
-    falls to or below the roof (``height + base``). A line is visible when none of its
-    candidate buildings occlude it. This reproduces the ray-traced visibility exactly for
-    vertical-extrusion buildings, and — unlike a mesh ray cast — a building that merely
-    touches the line at an endpoint (its shared roof corner) yields a zero-length
-    intersection and correctly does not occlude.
+    For every (line, candidate-building) pair, the building occludes the line when the line's
+    2D projection runs through the footprint for a positive length and the line's height
+    there falls to or below the roof (``height + base``; see ``_footprint_blocks``). A line is
+    visible when none of its candidate buildings occlude it. This reproduces the ray-traced
+    visibility exactly for vertical-extrusion buildings, and — unlike a mesh ray cast — a
+    building that merely touches the line at an endpoint (its shared roof corner) meets it
+    over no length and does not occlude.
 
     Parameters
     ----------
     potential_sight_lines : geopandas.GeoDataFrame
         Candidate sight lines with 3D ``geometry`` and a candidate-obstruction column.
     occluders : _AnalyticOccluders
-        Footprint polygons and roof tops keyed by ``buildingID``.
+        Footprints and roof tops of the obstruction buildings.
     potential_obstructions_column : str
         Column holding, per line, the list of candidate obstruction building IDs.
     eps : float, default 1e-6
@@ -1213,7 +1314,6 @@ def _analytic_obstructions_3d(
     endpoint = shapely.get_coordinates(
         np.asarray(potential_sight_lines.geometry, dtype=object), include_z=True
     ).reshape(-1, 2, 3)
-    lines2d = shapely.linestrings(endpoint[:, :, :2])
 
     matches = potential_sight_lines[potential_obstructions_column].tolist()
     counts = np.fromiter((len(m) for m in matches), dtype=np.int64, count=n)
@@ -1225,36 +1325,17 @@ def _analytic_obstructions_3d(
     # Early-exit rounds: a line is occluded as soon as ONE candidate blocks it, so test the
     # r-th candidate of every still-unresolved line together (vectorised), drop the ones it
     # blocks, and advance. In a dense city most lines block on an early candidate, so this
-    # touches a few candidates per line instead of exhaustively intersecting all of them.
+    # touches a few candidates per line instead of exhaustively testing all of them.
     for r in range(max_candidates):
         active = np.nonzero(~blocked & (counts > r))[0]
         if active.size == 0:
             break
-        bids = np.fromiter((matches[i][r] for i in active), dtype=np.int64, count=active.size)
-        polys = np.array([occluders.poly_by_id.get(b) for b in bids], dtype=object)
-        tops = np.array([occluders.top_by_id.get(b, np.inf) for b in bids], dtype=float)
-
-        inter = shapely.intersection(lines2d[active], polys)
-        real = shapely.length(inter) > eps
-        if not real.any():
-            continue
-
-        ridx = np.nonzero(real)[0]
-        coords, cidx = shapely.get_coordinates(inter[ridx], return_index=True)
-        real_lines = active[ridx]
-        p_obs = endpoint[real_lines, 0][cidx]
-        p_tgt = endpoint[real_lines, 1][cidx]
-        direction = p_tgt[:, :2] - p_obs[:, :2]
-        seglen2 = np.einsum("ij,ij->i", direction, direction)
-        seglen2 = np.where(seglen2 == 0.0, 1.0, seglen2)
-        t = np.einsum("ij,ij->i", coords - p_obs[:, :2], direction) / seglen2
-        z = p_obs[:, 2] + t * (p_tgt[:, 2] - p_obs[:, 2])
-        # Height is linear in t, so the line's minimum over a crossing is at one of the
-        # intersection vertices: the candidate blocks if any vertex sits at/under its roof.
-        below = z <= tops[ridx][cidx] + eps
-        crossing_blocked = np.zeros(ridx.size, dtype=bool)
-        np.logical_or.at(crossing_blocked, cidx, below)
-        blocked[real_lines[crossing_blocked]] = True
+        positions = np.fromiter(
+            (occluders.position.get(matches[i][r], -1) for i in active),
+            dtype=np.int64,
+            count=active.size,
+        )
+        blocked[active[_footprint_blocks(endpoint[active], positions, occluders, eps)]] = True
 
     return potential_sight_lines.loc[~blocked].reset_index(drop=True)
 
