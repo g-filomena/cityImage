@@ -15,6 +15,7 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   the buildings reached, instead of rescaling it min-max. The least visible building a sight
   line reaches used to score 0, like a building none reaches; it now scores above 0, and only
   an unreached building scores 0.
+- The landmark notebooks use the package's default weights.
 
 ### Deprecated
 
