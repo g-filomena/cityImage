@@ -8,11 +8,14 @@
   convex hull) or lying within reach of them (``blocks=True``); with ``blocks=True`` the
   districts do not overlap and every block of the network at least ``min_block_width`` wide
   lies in one of them.
+- ``district_polygons``: the districts tile the area (they cover it and do not overlap); each
+  street's centroid lies in its district's polygon; streets without a district are left out;
+  the polygons do not depend on the input's IDs, index or row order.
 - ``districts_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
 - ``districts_to_edges_from_nodes``: ``_u``/``_v`` are the ends' districts, ``_uv`` theirs when
   they agree and ``INVALID_DISTRICT`` otherwise.
-- ``find_gateways``: exactly the nodes with a neighbour in another district.
-- ``amend_nodes_membership``: afterwards every district has at least ``min_size_district`` nodes
+- ``_find_gateways`` (behind the deprecated ``find_gateways``): exactly the nodes with a neighbour in another district.
+- ``_amend_nodes_membership`` (behind the deprecated ``amend_nodes_membership``): afterwards every district has at least ``min_size_district`` nodes
   and is connected; a node of a valid district is left where it was.
 - None modifies its input.
 """
@@ -182,7 +185,7 @@ def test_districts_to_edges_from_nodes(layout):
 def test_find_gateways(layout):
     nodes, edges = _nodes_with_districts(layout)
     copies = inv.snapshot(nodes, edges)
-    out = ci.find_gateways(nodes, edges, "p_topo")
+    out = ci.regions._find_gateways(nodes, edges, "p_topo")
     inv.assert_unchanged([nodes, edges], copies)
     district = dict(zip(nodes["nodeID"], nodes["p_topo"], strict=True))
     boundary = set()
@@ -199,7 +202,7 @@ def test_find_gateways(layout):
 def test_amend_nodes_membership(layout, min_size, barriers):
     nodes, edges = _nodes_with_districts(layout)
     copies = inv.snapshot(nodes, edges)
-    out = ci.amend_nodes_membership(
+    out = ci.regions._amend_nodes_membership(
         nodes, edges, "p_topo", min_size, barrier_field="sep_barr" if barriers else None
     )
     inv.assert_unchanged([nodes, edges], copies)
@@ -227,4 +230,29 @@ def test_amend_nodes_membership_refuses_an_island():
     nodes, edges = cat.network("islands")
     nodes = nodes.assign(p_topo=0)
     with pytest.raises(ValueError):
-        ci.amend_nodes_membership(nodes, edges, "p_topo", 2)
+        ci.regions._amend_nodes_membership(nodes, edges, "p_topo", 2)
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_district_polygons(layout):
+    nodes, edges = _clean_city(layout)
+    edges = edges.assign(d=np.arange(len(edges)) % 4)
+    edges.loc[edges.index[0], "d"] = INVALID_DISTRICT  # left out: its area goes to the others
+    area = edges.geometry.union_all().convex_hull.buffer(20)
+    copies = inv.snapshot(edges)
+    out = ci.district_polygons(edges, "d", area)
+    inv.assert_unchanged([edges], copies)
+
+    assert out.crs == edges.crs and out.geometry.is_valid.all()
+    assert list(out["d"]) == sorted(out["d"]) and INVALID_DISTRICT not in set(out["d"])
+    assert area.difference(out.geometry.union_all()).area < 1e-6 * area.area
+    assert abs(out.geometry.area.sum() - area.area) < 1e-6 * area.area
+    polygon = dict(zip(out["d"], out.geometry, strict=True))
+    drawn = edges[edges["d"] != INVALID_DISTRICT]
+    for centroid, district in zip(drawn.geometry.centroid, drawn["d"], strict=True):
+        assert polygon[district].distance(centroid) < 1e-6
+
+    shuffled = edges.sample(frac=1, random_state=1)
+    again = ci.district_polygons(shuffled, "d", area)
+    for a, b in zip(out.geometry, again.geometry, strict=True):
+        assert a.symmetric_difference(b).area < 1e-6 * area.area

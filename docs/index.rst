@@ -71,7 +71,7 @@ Installation above); the rest are available with the core install.
   iGraph is a core dependency).
 - ``cityImage.barriers``: natural and artificial barriers such as rivers,
   railways, parks, and major roads.
-- ``cityImage.regions``: districts and gateways from network partitions
+- ``cityImage.regions``: districts from network partitions
   (Louvain modularity partitions, with NetworkX).
 - ``cityImage.landuse``: land-use derivation, classification, sparse
   representation, and assignment.

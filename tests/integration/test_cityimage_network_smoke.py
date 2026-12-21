@@ -327,10 +327,10 @@ def test_regions():
 
     nodes_gdf = ci.districts_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
     min_size_district = 10
-    nodes_gdf = ci.amend_nodes_membership(
+    nodes_gdf = ci.regions._amend_nodes_membership(
         nodes_gdf, edges_gdf, "p_topo", min_size_district=min_size_district
     )
-    nodes_gdf = ci.find_gateways(nodes_gdf, edges_gdf, "p_topo")
+    nodes_gdf = ci.regions._find_gateways(nodes_gdf, edges_gdf, "p_topo")
 
 
 def test_barriers():

@@ -155,7 +155,7 @@ def test_plot_grids(kind, values, mode, kwargs):
 
 
 @pytest.mark.parametrize("lynch", ["ranked", "unranked", "absent"])
-@pytest.mark.parametrize("gateways", [False, True])
+@pytest.mark.parametrize("gateways", [None, True])
 def test_plot_city_image(lynch, gateways):
     from cityImage.pipeline import CityImage, CityImageConfig
 
@@ -175,7 +175,11 @@ def test_plot_city_image(lynch, gateways):
     layers = [paths, nodes, barriers, districts, landmarks]
     copies = inv.snapshot(*layers)
     image = CityImage(*layers, config=CityImageConfig(), metadata={})
-    fig = ci.plot_city_image(image, gateways=gateways)
+    if gateways is None:
+        fig = ci.plot_city_image(image)
+    else:  # deprecated: image_of_the_city gives no gateways
+        with pytest.warns(FutureWarning, match="gateways"):
+            fig = ci.plot_city_image(image, gateways=gateways)
     inv.assert_unchanged(layers, copies)
     assert isinstance(fig, plt.Figure)
     empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})

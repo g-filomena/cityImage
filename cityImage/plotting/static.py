@@ -9,7 +9,7 @@ import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 
-from .._deprecation import module_getattr
+from .._deprecation import module_getattr, warn_deprecated_argument
 from ..data_utils import rescale
 from .colors import kindlmann, rand_cmap
 
@@ -1275,15 +1275,18 @@ def plot_city_image(
     title=None,
     black_background=False,
     legend=True,
-    gateways=False,
+    gateways=None,
 ):
     """Map the five elements of a ``CityImage`` (from ``image_of_the_city``) on one figure.
 
     Districts are filled polygons; the street network is a light base, and the streets, nodes and
     buildings ranked in Lynch's ranges (``lynch_class`` 1-4, 1 the strongest) are drawn on it:
-    paths wider, nodes larger, landmarks darker for a stronger class. Edges (barriers) are dashed lines. With
-    ``gateways=True`` the gateway nodes are hollow points. Returns the figure.
+    paths wider, nodes larger, landmarks darker for a stronger class. Edges (barriers) are dashed lines.
+    Returns the figure. ``gateways`` is deprecated (removed in 4.0): with ``gateways=True`` the nodes
+    with ``gateway`` 1, where there is that column, are hollow points.
     """
+    if gateways is not None:
+        warn_deprecated_argument("plot_city_image", "gateways")
     background = "black" if black_background else "white"
     ink = "white" if black_background else "black"
     fig, ax = plt.subplots(figsize=figsize)

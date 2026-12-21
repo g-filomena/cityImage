@@ -128,7 +128,7 @@ def test_district_gateway_semantics_remain_stable():
     assert edges_from_nodes["district_u"].tolist() == [1, 1, 1, 2]
     assert edges_from_nodes["district_v"].tolist() == [1, 1, 2, 1]
 
-    gateways = ci.find_gateways(nodes_indexed.copy(), edges_indexed.copy(), "district")
+    gateways = ci.regions._find_gateways(nodes_indexed.copy(), edges_indexed.copy(), "district")
     gateways = gateways.reset_index(drop=True).sort_values("nodeID")
     assert gateways["gateway"].tolist() == [1, 0, 1, 1]
 
@@ -164,7 +164,7 @@ def test_amend_nodes_membership_reassigns_small_district_and_survives_connectivi
     lone = int(nodes_gdf["nodeID"].iloc[0])
     nodes_gdf.loc[nodes_gdf["nodeID"] == lone, "district"] = 2  # a single too-small district
 
-    out = ci.amend_nodes_membership(nodes_gdf, edges_gdf, "district", min_size_district=2)
+    out = ci.regions._amend_nodes_membership(nodes_gdf, edges_gdf, "district", min_size_district=2)
 
     # The lone district is absorbed and the connectivity pass keeps everything in one district.
     assert set(out["district"]) == {1}

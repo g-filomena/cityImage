@@ -71,7 +71,7 @@ def test_amend_nodes_membership_refuses_a_network_with_islands():
     nodes["d"] = np.where(nodes.geometry.x < 4000, 0, 1)
 
     with pytest.raises(ValueError, match="not connected"):
-        regions.amend_nodes_membership(nodes, edges, "d", min_size_district=10)
+        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
 
 
 @pytest.mark.timeout(30)
@@ -80,7 +80,7 @@ def test_amend_nodes_membership_refuses_a_network_smaller_than_min_size():
     nodes["d"] = 0
 
     with pytest.raises(ValueError, match="No district reaches"):
-        regions.amend_nodes_membership(nodes, edges, "d", min_size_district=10)
+        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
 
 
 @pytest.mark.timeout(30)
@@ -89,7 +89,7 @@ def test_amend_nodes_membership_refuses_when_no_district_is_large_enough():
     nodes["d"] = (nodes.geometry.x // 100).astype(int)  # 5 districts of 5 nodes
 
     with pytest.raises(ValueError, match="No district reaches"):
-        regions.amend_nodes_membership(nodes, edges, "d", min_size_district=10)
+        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
 
 
 @pytest.mark.timeout(30)
@@ -99,7 +99,7 @@ def test_amend_nodes_membership_amends_a_small_district():
     corner = (nodes.geometry.x == 0) & (nodes.geometry.y == 0)
     nodes.loc[corner, "d"] = 1  # a one-node district
 
-    out = regions.amend_nodes_membership(nodes, edges, "d", min_size_district=10)
+    out = regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
 
     assert set(out["d"]) == {0}
 
@@ -122,7 +122,7 @@ def test_amend_nodes_membership_stops_when_nodes_trade_districts(monkeypatch):
     monkeypatch.setattr(regions, "_check_disconnected_districts", lambda nodes, *args: nodes)
 
     with pytest.raises(ValueError, match="did not settle within 36 passes"):
-        regions.amend_nodes_membership(nodes, edges, "d", min_size_district=10)
+        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
 
 
 def test_district_to_nodes_from_edges_looks_beyond_100_m():

@@ -227,7 +227,14 @@ def _deprecated_argument_calls():
     filled = buildings.assign(land_uses=[["commercial"], ["residential"], ["residential"]])
     filled = filled.assign(land_uses_overlap=[[1.0], [1.0], [1.0]])
     components = {"compute_visibility": False, "compute_cultural": False}
+    from cityImage.pipeline import CityImage, CityImageConfig
+
+    empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})
     return {
+        "plot_city_image gateways": (
+            lambda: ci.plot_city_image(empty, gateways=True),
+            lambda: ci.plot_city_image(empty),
+        ),
         "pragmatic_score default_land_use": (
             lambda: ci.pragmatic_score(buildings, default_land_use="residential"),
             lambda: ci.pragmatic_score(filled),
@@ -270,12 +277,60 @@ def test_a_deprecated_argument_warns_at_the_callers_line_and_still_works(entry):
         assert out["prag"].tolist() == expected["prag"].tolist()
 
 
+def _moved_out_calls():
+    """For each ``MOVED_OUT`` function: a call of it and the same call of its private body."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    from tests.contracts import catalogue as cat
+
+    nodes, edges = cat.network_in("grid", "id_index")
+    middle = float(nodes.geometry.x.median())
+    x0, y0, x1, y1 = nodes.total_bounds
+    polygons = gpd.GeoDataFrame(
+        {"district": [0, 1]},
+        geometry=[box(x0 - 1, y0 - 1, middle, y1 + 1), box(middle, y0 - 1, x1 + 1, y1 + 1)],
+        crs=nodes.crs,
+    )
+    regions = ci.regions
+    assigned = ci.districts_to_nodes_from_polygons(nodes, polygons, "district")
+    return {
+        "amend_nodes_membership": (
+            lambda: ci.amend_nodes_membership(assigned, edges, "district", 2),
+            lambda: regions._amend_nodes_membership(assigned, edges, "district", 2),
+        ),
+        "find_gateways": (
+            lambda: ci.find_gateways(assigned, edges, "district"),
+            lambda: regions._find_gateways(assigned, edges, "district"),
+        ),
+    }
+
+
+def test_every_moved_out_function_has_a_call():
+    assert set(_moved_out_calls()) == set(_deprecation.MOVED_OUT)
+
+
+@pytest.mark.parametrize("name", sorted(_deprecation.MOVED_OUT))
+def test_a_function_that_moved_out_warns_and_answers_as_before(name):
+    import pandas as pd
+
+    call, private = _moved_out_calls()[name]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = call()
+    future = [w for w in caught if issubclass(w.category, FutureWarning)]
+    assert len(future) == 1 and future[0].filename == __file__, [str(w.message) for w in caught]
+    assert f"cityImage.{name}" in str(future[0].message) and "PedSimCity" in str(future[0].message)
+    pd.testing.assert_frame_equal(out, private())
+
+
 def test_a_deprecated_name_is_in_one_table_only():
     tables = (
         set(_deprecation.RENAMED),
         set(_deprecation.PRIVATE),
         set(_deprecation.MOVED),
         set(_deprecation.REPLACED),
+        set(_deprecation.MOVED_OUT),
     )
     assert sum(len(t) for t in tables) == len(set().union(*tables))
 

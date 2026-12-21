@@ -158,6 +158,7 @@ Regions and districts
    regions_from_dual_partition
    regions_from_primal_partition
    polygonise_partitions
+   district_polygons
    districts_to_nodes_from_edges
    districts_to_edges_from_nodes
    districts_to_nodes_from_polygons

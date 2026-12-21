@@ -12,6 +12,8 @@ submodules' ``__getattr__``.
 - ``RENAMED_PARAMETERS``: a keyword argument that has a new name. The functions marked with
   ``renamed_parameters`` (and ``StreetNetwork``'s cleaning options) take the old one, with a
   ``FutureWarning``.
+- ``MOVED_OUT``: a function that leaves cityImage for another project. It stays, public, and
+  warns when called (``warn_moved_out``).
 - ``DEPRECATED_ARGUMENTS``: a keyword argument that goes, with no new name. Until 4.0 it still does
   what it did, with a ``FutureWarning`` (``warn_deprecated_argument``).
 
@@ -73,6 +75,9 @@ DEPRECATED_ARGUMENTS: dict[str, str] = {
         "the districts always partition the drive network (the paths network without a place "
         "to download from)"
     ),
+    "plot_city_image gateways": (
+        "image_of_the_city gives its nodes no gateways (PedSimCity's pipeline/districts.py does)"
+    ),
     "CityImageConfig district_excluded_highways": (
         "the districts' network always leaves out the motorways "
         "(pipeline.DISTRICT_EXCLUDED_HIGHWAYS)"
@@ -100,6 +105,19 @@ PRIVATE: dict[str, tuple[str, str, str]] = {
     "lighten_color": ("plotting.colors", "_lighten_color", _NOT_USED),
     "normalize": ("plotting.colors", "_normalize", _NOT_USED),
     "random_colors_list": ("plotting.colors", "_random_colors_list", _NOT_USED),
+}
+
+_PEDSIMCITY = (
+    "amending the districts of a network's nodes and finding their gateways are PedSimCity's "
+    "(pipeline/districts.py); image_of_the_city gives each node the district it lies in "
+    "(districts_to_nodes_from_polygons)"
+)
+
+# function -> why it goes: it left cityImage, warns when called (warn_moved_out) and works as
+# before until 4.0
+MOVED_OUT: dict[str, str] = {
+    "amend_nodes_membership": _PEDSIMCITY,
+    "find_gateways": _PEDSIMCITY,
 }
 
 # old function -> (its module, the public function that replaces it)
@@ -261,6 +279,17 @@ def _entries() -> dict[str, tuple[str, str, str]]:
     entries = {old: (module, new, f"use {{where}}.{new}") for old, (module, new) in RENAMED.items()}
     entries.update({old: (module, new, why) for old, (module, new, why) in PRIVATE.items()})
     return entries
+
+
+def warn_moved_out(name: str) -> None:
+    """The warning of a ``MOVED_OUT`` function, from within it, at the line that called
+    cityImage."""
+    warnings.warn(
+        f"cityImage.{name} is deprecated and will be removed in cityImage {REMOVED_IN}; "
+        f"{MOVED_OUT[name]}",
+        FutureWarning,
+        stacklevel=_first_frame_outside_cityimage(),
+    )
 
 
 def warn_replaced(old: str, new: str) -> None:

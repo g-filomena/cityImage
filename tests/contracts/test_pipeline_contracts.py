@@ -5,8 +5,9 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
 - the caller's layers are left as they were;
 - paths are a valid network; every ``*_sc`` score is in [0, 1] or NaN and ``lynch_class`` is the
   class its rescaled score falls in;
-- every node has an integer district and a ``gateway`` that says whether a street joins it to
-  another district; the district polygons are valid;
+- every node has the integer district of the polygon it lies in, and no gateway; the district
+  polygons are valid and tile the study area (the hull of the nodes): they cover it and do not
+  overlap; with a coastline among the barriers, they tile it without the sea;
 - every building comes back, with its ID, and its scores are NaN only where the schema's rules
   allow (``schema._SCORE_NAN_RULES``);
 - the result does not depend on the order of the rows or on the IDs of nodes and streets;
@@ -24,7 +25,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 import cityImage as ci
 from cityImage.pipeline import LYNCH_BINS, lynch_classes
@@ -113,16 +114,18 @@ def test_paths_and_nodes(image):
     assert (image.paths["Ab"] >= 0).all() and (image.nodes["Bc"] >= 0).all()
 
 
-def test_every_node_has_a_district_and_a_true_gateway(image):
-    nodes, paths = image.nodes, image.paths
+def test_every_node_has_the_district_it_lies_in(image):
+    nodes, districts = image.nodes, image.districts
     assert nodes["district"].notna().all()
     assert (nodes["district"] == nodes["district"].round()).all()
-    district = dict(zip(nodes["nodeID"], nodes["district"], strict=True))
-    boundary = set()
-    for u, v in zip(paths["u"], paths["v"], strict=True):
-        if district[u] != district[v]:
-            boundary |= {u, v}
-    assert set(nodes.loc[nodes["gateway"] == 1, "nodeID"]) == boundary
+    assert "gateway" not in nodes.columns
+    touching = gpd.sjoin(
+        nodes[["nodeID", "district", "geometry"]],
+        districts[["district", "geometry"]].rename(columns={"district": "polygon"}),
+        predicate="intersects",
+    )
+    own = touching.groupby("nodeID").apply(lambda rows: (rows["district"] == rows["polygon"]).any())
+    assert own.all() and len(own) == len(nodes)
 
 
 def test_district_polygons(image):
@@ -133,6 +136,58 @@ def test_district_polygons(image):
     # cut to the study area, the hull of the nodes
     study_area = image.nodes.geometry.union_all().convex_hull
     assert (districts.geometry.difference(study_area).area < 1e-6 * study_area.area).all()
+    # they tile it: together they cover it, and their areas add up to it (no overlap)
+    assert study_area.difference(districts.geometry.union_all()).area < 1e-6 * study_area.area
+    assert abs(districts.geometry.area.sum() - study_area.area) < 1e-6 * study_area.area
+
+
+def _bay(nodes):
+    """A coastline biting into the study area between nodes, and the sea it cuts off: a
+    triangle on the hull's boundary, at the point of it farthest from any node."""
+    hull = nodes.geometry.union_all().convex_hull
+    coords = np.array(hull.exterior.coords)
+    candidates = [
+        (a + (b - a) * f, a, b)
+        for a, b in zip(coords[:-1], coords[1:], strict=True)
+        for f in np.linspace(0.05, 0.95, 19)
+    ]
+    points = nodes.geometry
+    middle, a, b = max(candidates, key=lambda c: points.distance(Point(c[0])).min())
+    along = (b - a) / np.hypot(*(b - a))
+    inward = np.array([-along[1], along[0]])
+    if not hull.contains(Point(middle + inward)):
+        inward = -inward
+    depth = 0.5 * points.distance(Point(middle)).min()
+    corners = [middle - along * depth - inward * depth, middle + inward * depth]
+    corners.append(middle + along * depth - inward * depth)
+    return LineString(corners), Polygon(corners).intersection(hull)
+
+
+def test_the_districts_leave_out_the_sea(image):
+    nodes, edges = cat.network_in("city", "id_index")
+    coast, sea = _bay(image.nodes)  # on the study area of the image, the hull of its nodes
+    barriers = pd.concat(
+        [
+            _barriers(),
+            gpd.GeoDataFrame({"barrier_type": ["coastline"]}, geometry=[coast], crs=cat.CRS),
+        ],
+        ignore_index=True,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        img = ci.image_of_the_city(
+            nodes=nodes,
+            edges=edges,
+            barriers=barriers,
+            elements=("nodes", "districts"),
+            config=CONFIG,
+        )
+    land = image.nodes.geometry.union_all().convex_hull.difference(sea)
+    districts = img.districts.geometry
+    assert sea.area > 0 and districts.union_all().intersection(sea).area < 1e-6 * sea.area
+    assert land.difference(districts.union_all()).area < 1e-6 * land.area
+    assert abs(districts.area.sum() - land.area) < 1e-6 * land.area
+    assert _districts_by_points(img) == _districts_by_points(image)
 
 
 def test_every_building_comes_back(image):
@@ -140,6 +195,14 @@ def test_every_building_comes_back(image):
     assert sorted(landmarks["buildingID"]) == sorted(_buildings()["buildingID"])
     assert _score_problems(landmarks) == []
     _check_ranked(landmarks, "gScore")
+
+
+def _districts_by_points(img):
+    """The districts as sets of node points, whatever their numbers."""
+    groups: dict = {}
+    for p, d in zip(img.nodes.geometry, img.nodes["district"], strict=True):
+        groups.setdefault(d, set()).add((p.x, p.y))
+    return {frozenset(g) for g in groups.values()}
 
 
 def _summary(img):
@@ -151,10 +214,7 @@ def _summary(img):
     nodes = {
         (p.x, p.y): round(v, 9) for p, v in zip(img.nodes.geometry, img.nodes["Bc_sc"], strict=True)
     }
-    groups: dict = {}
-    for p, d in zip(img.nodes.geometry, img.nodes["district"], strict=True):
-        groups.setdefault(d, set()).add((p.x, p.y))
-    districts = {frozenset(g) for g in groups.values()}
+    districts = _districts_by_points(img)
     landmarks = dict(
         zip(img.landmarks["buildingID"], img.landmarks["gScore_sc"].round(9), strict=True)
     )
@@ -169,6 +229,35 @@ def test_the_result_does_not_depend_on_the_layout(image, layout):
         ("paths", "nodes", "districts", "landmarks"), _summary(image), _summary(other), strict=True
     ):
         assert mine == theirs, f"{name} differ with {layout}"
+
+
+def test_a_given_district_network_is_partitioned_as_one_found_by_the_pipeline(image):
+    """The paths network given as the district network (in another layout) gives the districts
+    the pipeline draws on the paths network itself, and is left as it was."""
+    nodes, edges = cat.network_in("city", "id_index")
+    district_nodes, district_edges = cat.network_in("city", "shuffled")
+    copies = inv.snapshot(district_nodes, district_edges)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        given = ci.image_of_the_city(
+            nodes=nodes,
+            edges=edges,
+            district_nodes=district_nodes,
+            district_edges=district_edges,
+            elements=("nodes", "districts"),
+            config=CONFIG,
+        )
+    inv.assert_unchanged([district_nodes, district_edges], copies)
+    assert given.metadata["district_network"] == "given"
+    assert _districts_by_points(given) == _districts_by_points(image)
+    for a, b in zip(given.districts.geometry, image.districts.geometry, strict=True):
+        assert a.symmetric_difference(b).area < 1e-6 * b.area
+
+
+def test_district_layers_come_together():
+    nodes, edges = cat.network_in("city", "id_index")
+    with pytest.raises(ValueError, match="together"):
+        ci.image_of_the_city(nodes=nodes, edges=edges, district_nodes=nodes, config=CONFIG)
 
 
 def test_to_file_writes_every_column(image, tmp_path):

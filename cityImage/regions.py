@@ -26,7 +26,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.ops import polygonize_full, unary_union
 
-from ._deprecation import module_getattr
+from ._deprecation import module_getattr, warn_moved_out
 from .data_utils import _is_missing_scalar
 from .street_network import network_aware
 
@@ -330,6 +330,80 @@ def polygonise_partitions(
     )
 
 
+def district_polygons(
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+    area: Any = None,
+) -> gpd.GeoDataFrame:
+    """Draw the districts of a partition of the streets as polygons that tile ``area``.
+
+    Each street's centroid (its node in the dual graph) carries the street's district (``column``);
+    a district is the union of the Voronoi cells of its centroids, cut to ``area``, the convex
+    hull of the streets when None. Every point of ``area`` is in the district of the nearest
+    centroid, so the districts cover ``area`` without overlapping. Streets without a district
+    (missing, or ``INVALID_DISTRICT``) are left out, and their area goes to the neighbouring
+    districts. Where streets share a centroid, it takes the district with the most length among
+    them, then the lowest.
+
+    Returns
+    -------
+    GeoDataFrame
+        One row per district with a part in ``area``: ``column`` and a MultiPolygon (one type for
+        every row, as a GeoPackage layer keeps it), sorted by ``column``.
+    """
+    districts = edges_gdf[column]
+    streets = edges_gdf[districts.notna() & (districts != INVALID_DISTRICT)]
+    if streets.empty:
+        raise ValueError(f"No street has a district in {column!r} to draw")
+    if area is None:
+        area = streets.geometry.union_all().convex_hull
+    centroids = shapely.get_coordinates(streets.geometry.centroid.to_numpy())
+    sites = pd.DataFrame(
+        {
+            "x": centroids[:, 0],
+            "y": centroids[:, 1],
+            "district": streets[column].to_numpy(),
+            "length": streets.geometry.length.to_numpy(),
+        }
+    )
+    sites = (
+        sites.groupby(["x", "y", "district"], sort=False)["length"]
+        .sum()
+        .reset_index()
+        .sort_values(["x", "y", "length", "district"], ascending=[True, True, False, True])
+        .drop_duplicates(["x", "y"])
+    )
+    points = shapely.points(sites[["x", "y"]].to_numpy())
+    labels = sites["district"].to_numpy()
+    if len(points) == 1:
+        cells, owner = np.array([area]), np.array([0])
+    else:
+        cells = shapely.get_parts(
+            shapely.voronoi_polygons(shapely.multipoints(points), extend_to=area)
+        )
+        cell_pos, owner = shapely.STRtree(points).query(cells, predicate="contains")
+        cells = cells[cell_pos]
+    by_district: dict[Any, list[Any]] = {}
+    for cell, k in zip(cells, owner, strict=True):
+        by_district.setdefault(labels[k], []).append(cell)
+    drawn = {
+        district: _polygonal(shapely.intersection(shapely.union_all(parts), area))
+        for district, parts in by_district.items()
+    }
+    drawn = {district: polygon for district, polygon in drawn.items() if not polygon.is_empty}
+    order = sorted(drawn)
+    return gpd.GeoDataFrame(
+        {column: pd.Series(order, dtype=districts.dtype)},
+        geometry=[_as_multipolygon(drawn[district]) for district in order],
+        crs=edges_gdf.crs,
+    )
+
+
+def _as_multipolygon(geometry: Any) -> Any:
+    """``geometry`` (polygonal) as a MultiPolygon."""
+    return shapely.multipolygons(shapely.get_parts(geometry))
+
+
 def _tiled_partitions(
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -523,8 +597,10 @@ def districts_to_nodes_from_polygons(
     column: str,
 ) -> gpd.GeoDataFrame:
     """Assign polygon-based district IDs to nodes: each node takes the district of the polygon it
-    lies in, or else of the nearest. In several polygons, or as near to several, it takes the
-    district most of them belong to, then the lowest."""
+    lies in, or else of the nearest. In several polygons (on a border), or as near to several, it
+    takes the district most of them belong to, then the lowest. The nodes may be of any network:
+    the districts' own, or another over the same area (a walk network for the districts of the
+    drive network, from ``district_polygons``)."""
     nodes_gdf = nodes_gdf.copy()
     if partitions_gdf.empty:
         raise ValueError("Cannot assign districts from an empty GeoDataFrame of polygons")
@@ -532,8 +608,7 @@ def districts_to_nodes_from_polygons(
     return nodes_gdf
 
 
-@network_aware("nodes")
-def amend_nodes_membership(
+def _amend_nodes_membership(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -753,8 +828,7 @@ def _check_disconnected_districts(
     return nodes_gdf
 
 
-@network_aware("nodes")
-def find_gateways(
+def _find_gateways(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -774,6 +848,39 @@ def find_gateways(
     differ = district.reindex(ends["node"]).to_numpy() != district.reindex(ends["other"]).to_numpy()
     nodes_gdf["gateway"] = nodes_gdf["nodeID"].isin(ends["node"][differ]).astype("int64")
     return nodes_gdf
+
+
+# Deprecated: they moved to PedSimCity (MOVED_OUT); each warns and answers as before.
+
+
+@network_aware("nodes")
+def amend_nodes_membership(
+    nodes_gdf: gpd.GeoDataFrame,
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+    min_size_district: int = 10,
+    barrier_field: str | None = None,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0: amending the districts of a network's nodes is
+    PedSimCity's (``pipeline/districts.py``). Nodes of districts smaller than
+    ``min_size_district``, or cut off from the rest of their district, join a neighbouring one;
+    ``barrier_field`` names the streets that do not hold a district together. The network must be
+    connected; a ValueError when amending cannot finish."""
+    warn_moved_out("amend_nodes_membership")
+    return _amend_nodes_membership(nodes_gdf, edges_gdf, column, min_size_district, barrier_field)
+
+
+@network_aware("nodes")
+def find_gateways(
+    nodes_gdf: gpd.GeoDataFrame,
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0: gateways are PedSimCity's
+    (``pipeline/districts.py``). ``gateway`` is 1 for a node joined by a street to a node of
+    another district (``column``), otherwise 0."""
+    warn_moved_out("find_gateways")
+    return _find_gateways(nodes_gdf, edges_gdf, column)
 
 
 __getattr__ = module_getattr(__name__)

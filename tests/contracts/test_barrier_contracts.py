@@ -42,7 +42,7 @@ from tests.contracts import invariants as inv
 pytestmark = pytest.mark.timeout(300)
 LAYOUTS = list(cat.LAYOUTS)
 SHAPES = ("clean_grid", "grid", "crescent", "loop_street", "three_d", "unnoded_crossing")
-STRUCTURING = ("water", "railway", "road")
+STRUCTURING = ("water", "coastline", "railway", "road")
 
 
 # --- the scene ------------------------------------------------------------------------------
@@ -60,7 +60,7 @@ def barrier_scene() -> gpd.GeoDataFrame:
     """
     rows = [
         (10, "water", LineString([(150, -50), (150, 350)])),  # crosses the streets it meets
-        (11, "water", LineString([(-50, -30), (350, -30)])),  # 30 m south of the grid
+        (11, "coastline", LineString([(-50, -30), (350, -30)])),  # 30 m south of the grid
         (3, "railway", _ring(210, 210, 290, 290)),  # inside a block, 10 m from its streets
         (7, "road", LineString([(120, -80), (120, 0)])),  # ends on a street: touches only
         (20, "road", LineString([(60, 50), (140, 50)])),
@@ -230,7 +230,7 @@ def test_along_water(shape, layout, barrier_layout):
     inv.assert_unchanged([edges, barriers], copies)
     assert sorted(out["edgeID"]) == sorted(edges["edgeID"])
     inv.assert_index_convention(out, "edgeID", always_ids=True)
-    water = barriers[barriers["barrier_type"] == "water"]
+    water = barriers[barriers["barrier_type"].isin(["water", "coastline"])]
     # the oracle's positions are those of the output's rows
     out_edges = out[["edgeID", "geometry"]]
     for position, (edge_id, line, bridge, rivers) in enumerate(
@@ -403,6 +403,10 @@ def osm_water():
     )
 
 
+def osm_coastline():
+    return _osm([("coastline", _line((0, 7000), (2000, 7000)))], ["natural", "geometry"])
+
+
 def osm_railways():
     return _osm(
         [
@@ -433,6 +437,7 @@ def _features():
         "roads_gdf": osm_roads(),
         "waterways_gdf": osm_waterways(),
         "water_gdf": osm_water(),
+        "coastline_gdf": osm_coastline(),
         "railways_gdf": osm_railways(),
         "parks_gdf": osm_parks(),
     }
@@ -442,6 +447,9 @@ EXTRACTORS = {
     "road": lambda f, **kw: ci.barriers.road_barriers_from_osm_features(f["roads_gdf"], **kw),
     "water": lambda f, **kw: ci.barriers.water_barriers_from_osm_features(
         waterways_gdf=f["waterways_gdf"], water_gdf=f["water_gdf"], **kw
+    ),
+    "coastline": lambda f, **kw: ci.barriers.water_barriers_from_osm_features(
+        coastline_gdf=f["coastline_gdf"], **kw
     ),
     "railway": lambda f, **kw: ci.barriers.railway_barriers_from_osm_features(
         f["railways_gdf"], **kw
@@ -517,6 +525,17 @@ def test_water_barriers_keep_rivers_canals_and_lakes():
     assert _near(out, lake.exterior, out.crs)
     assert not _near(out, pond.exterior, out.crs)
     assert not _near(out, riverbank.exterior, out.crs)
+
+
+def test_the_coastline_is_a_barrier_of_its_own():
+    out = ci.barriers.water_barriers_from_osm_features(
+        waterways_gdf=osm_waterways(), coastline_gdf=osm_coastline()
+    )
+    _assert_barrier_frame(out)
+    coast = out[out["barrier_type"] == "coastline"]
+    assert _near(coast, osm_coastline().geometry.iloc[0], out.crs)
+    assert not _near(coast, osm_waterways().geometry.iloc[0], out.crs)
+    assert set(out["barrier_type"]) == {"water", "coastline"}
 
 
 @pytest.mark.parametrize("keep_light_rail", [False, True])
@@ -610,7 +629,14 @@ def test_extractors_do_not_depend_on_the_row_order(kind):
 def test_combined_barriers_have_one_crs_and_every_kind():
     out = ci.barriers_from_osm_features(**_features(), include_secondary=True)
     _assert_barrier_frame(out)
-    assert set(out["barrier_type"]) == {"road", "secondary_road", "water", "railway", "park"}
+    assert set(out["barrier_type"]) == {
+        "road",
+        "secondary_road",
+        "water",
+        "coastline",
+        "railway",
+        "park",
+    }
     by_kind = defaultdict(int)
     for kind in out["barrier_type"]:
         by_kind[kind] += 1

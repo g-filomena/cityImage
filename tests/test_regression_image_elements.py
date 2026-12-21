@@ -110,6 +110,6 @@ def test_district_and_gateway_semantics_are_preserved():
     assert edges_from_nodes["district_u"].tolist() == [1, 1, 1, 2]
     assert edges_from_nodes["district_v"].tolist() == [1, 1, 2, 1]
 
-    gateways = ci.find_gateways(nodes_indexed.copy(), edges_indexed.copy(), "district")
+    gateways = ci.regions._find_gateways(nodes_indexed.copy(), edges_indexed.copy(), "district")
     gateways = gateways.reset_index(drop=True).sort_values("nodeID")
     assert gateways["gateway"].tolist() == [1, 0, 1, 1]

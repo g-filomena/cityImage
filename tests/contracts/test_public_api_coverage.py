@@ -36,7 +36,6 @@ THROUGH = {
     "reach_centrality": "calculate_centrality",
     "straightness_centrality": "calculate_centrality",
     "consolidate_edges": "consolidate_nodes",
-    "districts_to_nodes_from_polygons": "image_of_the_city",
     "regions_from_dual_partition": "identify_regions",
     "regions_from_primal_partition": "identify_regions_primal",
     "reset_index_graph_gdfs": "network_from_osm",

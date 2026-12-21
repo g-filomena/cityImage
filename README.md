@@ -34,7 +34,7 @@ From a street network, buildings and barriers, cityImage derives Lynch's five el
 - **nodes**: the junctions, scored by betweenness centrality;
 - **edges**: the barriers that structure movement, such as water, railways, large parks and
   major roads;
-- **districts**: partitions of the street network, with the junctions that are their gateways;
+- **districts**: partitions of the street network, drawn as the areas nearest their streets;
 - **landmarks**: the buildings, scored on their structural, visual, cultural and pragmatic
   salience.
 
@@ -48,8 +48,7 @@ From a street network, buildings and barriers, cityImage derives Lynch's five el
 
 cityImage keeps what is specific to the Image of the City: the schemas of nodes, edges and
 buildings, the same at every step; the cleaning of street networks without artificial nodes;
-the dual graph and the angles between streets; barriers as Lynch's edges; districts and their
-gateways; the landmark scores and the Lynch classes. OSMnx can download a walk network and
+the dual graph and the angles between streets; barriers as Lynch's edges; districts; the landmark scores and the Lynch classes. OSMnx can download a walk network and
 NetworkX can compute its betweenness; cityImage turns them into paths, nodes, edges, districts
 and landmarks that share the same identifiers.
 
@@ -116,7 +115,7 @@ Submodules marked *(extra: X)* need the corresponding optional install (see
   computed on a `Graph` (`graph_from_gdf`) or a `MultiGraph` (`graph_from_gdf(..., multi=True)`).
 - `cityImage.barriers`: natural and artificial barriers such as rivers,
   railways, parks, and major roads.
-- `cityImage.regions`: districts and gateways from network partitions
+- `cityImage.regions`: districts from network partitions
   (Louvain modularity partitions, with NetworkX).
 - `cityImage.landuse`: land-use derivation, classification, sparse
   representation, and assignment.
@@ -148,7 +147,7 @@ img = ci.image_of_the_city(
 )
 
 img.paths       # streets, with angular betweenness (Ab) and lynch_class
-img.nodes       # street nodes, with betweenness (Bc), lynch_class, district, gateway
+img.nodes       # street nodes, with betweenness (Bc), lynch_class, district
 img.edges       # barriers: rivers, railways, major roads, parks
 img.districts   # district polygons
 img.landmarks   # buildings, with their global landmark score (gScore) and lynch_class

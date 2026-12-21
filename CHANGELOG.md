@@ -10,12 +10,32 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Added
 
+- `district_polygons(edges_gdf, column, area)`: the districts of a partition of the streets drawn
+  as the union of the Voronoi cells of their streets' centroids (the dual graph's nodes), cut to
+  `area`. They tile it: every point is in the district of the nearest centroid.
+- `image_of_the_city(district_nodes=..., district_edges=...)`: the network the districts
+  partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
+  motorways left out as for a downloaded one. Given once, it lets several runs (seeds,
+  resolutions, options) skip downloading and cleaning it.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (so `StreetNetwork`
   and the `standardize_*` functions too) warn when a frame with rows is in a CRS that does not
   measure in metres (degrees, feet, a world Mercator): cityImage takes CRS units as metres.
 
 ### Changed
 
+- **⚠ behaviour** `image_of_the_city`'s districts are drawn from the streets' centroids
+  (`district_polygons`) over the study area, which they now cover whole and without overlap
+  (the districts drawn from blocks covered 72–94% of it, and a district left without nodes left
+  a hole); a partition too small to keep gives its area to its neighbours. Each node takes the
+  district of the polygon it lies in; nodes are no longer amended and have no `gateway` column.
+  The districts are MultiPolygons. On Freiburg, Sarajevo and Boston, 95–97.5% of the streets'
+  length lies in its own district's polygon (79–92% before).
+- **⚠ behaviour** The coastline is a barrier of its own, `barrier_type="coastline"` (it was
+  `"water"`, with rivers, canals and lakes): it is still structuring (`sep_barr`) and water for
+  `along_water`. When the barriers hold a coastline, `image_of_the_city`'s districts leave out
+  the sea: the study area is cut along the coastline, keeping the pieces with nodes. Rivers,
+  railways and roads do not cut the districts; they act on the partition only
+  (`district_barriers`).
 - **⚠ behaviour** `3dvis` divides each sight-line measure (the longest line, and for
   `method="combined"` also the mean length and the number of lines) by its largest value over
   the buildings reached, instead of rescaling it min-max. The least visible building a sight
@@ -25,6 +45,11 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Deprecated
 
+- `amend_nodes_membership` and `find_gateways`: amending the districts of a network's nodes
+  and finding their gateways are PedSimCity's (`pipeline/districts.py`); the nodes keep the
+  district they lie in (`districts_to_nodes_from_polygons`). Until 4.0 they work as before, with
+  a `FutureWarning` when called.
+- `plot_city_image(gateways=...)`: `image_of_the_city` gives its nodes no gateways.
 - `Plot` and `MultiPlot` are internal to the plots (`plot_gdf`, `plot_grid_gdfs_column`,
   `plot_grid_gdf_columns`); `plotting.lighten_color`, `plotting.normalize` and
   `plotting.random_colors_list` are used by nothing in cityImage. Until 4.0 the old names work,

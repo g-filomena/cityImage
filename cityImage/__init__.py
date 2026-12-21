@@ -91,6 +91,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "plot_grid_gdf_columns": "plotting",
     "plot_grid_gdfs_column": "plotting",
     "polygonise_partitions": "regions",
+    "district_polygons": "regions",
     "pragmatic_score": "landmarks",
     "rand_cmap": "plotting",
     "reach_centrality": "centrality",

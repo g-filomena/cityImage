@@ -135,7 +135,7 @@ def test_find_gateways_flags_district_boundary_nodes():
         crs=CRS,
     )
 
-    out = ci.find_gateways(nodes, edges, "district")
+    out = ci.regions._find_gateways(nodes, edges, "district")
 
     gateway = out.set_index("nodeID")["gateway"]
     assert gateway[2] == 1 and gateway[3] == 1  # boundary nodes

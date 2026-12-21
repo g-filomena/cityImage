@@ -16,6 +16,8 @@ network the pair's answer makes (or, for the graph functions, the same answer).
 
 from __future__ import annotations
 
+import warnings
+
 import geopandas as gpd
 import networkx as nx
 import pandas as pd
@@ -283,6 +285,20 @@ def _districts(nodes, edges):
 
 
 # name -> (function, keyword arguments, what it returns for the pair)
+
+
+def _quiet(function):
+    """``function`` without its deprecation warning (find_gateways and amend_nodes_membership
+    moved to PedSimCity, test_deprecations checks the warning)."""
+
+    def call(*args, **kwargs):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            return function(*args, **kwargs)
+
+    return call
+
+
 CALLS = {
     "fix_network_topology": (ci.fix_network_topology, {}, "network"),
     "fix_fake_self_loops": (ci.fix_fake_self_loops, {}, "network"),
@@ -309,9 +325,9 @@ CALLS = {
         {"column": "district"},
         "edges",
     ),
-    "find_gateways": (ci.find_gateways, {"column": "district"}, "nodes"),
+    "find_gateways": (_quiet(ci.find_gateways), {"column": "district"}, "nodes"),
     "amend_nodes_membership": (
-        ci.amend_nodes_membership,
+        _quiet(ci.amend_nodes_membership),
         {"column": "district", "min_size_district": 2},
         "nodes",
     ),

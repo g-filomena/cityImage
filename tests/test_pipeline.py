@@ -60,7 +60,7 @@ def york_image():
 def test_all_five_elements_are_computed(york_image):
     assert set(york_image.layers()) == {"paths", "nodes", "edges", "districts", "landmarks"}
     assert {"Ab", "Ab_sc", "lynch_class", "sep_barr"} <= set(york_image.paths.columns)
-    assert {"Bc", "Bc_sc", "lynch_class", "district", "gateway"} <= set(york_image.nodes.columns)
+    assert {"Bc", "Bc_sc", "lynch_class", "district"} <= set(york_image.nodes.columns)
     assert {"gScore", "gScore_sc", "lynch_class"} <= set(york_image.landmarks.columns)
     assert "district" in york_image.districts.columns
     for layer in (york_image.paths, york_image.nodes, york_image.landmarks):
@@ -361,25 +361,6 @@ def test_landmarks_use_the_paper_weights_by_default(scoring):
     assert scoring.global_index_weights["2dvis"] == 0.30
     assert scoring.pragmatic_search_radius == 200.0
     assert ci.CityImageConfig().structural_kwargs["neighbours_radius"] == 150
-
-
-def test_districts_that_cannot_be_assigned_are_left_out_with_a_warning(monkeypatch):
-    import cityImage.pipeline as pipeline
-
-    def cannot_amend(*args, **kwargs):
-        raise ValueError("A pass amended no node")
-
-    monkeypatch.setattr(pipeline, "amend_nodes_membership", cannot_amend)
-    nodes, edges, _, _ = _layers()
-
-    with pytest.warns(UserWarning, match="districts not computed: A pass amended no node"):
-        image = ci.image_of_the_city(
-            nodes=nodes, edges=edges, elements=("paths", "nodes", "districts"), config=CONFIG
-        )
-
-    assert image.districts is None
-    assert image.paths is not None and image.nodes is not None
-    assert "district" not in image.nodes.columns
 
 
 def test_longitude_latitude_layers_are_projected_to_their_utm_zone():

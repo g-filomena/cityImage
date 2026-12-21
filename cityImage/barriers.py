@@ -208,7 +208,12 @@ def water_barriers_from_osm_features(
     lakes_area: float = 1000,
     min_lake_boundary_length: float = 500,
 ) -> gpd.GeoDataFrame:
-    """Build water barrier features from already-downloaded OSM water features."""
+    """Build water barrier features from already-downloaded OSM water features.
+
+    Rivers, canals and lakes are ``"water"`` barriers; the coastline is a ``"coastline"``
+    barrier, kept apart since the sea beyond it is not part of the city (the districts leave it
+    out).
+    """
     crs = _working_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
     parts: list[gpd.GeoDataFrame] = []
 
@@ -230,16 +235,21 @@ def water_barriers_from_osm_features(
             lakes = lakes[lakes["length"] >= min_lake_boundary_length].drop(columns=["length"])
         parts.append(lakes)
 
+    parts = [part for part in parts if not part.empty]
+    if parts:
+        water_all = gpd.GeoDataFrame(
+            pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs
+        )
+        parts = [_geometries_to_lines(water_all, barrier_type="water", crs=crs)]
+
     coastline = _as_projected(coastline_gdf, crs)
     if not coastline.empty:
-        parts.append(_geometries_to_lines(coastline, barrier_type="water", crs=crs))
+        parts.append(_geometries_to_lines(coastline, barrier_type="coastline", crs=crs))
 
     parts = [part for part in parts if not part.empty]
     if not parts:
         return _empty_barriers(crs=crs, barrier_type="water")
-
-    water_all = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
-    return _geometries_to_lines(water_all, barrier_type="water", crs=crs)
+    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
 
 
 def railway_barriers_from_osm_features(
@@ -364,7 +374,7 @@ def barriers_from_osm_features(
 
 
 def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Assign the water barriers along each street segment.
+    """Assign the water barriers (rivers, canals, lakes, the coastline) along each street segment.
 
     ``a_rivers`` lists the water barriers within 200 m along a street (see
     :func:`barriers_along_edges`), which leaves out the water the street crosses; ``bridge`` is
@@ -372,7 +382,7 @@ def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> 
     """
     edges_gdf = edges_gdf.set_index("edgeID", drop=False)
     edges_gdf.index.name = None
-    water = barriers_gdf[barriers_gdf["barrier_type"].isin(["water"])]
+    water = barriers_gdf[barriers_gdf["barrier_type"].isin(["water", "coastline"])]
     crossing = _crossing_barriers_all(edges_gdf.geometry, water)
     edges_gdf["bridge"] = [len(ids) > 0 for ids in crossing]
     edges_gdf["a_rivers"] = _barriers_along(edges_gdf, water, offset=200)
@@ -538,8 +548,8 @@ _NON_STRUCTURING_BARRIER_TYPES = ("secondary_road", "park")
 
 
 def _structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """The structuring barriers: those that separate the parts of a city (water, railways, major
-    roads), without parks and secondary roads, which bound places without dividing the city."""
+    """The structuring barriers: those that separate the parts of a city (water, the coastline,
+    railways, major roads), without parks and secondary roads, which bound places without dividing the city."""
     return barriers_gdf[~barriers_gdf["barrier_type"].isin(_NON_STRUCTURING_BARRIER_TYPES)]
 
 
@@ -547,8 +557,8 @@ def assign_structuring_barriers(
     edges_gdf: gpd.GeoDataFrame,
     barriers_gdf: gpd.GeoDataFrame,
 ) -> gpd.GeoDataFrame:
-    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water, railway,
-    major road; not a park or a secondary road)."""
+    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water, the
+    coastline, railway, major road; not a park or a secondary road)."""
     edges_gdf = edges_gdf.copy()
     crossing = _crossing_barriers_all(edges_gdf.geometry, _structuring_barriers(barriers_gdf))
     edges_gdf["sep_barr"] = [len(ids) > 0 for ids in crossing]
