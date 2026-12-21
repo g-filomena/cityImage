@@ -19,6 +19,10 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ### Deprecated
 
+- `Plot` and `MultiPlot` are internal to the plots (`plot_gdf`, `plot_grid_gdfs_column`,
+  `plot_grid_gdf_columns`); `plotting.lighten_color`, `plotting.normalize` and
+  `plotting.random_colors_list` are used by nothing in cityImage. Until 4.0 the old names work,
+  with a `FutureWarning`.
 - `CityImageConfig(district_network=...)`: the districts always partition the drive network
   (the paths network when there is no place to download from). Until 4.0, `"same"` still
   partitions the paths network, with a `FutureWarning`.

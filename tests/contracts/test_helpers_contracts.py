@@ -237,9 +237,9 @@ def test_build_duplicate_tokens_map():
     width2=st.floats(-100, 100),
 )
 def test_normalize(n, a, width1, b, width2):
-    got = ci.plotting.normalize(n, (a, a + width1), (b, b + width2))
+    got = ci.plotting.colors._normalize(n, (a, a + width1), (b, b + width2))
     assert got == pytest.approx(b + width2 * (n - a) / width1, rel=1e-9, abs=1e-9)
-    assert ci.plotting.normalize(a, (a, a + width1), (b, b + width2)) == pytest.approx(b)
+    assert ci.plotting.colors._normalize(a, (a, a + width1), (b, b + width2)) == pytest.approx(b)
 
 
 @given(
@@ -248,13 +248,13 @@ def test_normalize(n, a, width1, b, width2):
 )
 @example(rgb=(1.0, 1.0, 1e-09), amount=0.0)  # colorsys divides by zero on Python 3.10
 def test_lighten_color(rgb, amount):
-    lighter = ci.plotting.lighten_color(rgb, amount)
+    lighter = ci.plotting.colors._lighten_color(rgb, amount)
     # cityImage's rgb_to_hls: colorsys's divides by zero on Python 3.10 for some light colours.
     hue, light, saturation = _rgb_to_hls(*rgb)
     new_hue, new_light, _ = _rgb_to_hls(*lighter)
     assert new_light >= light - 1e-9
     assert all(0 - 1e-9 <= c <= 1 + 1e-9 for c in lighter)
-    assert ci.plotting.lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
+    assert ci.plotting.colors._lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
     if saturation > 1e-6 and 1e-6 < new_light < 1 - 1e-6:
         turn = abs(new_hue - hue) % 1.0  # a hue is an angle: 0 and 1 are the same hue
         assert min(turn, 1.0 - turn) <= 1e-6
@@ -275,7 +275,7 @@ def test_rand_cmap(nlabels, type_color):
 @pytest.mark.parametrize("hsv", [False, True])
 @pytest.mark.parametrize("nlabels", [0, 1, 5])
 def test_random_colors_list(nlabels, hsv):
-    colors = ci.plotting.random_colors_list(nlabels, vmin=0.3, vmax=0.6, hsv=hsv)
+    colors = ci.plotting.colors._random_colors_list(nlabels, vmin=0.3, vmax=0.6, hsv=hsv)
     assert len(colors) == nlabels
     for color in colors:
         assert len(color) == 3 and all(0 <= c <= 1 for c in color)

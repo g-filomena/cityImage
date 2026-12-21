@@ -47,8 +47,6 @@ THROUGH = {
     "apply_resolution_rules": "raw_land_uses_from_osm",
     "drop_redundant_group_label": "raw_land_uses_from_osm",
     "validate_score_weights": "score_buildings_local",
-    "Plot": "plot_gdf",
-    "MultiPlot": "plot_grid_gdfs_column",
 }
 
 EXEMPT: dict[str, str] = {}

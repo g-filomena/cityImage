@@ -6,30 +6,30 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
 from cityImage.plotting.colors import (
+    _lighten_color,
+    _normalize,
+    _random_colors_list,
     kindlmann,
-    lighten_color,
-    normalize,
     rand_cmap,
-    random_colors_list,
 )
 
 
 def test_random_colors_list_returns_triples():
     np.random.seed(0)
-    colors = random_colors_list(5)
+    colors = _random_colors_list(5)
     assert len(colors) == 5
     assert all(len(c) == 3 for c in colors)
 
-    assert len(random_colors_list(3, hsv=True)) == 3
+    assert len(_random_colors_list(3, hsv=True)) == 3
 
 
 def test_random_colors_list_gives_rgb_unless_hsv_is_asked():
     import colorsys
 
     np.random.seed(2)
-    hsv = random_colors_list(4, hsv=True)
+    hsv = _random_colors_list(4, hsv=True)
     np.random.seed(2)
-    rgb = random_colors_list(4)
+    rgb = _random_colors_list(4)
     assert rgb == [colorsys.hsv_to_rgb(*colour) for colour in hsv]
 
 
@@ -57,15 +57,15 @@ def test_kindlmann_returns_colormap():
 
 
 def test_normalize_maps_between_ranges():
-    assert normalize(5, [0, 10], [0, 100]) == 50
-    assert normalize(0, [0, 10], [-1, 1]) == -1
+    assert _normalize(5, [0, 10], [0, 100]) == 50
+    assert _normalize(0, [0, 10], [-1, 1]) == -1
 
 
 def test_lighten_color_named_and_shorthand():
     # Named colour hits the cnames lookup; single-letter hits the KeyError fallback.
-    lightened_named = lighten_color("green", amount=0.5)
-    lightened_short = lighten_color("g", amount=0.5)
+    lightened_named = _lighten_color("green", amount=0.5)
+    lightened_short = _lighten_color("g", amount=0.5)
     assert len(lightened_named) == 3
     assert len(lightened_short) == 3
     # Smaller amount lightens more (toward white); larger amount stays closer to the base colour.
-    assert sum(lighten_color("green", amount=0.1)) > sum(lighten_color("green", amount=0.8))
+    assert sum(_lighten_color("green", amount=0.1)) > sum(_lighten_color("green", amount=0.8))

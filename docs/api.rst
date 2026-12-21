@@ -260,8 +260,6 @@ rather than internal axis, legend, or colorbar helpers.
 .. autosummary::
    :toctree: api/
 
-   Plot
-   MultiPlot
    plot_gdf
    plot_grid_gdfs_column
    plot_grid_gdf_columns
@@ -404,9 +402,6 @@ Colours: ``cityImage.plotting``
    :toctree: api/
 
    kindlmann
-   lighten_color
-   normalize
-   random_colors_list
 
 Deprecated names
 ----------------

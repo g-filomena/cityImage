@@ -9,6 +9,7 @@ import pandas as pd
 from matplotlib.colors import to_rgba
 from matplotlib.lines import Line2D
 
+from .._deprecation import module_getattr
 from ..data_utils import rescale
 from .colors import kindlmann, rand_cmap
 
@@ -26,7 +27,7 @@ def _serif() -> str:
     return next((family for family in _SERIF_FAMILIES if family in installed), "serif")
 
 
-class Plot:
+class _Plot:
     """
     Class for creating a basic matplotlib plot with a title and customizable settings.
 
@@ -77,7 +78,7 @@ class Plot:
             )
 
 
-class MultiPlot:
+class _MultiPlot:
     """Create a grid of static GeoDataFrame plots.
 
     Parameters
@@ -101,7 +102,7 @@ class MultiPlot:
 
     def __init__(self, figsize, nrows, ncols, black_background, fontsize, title=None):
         """
-        Initializes the MultiPlot class.
+        Initializes the _MultiPlot class.
 
         Parameters
         ----------
@@ -244,7 +245,7 @@ def plot_gdf(
         the resulting figure
     """
 
-    plot = Plot(figsize=figsize, black_background=black_background, title=title, fontsize=fontsize)
+    plot = _Plot(figsize=figsize, black_background=black_background, title=title, fontsize=fontsize)
     _fig, ax = plot.fig, plot.ax
 
     ax.set_aspect("equal")
@@ -415,7 +416,7 @@ def plot_grid_gdfs_column(
     if (len(gdfs) + 1 != ncols * nrows) & (len(gdfs) != ncols * nrows):
         raise ValueError("Please provide an appropriate combination of nrows and ncols")
 
-    multiPlot = MultiPlot(
+    multiPlot = _MultiPlot(
         figsize=figsize,
         nrows=nrows,
         ncols=ncols,
@@ -593,7 +594,7 @@ def plot_grid_gdf_columns(
     if (len(columns) + 1 != ncols * nrows) & (len(columns) != ncols * nrows):
         raise ValueError("Please provide an appropriate combination of nrows and ncols")
 
-    multiPlot = MultiPlot(
+    multiPlot = _MultiPlot(
         figsize=figsize,
         nrows=nrows,
         ncols=ncols,
@@ -835,8 +836,8 @@ def _subplot(
         The axes object on which to create the _subplot.
     n: int
         The index of the _subplot.
-    multiPlot: MultiPlot object
-        The MultiPlot object controlling the plot settings.
+    multiPlot: _MultiPlot object
+        The _MultiPlot object controlling the plot settings.
     gdf: GeoDataFrame
         The GeoDataFrame containing the data to plot.
     column: str
@@ -1024,8 +1025,8 @@ def _generate_legend_fig(ax, plot, gdf, unique_categories=None, cmap=None, categ
     ----------
     ax: matplotlib.axes object
         The axes object on which to create the _subplot.
-    plot: Plot, MultiPlot Object
-        The Plot object.
+    plot: _Plot, _MultiPlot object
+        The plot object.
     gdf: GeoDataFrame
         GeoDataFrame containing the geometries.
     column: str
@@ -1120,8 +1121,8 @@ def _generate_legend_ax(ax, plot):
     ----------
     ax: matplotlib.axes object
         The axes object on which to create the _subplot.
-    plot: Plot, MultiPlot Object
-        The Plot object.
+    plot: _Plot, _MultiPlot object
+        The plot object.
     """
     leg = ax.get_legend()
     if leg is None:  # nothing to tell apart: one category, or no value
@@ -1166,8 +1167,8 @@ def _generate_colorbar(
 
     Parameters
     ----------
-    plot: Plot, MultiPlot Object
-        The Plot object.
+    plot: _Plot, _MultiPlot object
+        The plot object.
     cmap: str or matplotlib.colors.LinearSegmentedColormap
         Color map for the plot. See matplotlib colormaps for a list of possible values or pass a colormap.
     norm: array
@@ -1182,7 +1183,7 @@ def _generate_colorbar(
         Fraction by which to multiply the size of the colorbar.
     """
 
-    ax = plot.ax if isinstance(plot, Plot) else plot.grid
+    ax = plot.ax if isinstance(plot, _Plot) else plot.grid
 
     cb = plot.fig.colorbar(cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=cbar_shrink)
     tick_locator = ticker.MaxNLocator(nbins=cbar_ticks)
@@ -1379,3 +1380,6 @@ def plot_city_image(
             labelcolor=ink,
         )
     return fig
+
+
+__getattr__ = module_getattr(__name__)

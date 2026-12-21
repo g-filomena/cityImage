@@ -81,6 +81,8 @@ DEPRECATED_ARGUMENTS: dict[str, str] = {
 
 _INTERNAL = "it is internal to cityImage"
 _UNUSED = "nothing in cityImage raises it"
+_PLOTS = "it is internal to cityImage's plots: use plot_gdf, plot_grid_gdfs_column or plot_grid_gdf_columns"
+_NOT_USED = "nothing in cityImage uses it"
 
 # old name -> (module, private name, why it goes)
 PRIVATE: dict[str, tuple[str, str, str]] = {
@@ -93,6 +95,11 @@ PRIVATE: dict[str, tuple[str, str, str]] = {
     "obstructions_2d": ("visibility3d", "_obstructions_2d", _INTERNAL),
     "columnError": ("centrality", "_ColumnError", _UNUSED),
     "nameError": ("centrality", "_NameError", _UNUSED),
+    "Plot": ("plotting.static", "_Plot", _PLOTS),
+    "MultiPlot": ("plotting.static", "_MultiPlot", _PLOTS),
+    "lighten_color": ("plotting.colors", "_lighten_color", _NOT_USED),
+    "normalize": ("plotting.colors", "_normalize", _NOT_USED),
+    "random_colors_list": ("plotting.colors", "_random_colors_list", _NOT_USED),
 }
 
 # old function -> (its module, the public function that replaces it)
@@ -167,7 +174,7 @@ _MOVED_BY_MODULE: dict[str, tuple[str, ...]] = {
     "graph": ("dual_id_dict",),
     "network": ("reset_index_graph_gdfs",),
     "angles": ("AngleError", "angle_line_geometries"),
-    "plotting": ("kindlmann", "lighten_color", "normalize", "random_colors_list"),
+    "plotting": ("kindlmann",),
 }
 
 # name -> the module it stays public in
@@ -176,7 +183,12 @@ MOVED: dict[str, str] = {
 }
 
 # modules that re-export another module's names, and so answer for their old names too
-_REEXPORTED_BY = {"landuse.classify": "landuse", "landuse.derive": "landuse"}
+_REEXPORTED_BY = {
+    "landuse.classify": "landuse",
+    "landuse.derive": "landuse",
+    "plotting.colors": "plotting",
+    "plotting.static": "plotting",
+}
 
 
 def _warn(old: str, advice: str, stacklevel: int) -> None:

@@ -79,7 +79,7 @@ HARD_REMOVED_PUBLIC_SYMBOLS = {
 
 
 OPTIONAL_SYMBOLS_BY_EXTRA = {
-    "matplotlib": ["plot_gdf", "rand_cmap", "Plot"],
+    "matplotlib": ["plot_gdf", "rand_cmap", "plot_grid_gdfs_column"],
     "igraph": ["calculate_centrality", "straightness_centrality"],
     "rasterstats": [
         "buildings_height_from_dem_dtm",

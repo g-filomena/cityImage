@@ -4,8 +4,10 @@ import matplotlib.colors as mc
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
+from .._deprecation import module_getattr
 
-def random_colors_list(nlabels, vmin=0.8, vmax=1.0, hsv=False):
+
+def _random_colors_list(nlabels, vmin=0.8, vmax=1.0, hsv=False):
     """
     Generates a list of random HSV colors given the number of classes,
     minimum and maximum values in the HSV spectrum.
@@ -136,7 +138,7 @@ def kindlmann():
     return cmap
 
 
-def normalize(n, range1, range2):
+def _normalize(n, range1, range2):
     """
     Normalizes a value `n` from one range to another range.
 
@@ -178,7 +180,7 @@ def _rgb_to_hls(r, g, b):
     return (hue / 6.0) % 1.0, lightness, saturation
 
 
-def lighten_color(color, amount=0.5):
+def _lighten_color(color, amount=0.5):
     """
     Lightens the given color by multiplying (1-luminosity) by the given amount.
 
@@ -200,3 +202,6 @@ def lighten_color(color, amount=0.5):
         c = color
     c = _rgb_to_hls(*mc.to_rgb(c))
     return colorsys.hls_to_rgb(c[0], 1 - amount * (1 - c[1]), c[2])
+
+
+__getattr__ = module_getattr(__name__)

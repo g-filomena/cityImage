@@ -18,8 +18,6 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "LandmarkScoringConfig": "scoring",
     "CityImage": "pipeline",
     "CityImageConfig": "pipeline",
-    "MultiPlot": "plotting",
-    "Plot": "plotting",
     "SchemaError": "schema",
     "StreetNetwork": "street_network",
     "along_water": "barriers",
