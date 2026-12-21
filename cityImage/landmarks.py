@@ -179,8 +179,10 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest", edges_gd
       side of the building's minimum rotated rectangle: the side facing the street of
       ``edges_gdf`` nearest the building or, without ``edges_gdf``, the shorter side. It does not
       depend on how the building is oriented on the map;
-    - 3dvis: 3D visibility score, derived from sight-line lengths; 0 for a building no sight
-      line reaches (not visible, or too short to be a target) when another building is reached.
+    - 3dvis: 3D visibility score, derived from sight-line lengths, each measure divided by its
+      largest value over the buildings reached, so a reached building scores above 0 and the most
+      visible 1; 0 for a building no sight line reaches (not visible, or too short to be a target)
+      when another building is reached.
       When no building with a height is reached (``sight_lines`` None or empty, or matching none
       of them), ``3dvis`` is NaN for every building: there is no visibility to score.
 
@@ -220,9 +222,11 @@ def visibility_score(buildings_gdf, sight_lines=None, method="longest", edges_gd
     stats.columns = stats.columns.droplevel(0)
     stats = stats.rename(columns={"count": "nr_lines"})
 
+    # Divided by the largest value, not rescaled min-max: the least visible building reached
+    # stays above the 0 of the buildings no sight line reaches.
     for column in ["max", "mean", "nr_lines"]:
-        stats[column] = stats[column].fillna(stats[column].min())
-        stats[column + "_sc"] = rescale(stats[column])
+        largest = stats[column].max()
+        stats[column + "_sc"] = stats[column] / largest if largest > 0 else 0.0
 
     if method == "longest":
         stats["3dvis"] = stats["max_sc"]

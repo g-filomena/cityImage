@@ -8,6 +8,14 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Changed
+
+- **⚠ behaviour** `3dvis` divides each sight-line measure (the longest line, and for
+  `method="combined"` also the mean length and the number of lines) by its largest value over
+  the buildings reached, instead of rescaling it min-max. The least visible building a sight
+  line reaches used to score 0, like a building none reaches; it now scores above 0, and only
+  an unreached building scores 0.
+
 ### Deprecated
 
 - `CityImageConfig(district_network=...)`: the districts always partition the drive network

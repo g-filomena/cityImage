@@ -6,7 +6,8 @@
   (``schema._SCORE_NAN_RULES``: NaN, never 0, and only where the rule allows), over hard inputs.
 - The components: ``road`` is the distance to the nearest street, ``neigh`` counts the building
   itself and its neighbours, ``2dvis`` is an area; ``3dvis`` is in [0, 1] where the height is
-  known, 0 for a building no sight line reaches; ``fac`` is the height times the side of the
+  known, above 0 for a building a sight line reaches (1 for the most visible), 0 for one none
+  reaches; ``fac`` is the height times the side of the
   building's minimum rotated rectangle facing its nearest street (the shorter side without
   streets), the same however the buildings and streets are turned; ``cult`` sums the readable scores of the historic
   elements on a building, NaN where all are unreadable, 0 where there is none; ``prag`` is in
@@ -192,6 +193,9 @@ def test_component(component, layout):
         known = ci.buildings.known_heights(buildings["height"]).notna()
         vis = out.loc[known, "3dvis"]
         assert vis.notna().all() and ((vis >= 0) & (vis <= 1)).all()
+        reached = out.loc[known, "buildingID"].isin(_sight_lines(_buildings())["buildingID"])
+        assert (vis[reached] > 0).all() and (vis[~reached] == 0).all()
+        assert not reached.any() or np.isclose(vis.max(), 1.0)
     elif component == "cultural":
         assert out["cult"].notna().all() and (out["cult"] >= 0).all()
     else:

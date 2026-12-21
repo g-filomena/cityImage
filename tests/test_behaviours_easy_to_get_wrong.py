@@ -642,8 +642,8 @@ def test_3dvis_is_0_for_an_unreached_building_when_another_is_reached():
 
     out = ci.visibility_score(buildings, sight_lines=lines)["3dvis"]
 
-    # One reached building scales to 0 on its own, like the unreached one; no height stays NaN.
-    assert out.tolist()[:2] == [0.0, 0.0]
+    # The one reached building is the most visible (1), the unreached one 0; no height stays NaN.
+    assert out.tolist()[:2] == [1.0, 0.0]
     assert math.isnan(out.tolist()[2])
 
 

@@ -103,7 +103,7 @@ def test_component_scoring_preserves_visibility_cultural_and_pragmatic_outputs()
     rows = scored[["buildingID", "fac", "3dvis", "cult", "prag"]].to_dict("records")
 
     assert rows == [
-        {"buildingID": 1, "fac": 20.0, "3dvis": 0.0, "cult": 2.0, "prag": 0.5},
+        {"buildingID": 1, "fac": 20.0, "3dvis": 0.5, "cult": 2.0, "prag": 0.5},
         {"buildingID": 2, "fac": 10.0, "3dvis": 0.0, "cult": 0.0, "prag": 0.5},
         {"buildingID": 3, "fac": 30.0, "3dvis": 1.0, "cult": 0.0, "prag": 1.0},
     ]
@@ -127,5 +127,5 @@ def test_global_scoring_preserves_landmarkness_composition():
     assert scored["cScore"].tolist() == pytest.approx([1.0, 0.0, 0.0])
     assert scored["pScore"].tolist() == pytest.approx([0.0, 0.0, 1.0])
     # Default (paper) weights: 0.50 visual, 0.30 structural, 0.10 cultural, 0.10 pragmatic.
-    assert scored["gScore"].tolist() == pytest.approx([0.225, 0.0, 0.6])
-    assert scored["gScore_sc"].tolist() == pytest.approx([0.375, 0.0, 1.0])
+    assert scored["gScore"].tolist() == pytest.approx([0.35, 0.0, 0.6])
+    assert scored["gScore_sc"].tolist() == pytest.approx([0.35 / 0.6, 0.0, 1.0])
