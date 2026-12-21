@@ -42,6 +42,11 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   line reaches used to score 0, like a building none reaches; it now scores above 0, and only
   an unreached building scores 0.
 - The landmark notebooks use the package's default weights.
+- `dual_gdf` and `dual_graph_from_gdf` are faster, with the same output: on Boston's drive
+  network (26 000 streets), 9.1 s -> 3.7 s together. The turns are computed from the streets'
+  coordinates instead of a pair of new lines each, and the dual edges' lines in one call.
+- `compute_3d_sight_lines` finds the candidate obstructions about a quarter faster, with the same
+  sight lines (the line-box clip takes the larger and smaller of two columns directly).
 
 ### Deprecated
 
@@ -50,6 +55,8 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   district they lie in (`districts_to_nodes_from_polygons`). Until 4.0 they work as before, with
   a `FutureWarning` when called.
 - `plot_city_image(gateways=...)`: `image_of_the_city` gives its nodes no gateways.
+- `polygonise_partitions`: the districts are drawn from the streets' centroids
+  (`district_polygons`). Until 4.0 it works as before, with a `FutureWarning` when called.
 - `Plot` and `MultiPlot` are internal to the plots (`plot_gdf`, `plot_grid_gdfs_column`,
   `plot_grid_gdf_columns`); `plotting.lighten_color`, `plotting.normalize` and
   `plotting.random_colors_list` are used by nothing in cityImage. Until 4.0 the old names work,

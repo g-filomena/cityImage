@@ -278,7 +278,8 @@ def test_a_deprecated_argument_warns_at_the_callers_line_and_still_works(entry):
 
 
 def _moved_out_calls():
-    """For each ``MOVED_OUT`` function: a call of it and the same call of its private body."""
+    """For each ``MOVED_OUT`` and ``DEPRECATED_FUNCTIONS`` function: a call of it and the same
+    call of its private body."""
     import geopandas as gpd
     from shapely.geometry import box
 
@@ -294,7 +295,14 @@ def _moved_out_calls():
     )
     regions = ci.regions
     assigned = ci.districts_to_nodes_from_polygons(nodes, polygons, "district")
+    partitioned = ci.identify_regions(
+        ci.dual_graph_from_gdf(*ci.dual_gdf(nodes, edges, nodes.crs)), edges
+    )
     return {
+        "polygonise_partitions": (
+            lambda: ci.polygonise_partitions(partitioned, "p_topo", blocks=True),
+            lambda: regions._polygonise_partitions(partitioned, "p_topo", blocks=True),
+        ),
         "amend_nodes_membership": (
             lambda: ci.amend_nodes_membership(assigned, edges, "district", 2),
             lambda: regions._amend_nodes_membership(assigned, edges, "district", 2),
@@ -306,12 +314,16 @@ def _moved_out_calls():
     }
 
 
-def test_every_moved_out_function_has_a_call():
-    assert set(_moved_out_calls()) == set(_deprecation.MOVED_OUT)
+def test_every_moved_out_or_deprecated_function_has_a_call():
+    assert set(_moved_out_calls()) == set(_deprecation.MOVED_OUT) | set(
+        _deprecation.DEPRECATED_FUNCTIONS
+    )
 
 
-@pytest.mark.parametrize("name", sorted(_deprecation.MOVED_OUT))
-def test_a_function_that_moved_out_warns_and_answers_as_before(name):
+@pytest.mark.parametrize(
+    "name", sorted(_deprecation.MOVED_OUT) + sorted(_deprecation.DEPRECATED_FUNCTIONS)
+)
+def test_a_function_that_moved_out_or_goes_warns_and_answers_as_before(name):
     import pandas as pd
 
     call, private = _moved_out_calls()[name]
@@ -320,7 +332,9 @@ def test_a_function_that_moved_out_warns_and_answers_as_before(name):
         out = call()
     future = [w for w in caught if issubclass(w.category, FutureWarning)]
     assert len(future) == 1 and future[0].filename == __file__, [str(w.message) for w in caught]
-    assert f"cityImage.{name}" in str(future[0].message) and "PedSimCity" in str(future[0].message)
+    assert f"cityImage.{name}" in str(future[0].message)
+    if name in _deprecation.MOVED_OUT:
+        assert "PedSimCity" in str(future[0].message)
     pd.testing.assert_frame_equal(out, private())
 
 
@@ -331,6 +345,7 @@ def test_a_deprecated_name_is_in_one_table_only():
         set(_deprecation.MOVED),
         set(_deprecation.REPLACED),
         set(_deprecation.MOVED_OUT),
+        set(_deprecation.DEPRECATED_FUNCTIONS),
     )
     assert sum(len(t) for t in tables) == len(set().union(*tables))
 

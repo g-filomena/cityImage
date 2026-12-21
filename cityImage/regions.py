@@ -26,7 +26,7 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.ops import polygonize_full, unary_union
 
-from ._deprecation import module_getattr, warn_moved_out
+from ._deprecation import module_getattr, warn_deprecated_function, warn_moved_out
 from .data_utils import _is_missing_scalar
 from .street_network import network_aware
 
@@ -53,13 +53,13 @@ def _best_partition(
     """
     import networkx as nx
 
-    if weight != "topo" and graph.number_of_edges():
-        available = set().union(*(data.keys() for *_, data in graph.edges(data=True)))
-        if weight not in available:
-            raise ValueError(
-                f"no edge of the graph has a {weight!r} attribute to weight the partition by; "
-                f"available: {sorted(map(str, available))} (or weight=None for topology alone)"
-            )
+    edges = graph.edges(data=True)
+    if weight != "topo" and edges and not any(weight in data for *_, data in edges):
+        available = set().union(*(data.keys() for *_, data in edges))
+        raise ValueError(
+            f"no edge of the graph has a {weight!r} attribute to weight the partition by; "
+            f"available: {sorted(map(str, available))} (or weight=None for topology alone)"
+        )
 
     graph, rank = _canonical_graph(graph)
     communities = nx.community.louvain_communities(
@@ -282,7 +282,7 @@ def identify_regions_primal(
     return regions_from_primal_partition(partition, nodes_gdf, column=f"p_{weight}")
 
 
-def polygonise_partitions(
+def _polygonise_partitions(
     edges_gdf: gpd.GeoDataFrame,
     column: str,
     convex_hull: bool = True,
@@ -292,7 +292,7 @@ def polygonise_partitions(
     min_block_width: float = 20,
     closing: float = 50,
 ) -> gpd.GeoDataFrame:
-    """Create district polygons from edge-based partition labels.
+    """Create district polygons from edge-based partition labels (``polygonise_partitions``).
 
     By default the streets of each partition, with the blocks they close (``polygonize_full``),
     are buffered by ``buffer`` and, with ``convex_hull``, replaced by their convex hull.
@@ -881,6 +881,33 @@ def find_gateways(
     another district (``column``), otherwise 0."""
     warn_moved_out("find_gateways")
     return _find_gateways(nodes_gdf, edges_gdf, column)
+
+
+def polygonise_partitions(
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+    convex_hull: bool = True,
+    buffer: float = 30,
+    *,
+    blocks: bool = False,
+    min_block_width: float = 20,
+    closing: float = 50,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0: the districts are drawn from the streets' centroids
+    (:func:`district_polygons`). Draws the districts of a partition of the streets from the
+    streets themselves: buffered, with the blocks they close, and with ``convex_hull`` their
+    convex hull; with ``blocks=True``, as the blocks all the streets close, each to one
+    district."""
+    warn_deprecated_function("polygonise_partitions")
+    return _polygonise_partitions(
+        edges_gdf,
+        column,
+        convex_hull,
+        buffer,
+        blocks=blocks,
+        min_block_width=min_block_width,
+        closing=closing,
+    )
 
 
 __getattr__ = module_getattr(__name__)

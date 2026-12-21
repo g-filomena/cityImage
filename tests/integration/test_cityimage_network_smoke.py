@@ -320,8 +320,12 @@ def test_regions():
     dual_regions = ci.identify_regions(dual_graph, edges_gdf, weight=None)
     primal_regions = ci.identify_regions_primal(graph_susa, nodes_gdf, weight=None)
 
-    polygons_gdf = ci.polygonise_partitions(dual_regions, "p_topo", convex_hull=False, buffer=30)
-    polygons_gdf = ci.polygonise_partitions(dual_regions, "p_topo", convex_hull=True, buffer=30)
+    polygons_gdf = ci.regions._polygonise_partitions(
+        dual_regions, "p_topo", convex_hull=False, buffer=30
+    )
+    polygons_gdf = ci.regions._polygonise_partitions(
+        dual_regions, "p_topo", convex_hull=True, buffer=30
+    )
     _ = ci.districts_to_edges_from_nodes(primal_regions, edges_gdf, "p_topo")
     _ = ci.districts_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
 

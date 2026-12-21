@@ -164,6 +164,25 @@ class _Settings:
         self.set_conditions(calculation_type)
 
 
+def _angle_between(
+    line_a: tuple[tuple[float, float], tuple[float, float]],
+    line_b: tuple[tuple[float, float], tuple[float, float]],
+) -> float:
+    """The angle, in radians, between two oriented segments (from ``_oriented_lines``)."""
+    v_a = (line_a[0][0] - line_a[1][0], line_a[0][1] - line_a[1][1])
+    v_b = (line_b[0][0] - line_b[1][0], line_b[0][1] - line_b[1][1])
+
+    mag_a = _dot(v_a, v_a) ** 0.5
+    mag_b = _dot(v_b, v_b) ** 0.5
+
+    if mag_a == 0 or mag_b == 0:
+        return 0.0
+    # atan2 of the cross and dot products: exact for collinear lines, where acos of the
+    # cosine loses half its digits (about 1e-6 degrees off 0 or 180)
+    cross = v_a[0] * v_b[1] - v_a[1] * v_b[0]
+    return math.atan2(abs(cross), _dot(v_a, v_b))
+
+
 def angle_line_geometries(
     line_geometryA: LineString,
     line_geometryB: LineString,
@@ -195,21 +214,7 @@ def angle_line_geometries(
     if len(coords_a) < 2 or len(coords_b) < 2:
         raise ValueError("Both LineStrings must have at least two coordinates.")
 
-    line_a, line_b = _oriented_lines(coords_a, coords_b, calculation_type)
-
-    v_a = (line_a[0][0] - line_a[1][0], line_a[0][1] - line_a[1][1])
-    v_b = (line_b[0][0] - line_b[1][0], line_b[0][1] - line_b[1][1])
-
-    mag_a = _dot(v_a, v_a) ** 0.5
-    mag_b = _dot(v_b, v_b) ** 0.5
-
-    if mag_a == 0 or mag_b == 0:
-        angle_rad = 0.0
-    else:
-        # atan2 of the cross and dot products: exact for collinear lines, where acos of the
-        # cosine loses half its digits (about 1e-6 degrees off 0 or 180)
-        cross = v_a[0] * v_b[1] - v_a[1] * v_b[0]
-        angle_rad = math.atan2(abs(cross), _dot(v_a, v_b))
+    angle_rad = _angle_between(*_oriented_lines(coords_a, coords_b, calculation_type))
 
     if degree:
         return math.degrees(angle_rad) % 360

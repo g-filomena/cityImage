@@ -14,6 +14,8 @@ submodules' ``__getattr__``.
   ``FutureWarning``.
 - ``MOVED_OUT``: a function that leaves cityImage for another project. It stays, public, and
   warns when called (``warn_moved_out``).
+- ``DEPRECATED_FUNCTIONS``: a function that goes, with no replacement giving the same answers.
+  It stays, public, and warns when called (``warn_deprecated_function``).
 - ``DEPRECATED_ARGUMENTS``: a keyword argument that goes, with no new name. Until 4.0 it still does
   what it did, with a ``FutureWarning`` (``warn_deprecated_argument``).
 
@@ -118,6 +120,15 @@ _PEDSIMCITY = (
 MOVED_OUT: dict[str, str] = {
     "amend_nodes_membership": _PEDSIMCITY,
     "find_gateways": _PEDSIMCITY,
+}
+
+# function -> why it goes: it warns when called (warn_deprecated_function) and works as before
+# until 4.0
+DEPRECATED_FUNCTIONS: dict[str, str] = {
+    "polygonise_partitions": (
+        "image_of_the_city draws the districts from the streets' centroids; use "
+        "cityImage.district_polygons"
+    ),
 }
 
 # old function -> (its module, the public function that replaces it)
@@ -287,6 +298,17 @@ def warn_moved_out(name: str) -> None:
     warnings.warn(
         f"cityImage.{name} is deprecated and will be removed in cityImage {REMOVED_IN}; "
         f"{MOVED_OUT[name]}",
+        FutureWarning,
+        stacklevel=_first_frame_outside_cityimage(),
+    )
+
+
+def warn_deprecated_function(name: str) -> None:
+    """The warning of a ``DEPRECATED_FUNCTIONS`` function, from within it, at the line that
+    called cityImage."""
+    warnings.warn(
+        f"cityImage.{name} is deprecated and will be removed in cityImage {REMOVED_IN}; "
+        f"{DEPRECATED_FUNCTIONS[name]}",
         FutureWarning,
         stacklevel=_first_frame_outside_cityimage(),
     )

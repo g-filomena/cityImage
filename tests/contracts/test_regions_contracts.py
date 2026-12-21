@@ -114,7 +114,7 @@ def test_polygonise_partitions(layout, blocks):
     nodes, edges = _clean_city(layout)
     regions = ci.identify_regions(_dual(nodes, edges), edges)
     copies = inv.snapshot(regions)
-    polygons = ci.polygonise_partitions(regions, "p_topo", blocks=blocks)
+    polygons = ci.regions._polygonise_partitions(regions, "p_topo", blocks=blocks)
     inv.assert_unchanged([regions], copies)
     assert polygons.crs == cat.CRS
     assert sorted(polygons["p_topo"]) == sorted(regions["p_topo"].dropna().unique())

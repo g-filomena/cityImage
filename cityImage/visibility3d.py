@@ -1034,13 +1034,12 @@ def _obstruction_candidates_slice(
         t_high = (bounds[tree_pos, 2:] - p0) / delta
         t_min = np.minimum(t_low, t_high)
         t_max = np.maximum(t_low, t_high)
-    # Axis-parallel segments produce NaN slabs; make them non-restrictive (no constraint).
-    t_min = np.where(np.isnan(t_min), -np.inf, t_min)
-    t_max = np.where(np.isnan(t_max), np.inf, t_max)
+    # Axis-parallel segments produce NaN slabs, which make no constraint: fmax and fmin take
+    # the other value where one is NaN.
     # The whole line enters a box over [max(t_min, 0), min(t_max, 1)]; the pieces cover [0, 1],
     # so it does exactly when one piece's share of that interval is not empty.
-    t_enter = np.maximum(t_min.max(axis=1), t_from[piece_pos])
-    t_exit = np.minimum(t_max.min(axis=1), t_to[piece_pos])
+    t_enter = np.fmax(np.fmax(t_min[:, 0], t_min[:, 1]), t_from[piece_pos])
+    t_exit = np.fmin(np.fmin(t_max[:, 0], t_max[:, 1]), t_to[piece_pos])
 
     # Keep bbox-entering pairs that could block (top above the line's lowest z over the
     # entry interval). Missing/degenerate z (NaN) conservatively keeps the pair. z is linear

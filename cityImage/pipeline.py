@@ -249,6 +249,11 @@ class CityImage:
     are the barriers; ``districts`` the district polygons; ``landmarks`` the buildings with their
     scores (``gScore``, ``gScore_sc``) and ``lynch_class``. An element that was not requested, or
     could not be computed, is ``None``.
+
+    ``_district_network`` is not an element: the streets the districts partition (the drive
+    network, the paths network or the one given), each with its partition (``district``, missing
+    for a street left out: crossing a barrier, or of a partition too small to keep). It is there
+    to look at; it is neither written by :meth:`to_file` nor read back.
     """
 
     paths: gpd.GeoDataFrame | None
@@ -258,6 +263,7 @@ class CityImage:
     landmarks: gpd.GeoDataFrame | None
     config: CityImageConfig | None
     metadata: dict[str, Any]
+    _district_network: gpd.GeoDataFrame | None = field(default=None, repr=False, compare=False)
 
     def layers(self) -> dict[str, gpd.GeoDataFrame]:
         """The computed elements, by name."""
@@ -548,7 +554,7 @@ def image_of_the_city(
                 result_edges = _barriers_within(barriers, edges)
                 edges = assign_structuring_barriers(edges, result_edges)
 
-    districts = None
+    districts = district_network = None
     if "districts" in requested:
         if given_districts:
             assert district_nodes is not None and district_edges is not None  # given_districts
@@ -579,7 +585,7 @@ def image_of_the_city(
         coastline = None
         if barriers is not None:
             coastline = barriers[barriers["barrier_type"] == "coastline"]
-        nodes, districts = _districts(
+        nodes, districts, district_network = _districts(
             nodes,
             edges,
             district_edges,
@@ -615,6 +621,7 @@ def image_of_the_city(
         landmarks=landmarks,
         config=config,
         metadata=metadata,
+        _district_network=district_network,
     )
 
 
@@ -840,7 +847,7 @@ def _districts(
     barriers: gpd.GeoDataFrame | None = None,
     open_spaces: gpd.GeoSeries | None = None,
     coastline: gpd.GeoDataFrame | None = None,
-) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame | None]:
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame | None, gpd.GeoDataFrame]:
     """Partition ``district_edges``, draw the partitions over the study area and give each node
     the district it lies in.
 
@@ -888,7 +895,7 @@ def _districts(
     ]
     if kept.empty:
         _warn("districts", f"no partition has more than {config.min_district_size} streets")
-        return nodes, None
+        return nodes, None, _partition_of(partitioned, column, kept)
 
     study_area = nodes.geometry.union_all().convex_hull
     if coastline is not None and not coastline.empty:
@@ -920,7 +927,15 @@ def _districts(
     polygons["geometry"] = [_as_multipolygon(polygon) for polygon in polygons.geometry]
     if not config.open_space_districts:
         polygons = polygons.drop(columns="open_space")
-    return nodes, polygons.reset_index(drop=True)
+    return nodes, polygons.reset_index(drop=True), _partition_of(partitioned, column, kept)
+
+
+def _partition_of(
+    partitioned: gpd.GeoDataFrame, column: str, kept: gpd.GeoDataFrame
+) -> gpd.GeoDataFrame:
+    """The partitioned streets with their district (``district``), missing where none was kept."""
+    district = partitioned[column].where(partitioned.index.isin(kept.index))
+    return partitioned.drop(columns=column).assign(district=district.astype("Int64"))
 
 
 def _without_the_sea(area: Any, coastline: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame) -> Any:

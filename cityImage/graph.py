@@ -21,11 +21,11 @@ import geopandas as gpd
 import networkx as nx
 import numpy as np
 import pandas as pd
-from shapely.geometry import LineString
+import shapely
 
 from ._deprecation import module_getattr, warn_replaced
+from .angles import _angle_between, _oriented_lines
 from .angles import _round_coord as _coord_key
-from .angles import angle_line_geometries
 from .data_utils import _is_missing_scalar
 from .street_network import network_aware
 
@@ -221,30 +221,28 @@ def _dual_neighbours(
     return neighbours
 
 
-def _ways_out(line: LineString) -> list[LineString]:
-    """How a street leaves a junction, for the angle of a turn into it: the whole street, from
-    end to end, or, for a loop street (both ends at the same junction, so its ends give no
-    direction), its first and its last segment, each from the junction outward."""
-    coords = list(line.coords)
-    if _coord_key(coords[0]) != _coord_key(coords[-1]):
-        return [line]
-    return [LineString(coords[:2]), LineString(coords[::-1][:2])]
+def _ways_out(coords: list[Any]) -> list[list[tuple[float, float]]]:
+    """How a street (its coordinates) leaves a junction, for the angle of a turn into it: the
+    whole street, its first and last point, or, for a loop street (both ends at the same
+    junction, so its ends give no direction), its first and its last segment, each from the
+    junction outward."""
+    points = [(float(x), float(y)) for x, y, *_ in coords]
+    if _coord_key(points[0]) != _coord_key(points[-1]):
+        return [[points[0], points[-1]]]
+    return [points[:2], points[::-1][:2]]
 
 
-def _dual_angle(line_a: LineString, line_b: LineString) -> float:
-    """The deflection, in radians, between two segments sharing a junction.
+def _dual_angle(ways_a: list[Any], ways_b: list[Any]) -> float:
+    """The deflection, in radians, between two segments sharing a junction, given by their ways
+    out (``_ways_out``).
 
-    Each segment is taken from end to end (``angle_line_geometries``, ``"deflection"``). A loop
+    Each segment is taken from end to end (as ``angle_line_geometries``, ``"deflection"``). A loop
     street is taken along its segment at the junction, once at each end, and the turn is the mean
     of the two: its two ends meet, so from end to end it would have no direction, and every turn
     through it would cost nothing. A route through the loop goes in at one end and out at the
     other, so the least of the two would let it go in and out at the same end.
     """
-    angles = [
-        angle_line_geometries(a, b, degree=False, calculation_type="deflection")
-        for a in _ways_out(line_a)
-        for b in _ways_out(line_b)
-    ]
+    angles = [_angle_between(*_oriented_lines(a, b, "deflection")) for a in ways_a for b in ways_b]
     return sum(angles) / len(angles)
 
 
@@ -306,43 +304,42 @@ def dual_gdf(
         if intersecting != row.Index
     }
 
-    new_edges: list[dict[str, Any]] = []
+    us: list[Hashable] = []
+    vs: list[Hashable] = []
     written: set[frozenset[Hashable]] = set()
-    lengths = nodes_dual["length"].to_dict()
-    centres = nodes_dual.geometry.to_dict()
-
     for row in nodes_dual.itertuples():
         for intersecting in row.intersecting:
             pair = frozenset((row.Index, intersecting))
             if row.Index == intersecting or pair in written:
                 continue
             written.add(pair)
-
             # Met first from an allowed move, so a one-way row points in its allowed direction.
-            distance = (lengths[row.Index] + lengths[intersecting]) / 2
-            geometry = LineString([centres[row.Index], centres[intersecting]])
-            new_edges.append(
-                {
-                    "u": row.Index,
-                    "v": intersecting,
-                    "geometry": geometry,
-                    "length": distance,
-                    "oneway": 0 if (intersecting, row.Index) in moves else 1,
-                }
-            )
+            us.append(row.Index)
+            vs.append(intersecting)
 
+    lengths = nodes_dual["length"].to_dict()
+    centres = dict(
+        zip(nodes_dual.index, zip(nodes_dual["x"], nodes_dual["y"], strict=True), strict=True)
+    )
+    ends = np.array([[centres[u], centres[v]] for u, v in zip(us, vs, strict=True)], dtype=float)
     edges_dual = gpd.GeoDataFrame(
-        new_edges,
+        {
+            "u": us,
+            "v": vs,
+            "geometry": shapely.linestrings(ends) if len(ends) else [],
+            "length": [(lengths[u] + lengths[v]) / 2 for u, v in zip(us, vs, strict=True)],
+            "oneway": [0 if (v, u) in moves else 1 for u, v in zip(us, vs, strict=True)],
+        },
         columns=["u", "v", "geometry", "length", "oneway"],
         crs=crs,
         geometry="geometry",
     )
     edges_dual["oneway"] = edges_dual["oneway"].astype(int)
 
-    geometries = edges.geometry.to_dict()
+    ways = {eid: _ways_out(geometry.coords) for eid, geometry in edges.geometry.to_dict().items()}
     edges_dual["rad"] = pd.Series(
         [
-            _dual_angle(geometries[u], geometries[v])
+            _dual_angle(ways[u], ways[v])
             for u, v in zip(edges_dual["u"], edges_dual["v"], strict=True)
         ],
         index=edges_dual.index,
@@ -373,7 +370,7 @@ def dual_graph_from_gdf(
     dual_graph.add_nodes_from(nodes.index)
     _set_node_attributes_from_gdf(dual_graph, nodes)
 
-    for _, row in edges.iterrows():
+    for row in _edge_rows(edges):
         dual_graph.add_edge(row["u"], row["v"], **_edge_attributes(row, set()))
 
     return dual_graph

@@ -190,6 +190,23 @@ def test_the_districts_leave_out_the_sea(image):
     assert _districts_by_points(img) == _districts_by_points(image)
 
 
+def test_the_district_network_comes_with_its_partition(image):
+    """Each street kept in the partition whose centroid is in the study area lies in its
+    district's polygon there (the Voronoi cell of its centroid is part of it); the network is no
+    layer of the image."""
+    streets = image._district_network
+    assert streets is not None and "_district_network" not in image.layers()
+    kept = streets[streets["district"].notna()]
+    assert len(kept) and set(kept["district"]) == set(image.districts["district"])
+    polygons = image.districts.set_index("district").geometry
+    study_area = image.nodes.geometry.union_all().convex_hull
+    centroids = kept.geometry.centroid
+    inside = centroids.within(study_area)
+    assert inside.any()
+    for district, centroid in zip(kept["district"][inside], centroids[inside], strict=True):
+        assert polygons[district].distance(centroid) < 1e-6
+
+
 def test_every_building_comes_back(image):
     landmarks = image.landmarks
     assert sorted(landmarks["buildingID"]) == sorted(_buildings()["buildingID"])

@@ -40,7 +40,7 @@ def test_polygonise_partitions_preserves_polygonising_buffer_semantics():
     edges_gdf = edges_gdf.copy()
     edges_gdf["district"] = [1, 1, 2, 2]
 
-    polygons = ci.polygonise_partitions(edges_gdf, "district", convex_hull=True, buffer=1)
+    polygons = ci.regions._polygonise_partitions(edges_gdf, "district", convex_hull=True, buffer=1)
 
     assert sorted(polygons["district"].tolist()) == [1, 2]
     assert all(geom.geom_type in {"Polygon", "MultiPolygon"} for geom in polygons.geometry)
@@ -75,7 +75,7 @@ def _district_with_bridge_and_strip():
 def test_polygonise_partitions_blocks_leave_out_streets_that_close_no_block():
     edges = _district_with_bridge_and_strip()
 
-    district = ci.polygonise_partitions(
+    district = ci.regions._polygonise_partitions(
         edges, "district", convex_hull=False, blocks=True
     ).geometry.iloc[0]
 
@@ -87,7 +87,7 @@ def test_polygonise_partitions_blocks_leave_out_streets_that_close_no_block():
 def test_polygonise_partitions_convex_hull_reaches_the_end_of_every_street():
     edges = _district_with_bridge_and_strip()
 
-    district = ci.polygonise_partitions(edges, "district").geometry.iloc[0]
+    district = ci.regions._polygonise_partitions(edges, "district").geometry.iloc[0]
 
     assert district.contains(Point(450, 50)) and district.contains(Point(100, 403))
 
@@ -95,7 +95,7 @@ def test_polygonise_partitions_convex_hull_reaches_the_end_of_every_street():
 def test_polygonise_partitions_blocks_keep_the_streets_of_a_partition_without_blocks():
     edges = gpd.GeoDataFrame({"district": [1]}, geometry=[LineString([(0, 0), (300, 0)])], crs=CRS)
 
-    district = ci.polygonise_partitions(
+    district = ci.regions._polygonise_partitions(
         edges, "district", convex_hull=False, blocks=True
     ).geometry.iloc[0]
 
