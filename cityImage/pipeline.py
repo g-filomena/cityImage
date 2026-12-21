@@ -42,6 +42,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from ._deprecation import warn_deprecated_argument
 from .barriers import _park_areas, _structuring_barriers, assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
@@ -75,6 +76,8 @@ _CONFIG_KEY = "cityImage_config"
 # Lynch's ranges, the share of interviewees mentioning an element (12.5-25%, 25-50%, 50-75%, over
 # 75%), applied to the rescaled scores as in Filomena, Verstegen & Manley (2019).
 LYNCH_BINS = (0.125, 0.25, 0.5, 0.75)
+# The OSM highway values the districts' network leaves out: motorways are Lynch's edges.
+DISTRICT_EXCLUDED_HIGHWAYS: tuple[str, ...] = ("motorway", "motorway_link")
 
 
 def _default_clean_kwargs() -> dict[str, Any]:
@@ -122,9 +125,10 @@ class CityImageConfig:
         area only. A distance grows by the margin; a place or a polygon is buffered by it. Needs
         a place to download from. 0 (the default): the study area alone.
     district_network
-        ``"drive"`` partitions the drive network (downloaded from the same place) into districts,
-        as the paper partitions a wider network for districts; ``"same"`` partitions the street network of the paths. Without a place
-        to download from, the street network of the paths is used.
+        Deprecated: the districts always partition the drive network, downloaded from the same
+        place (as the paper partitions a wider network for districts); without a place to
+        download from, the street network of the paths. Until 4.0, ``"same"`` still partitions
+        the street network of the paths, with a ``FutureWarning``.
     district_weight
         Dual-graph weight of the partition: ``"rad"`` (angular change, as in the paper),
         ``"length"`` or ``None`` (topological).
@@ -151,19 +155,20 @@ class CityImageConfig:
         size that grows with the network, so a wider district area gives larger districts at
         the same resolution.
     district_excluded_highways
-        OSM ``highway`` values left out of the network the districts partition: motorways are
-        Lynch's edges, not streets of a district (the 2019 paper leaves them out too). Leaving
-        them out can split the network (in Boston, East Boston is reached by the motorway
-        tunnels only): each part is then partitioned on its own. ``trunk`` roads are kept, as in
-        many countries they are ordinary main streets.
+        Deprecated: the network the districts partition always leaves out the motorways
+        (``DISTRICT_EXCLUDED_HIGHWAYS``: ``motorway``, ``motorway_link``), Lynch's edges, not
+        streets of a district (the 2019 paper leaves them out too). Leaving them out can split
+        the network (in Boston, East Boston is reached by the motorway tunnels only): each part
+        is then partitioned on its own. ``trunk`` roads are kept, as in many countries they are
+        ordinary main streets. Until 4.0, a tuple of ``highway`` values given here is left out
+        instead, with a ``FutureWarning``.
     district_barriers
         If True, the streets crossing a structuring barrier (bridges, level crossings: the
         ``sep_barr`` of ``assign_structuring_barriers``) are left out of the network the
         districts partition, so that a district never reaches across a river, a railway or a
         major road through them. It needs the barriers: they are downloaded (or given) even
         when ``"edges"`` is not requested. When the districts partition a wider area than the
-        study area (``district_network="drive"`` with ``district_place`` or
-        ``district_margin``), the barriers are downloaded over that area, so that they bound
+        study area (the drive network, with ``district_place`` or ``district_margin``), the barriers are downloaded over that area, so that they bound
         the districts everywhere; the ``edges`` element keeps only their stretch within the
         study area. Barriers given as ``barriers`` are used as they are, so they should cover
         the district area. Off by default, as in the 2019 paper.
@@ -196,7 +201,7 @@ class CityImageConfig:
     lynch_bins: tuple[float, ...] = LYNCH_BINS
     straightness: bool = False
     centrality_margin: float = 0.0
-    district_network: str = "drive"
+    district_network: str | None = None  # deprecated
     district_weight: str | None = "rad"
     min_district_size: int = 10
     district_place: Any = None
@@ -204,7 +209,7 @@ class CityImageConfig:
     district_distance: float | None = None
     district_margin: float = 1000.0
     district_resolution: float = 1.0
-    district_excluded_highways: tuple[str, ...] = ("motorway", "motorway_link")
+    district_excluded_highways: tuple[str, ...] | None = None  # deprecated
     district_barriers: bool = False
     open_space_districts: bool = False
     random_state: int | None = 0
@@ -219,7 +224,7 @@ class CityImageConfig:
         bins = list(self.lynch_bins)
         if not bins or bins != sorted(set(bins)) or not 0 < bins[0] <= bins[-1] <= 1:
             raise ValueError("lynch_bins must be increasing thresholds in (0, 1]")
-        if self.district_network not in {"drive", "same"}:
+        if self.district_network not in {None, "drive", "same"}:
             raise ValueError("district_network must be 'drive' or 'same'")
         if not self.district_margin >= 0:
             raise ValueError("district_margin must be 0 or more")
@@ -227,6 +232,15 @@ class CityImageConfig:
             raise ValueError("centrality_margin must be 0 or more")
         if not self.district_resolution > 0:
             raise ValueError("district_resolution must be positive")
+        for name in ("district_network", "district_excluded_highways"):
+            if getattr(self, name) is not None:
+                warn_deprecated_argument("CityImageConfig", name)
+
+    @property
+    def _districts_on_drive(self) -> bool:
+        """Whether the districts partition the drive network (all but the deprecated
+        ``district_network="same"``)."""
+        return self.district_network != "same"
 
 
 @dataclass
@@ -448,7 +462,7 @@ def image_of_the_city(
             nodes["Sc"] = _node_values(nodes, centrality_nodes, sc, wider_centrality)
         nodes = _rank(nodes, "Bc", config.lynch_bins)
     districts_on_paths = "districts" in requested and not (
-        config.district_network == "drive" and place is not None
+        config._districts_on_drive and place is not None
     )
     dual_graph = None
     if "paths" in requested or districts_on_paths:
@@ -474,7 +488,7 @@ def image_of_the_city(
             from .osm import barriers_from_osm
 
             barriers_area = (place, download_method, distance)
-            if barriers_for_districts and config.district_network == "drive":
+            if barriers_for_districts and config._districts_on_drive:
                 # The districts partition the district area: the barriers must bound them
                 # there too. The edges keep only their stretch within the study area.
                 barriers_area = _district_area(place, download_method, distance, config)
@@ -507,9 +521,7 @@ def image_of_the_city(
     districts = None
     if "districts" in requested:
         district_edges, district_graph = edges, dual_graph
-        if config.district_network == "drive" and (
-            place is not None or config.district_place is not None
-        ):
+        if config._districts_on_drive and (place is not None or config.district_place is not None):
             district_edges, district_graph = _drive_dual_graph(
                 place, download_method, distance, crs, config
             )
@@ -744,13 +756,17 @@ def _district_network(
     config: CityImageConfig,
     dual_graph: Any = None,
 ) -> tuple[gpd.GeoDataFrame, Any]:
-    """The streets the districts partition (without ``district_excluded_highways``) and their
+    """The streets the districts partition (without ``DISTRICT_EXCLUDED_HIGHWAYS``) and their
     dual graph; ``dual_graph``, the dual graph of all ``edges``, is reused when none is left out.
 
     A street is left out only after cleaning, so that cleaning does not drop as an island the
     part of the network the left-out streets alone connect.
     """
-    excluded = set(config.district_excluded_highways)
+    excluded = set(
+        DISTRICT_EXCLUDED_HIGHWAYS
+        if config.district_excluded_highways is None
+        else config.district_excluded_highways
+    )
     if excluded and "highway" in edges.columns:
         left_out = edges["highway"].apply(lambda value: bool(_highway_values(value) & excluded))
     else:

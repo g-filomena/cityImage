@@ -8,6 +8,15 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 
 ## [Unreleased]
 
+### Deprecated
+
+- `CityImageConfig(district_network=...)`: the districts always partition the drive network
+  (the paths network when there is no place to download from). Until 4.0, `"same"` still
+  partitions the paths network, with a `FutureWarning`.
+- `CityImageConfig(district_excluded_highways=...)`: the districts' network always leaves out
+  the motorways (`pipeline.DISTRICT_EXCLUDED_HIGHWAYS`: `motorway`, `motorway_link`). Until 4.0,
+  the highway values given are left out instead, with a `FutureWarning`.
+
 ## [3.2.0] — 2026-12-21
 
 Tagged on GitHub only, not published on PyPI or conda-forge: these changes reach them with 3.3.0.

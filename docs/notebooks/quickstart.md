@@ -90,8 +90,8 @@ img = ci.image_of_the_city(
 )
 ```
 
-Without a place, the districts are computed on the given network
-(`CityImageConfig(district_network="same")`). Buildings without a `height` column have no visual
+With a place, the districts partition the drive network around it, without motorways; without a
+place, the given network. Buildings without a `height` column have no visual
 component (3D visibility, facade, height): the landmark score then rests on the structural,
 cultural and pragmatic components, and a warning says so. OpenStreetMap rarely has heights;
 cityImage does not guess them. The cultural component reads OSM's `historic` tag, where the
@@ -105,7 +105,6 @@ Every parameter of every step is in `CityImageConfig`:
 ```python
 config = ci.CityImageConfig(
     network_type="walk",              # network of paths and nodes
-    district_network="drive",         # or "same": the paths network
     min_district_size=10,             # smaller partitions are dropped
     buildings_min_area=200,           # m², smaller buildings are not candidates
     landmark_scoring=ci.LandmarkScoringConfig(

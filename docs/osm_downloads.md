@@ -15,7 +15,7 @@ OpenStreetMap community. This page sets out what a run asks of them and how to k
 | Street network, another type | `network_from_osm` | 1 | every element |
 | Barriers: roads, water, coastline, railways, parks | `barriers_from_osm` | 1 | edges; districts with `district_barriers=True` or `open_space_districts=True` (then over the district area) |
 | Buildings | `buildings_from_osm` | 1 | landmarks |
-| Drive network of the district area | `network_from_osm` | 1 | districts (`district_network="drive"`, the default) |
+| Drive network of the district area | `network_from_osm` | 1 | districts (always the drive network) |
 
 A full run sends five queries. OSMnx splits an area larger than
 `ox.settings.max_query_area_size` (50 × 50 km) into several queries. A place name or an address

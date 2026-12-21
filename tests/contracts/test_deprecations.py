@@ -225,6 +225,14 @@ def _deprecated_argument_calls():
             lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
             lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
         ),
+        "CityImageConfig district_network": (
+            lambda: ci.CityImageConfig(district_network="same"),
+            lambda: ci.CityImageConfig(district_network="same"),
+        ),
+        "CityImageConfig district_excluded_highways": (
+            lambda: ci.CityImageConfig(district_excluded_highways=("motorway",)),
+            lambda: ci.CityImageConfig(district_excluded_highways=("motorway",)),
+        ),
     }
 
 

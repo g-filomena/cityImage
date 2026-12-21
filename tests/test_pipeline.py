@@ -171,7 +171,8 @@ def _clean_york():
 
 def test_districts_leave_out_the_excluded_highways():
     nodes, edges = _clean_york()
-    config = ci.CityImageConfig(district_excluded_highways=("footway", "service"))
+    with pytest.warns(FutureWarning, match="district_excluded_highways"):
+        config = ci.CityImageConfig(district_excluded_highways=("footway", "service"))
 
     kept, dual = _district_network(nodes, edges, edges.crs, config)
 
@@ -184,7 +185,8 @@ def test_districts_leave_out_the_excluded_highways():
 def test_district_network_reuses_the_dual_graph_when_no_street_is_left_out():
     nodes, edges = _clean_york()
     dual = object()
-    config = ci.CityImageConfig(district_excluded_highways=("motorway",))
+    with pytest.warns(FutureWarning, match="district_excluded_highways"):
+        config = ci.CityImageConfig(district_excluded_highways=("motorway",))
 
     kept, reused = _district_network(nodes, edges, edges.crs, config, dual_graph=dual)
 

@@ -69,6 +69,14 @@ DEPRECATED_ARGUMENTS: dict[str, str] = {
     "pragmatic_score default_land_use": _UNKNOWN_LAND_USE,
     "score_building_components pragmatic_default_land_use": _UNKNOWN_LAND_USE,
     "LandmarkScoringConfig pragmatic_default_land_use": _UNKNOWN_LAND_USE,
+    "CityImageConfig district_network": (
+        "the districts always partition the drive network (the paths network without a place "
+        "to download from)"
+    ),
+    "CityImageConfig district_excluded_highways": (
+        "the districts' network always leaves out the motorways "
+        "(pipeline.DISTRICT_EXCLUDED_HIGHWAYS)"
+    ),
 }
 
 _INTERNAL = "it is internal to cityImage"
