@@ -97,53 +97,70 @@ def _scored_buildings():
     return _scored()
 
 
-@pytest.mark.parametrize(
-    ("old", "new", "kwargs"),
-    [
-        ("compute_global_scores", "score_buildings_global", {}),
-        ("compute_local_scores", "score_buildings_local", {"rescaling_radius": 120}),
-    ],
-)
-def test_a_replaced_scorer_warns_and_scores_as_its_replacement(old, new, kwargs):
+def _replaced_calls():
+    """For each ``REPLACED`` name: a call of the old function (given it) and the same call of its
+    replacement."""
+    from tests.contracts import catalogue as cat
+
+    buildings = _scored_buildings()
+    scoring = ci.scoring
+    g_index, g_component = (
+        scoring.DEFAULT_GLOBAL_INDEX_WEIGHTS,
+        scoring.DEFAULT_GLOBAL_COMPONENT_WEIGHTS,
+    )
+    l_index, l_component = (
+        scoring.DEFAULT_LOCAL_INDEX_WEIGHTS,
+        scoring.DEFAULT_LOCAL_COMPONENT_WEIGHTS,
+    )
+    nodes, edges = cat.network_in("crescent", "id_index")  # parallel streets
+    return {
+        "compute_global_scores": (
+            lambda old: old(buildings, g_index, g_component),
+            lambda: ci.score_buildings_global(
+                buildings, index_weights=g_index, component_weights=g_component
+            ),
+        ),
+        "compute_local_scores": (
+            lambda old: old(buildings, l_index, l_component, 120),
+            lambda: ci.score_buildings_local(
+                buildings,
+                index_weights=l_index,
+                component_weights=l_component,
+                rescaling_radius=120,
+            ),
+        ),
+        "multiGraph_fromGDF": (
+            lambda old: old(nodes, edges),
+            lambda: ci.graph_from_gdf(nodes, edges, multi=True),
+        ),
+    }
+
+
+def test_every_replaced_name_has_a_call():
+    assert set(_replaced_calls()) == set(_deprecation.REPLACED)
+
+
+@pytest.mark.parametrize("old", sorted(_deprecation.REPLACED))
+def test_a_replaced_function_warns_and_answers_as_its_replacement(old):
+    import networkx as nx
     import pandas as pd
 
-    module, replacement = _deprecation.REPLACED[old]
-    assert replacement == new
+    module, new = _deprecation.REPLACED[old]
     deprecated = _quiet_access(ci, old)
     assert deprecated is getattr(import_module(f"cityImage.{module}"), old)
     assert old not in ci._PUBLIC_SYMBOLS and new in ci._PUBLIC_SYMBOLS
-    kind = "GLOBAL" if "global" in old else "LOCAL"
-    index = getattr(ci.scoring, f"DEFAULT_{kind}_INDEX_WEIGHTS")
-    component = getattr(ci.scoring, f"DEFAULT_{kind}_COMPONENT_WEIGHTS")
-    buildings = _scored_buildings()
+    call_old, call_new = _replaced_calls()[old]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = deprecated(buildings, index, component, *kwargs.values())
+        out = call_old(deprecated)
     future = [w for w in caught if issubclass(w.category, FutureWarning)]
     assert len(future) == 1 and future[0].filename == __file__
     assert f"cityImage.{new}" in str(future[0].message)
-    expected = getattr(ci, new)(
-        buildings, index_weights=index, component_weights=component, **kwargs
-    )
-    pd.testing.assert_frame_equal(out, expected)
-
-
-def test_the_replaced_multigraph_warns_and_answers_as_graph_from_gdf_with_multi():
-    import networkx as nx
-
-    from tests.contracts import catalogue as cat
-
-    module, replacement = _deprecation.REPLACED["multiGraph_fromGDF"]
-    deprecated = _quiet_access(ci, "multiGraph_fromGDF")
-    assert deprecated is import_module(f"cityImage.{module}").multiGraph_fromGDF
-    nodes, edges = cat.network_in("crescent", "id_index")  # parallel streets
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        out = deprecated(nodes, edges)
-    future = [w for w in caught if issubclass(w.category, FutureWarning)]
-    assert len(future) == 1 and future[0].filename == __file__
-    assert f"cityImage.{replacement}" in str(future[0].message)
-    assert nx.utils.graphs_equal(out, ci.graph_from_gdf(nodes, edges, multi=True))
+    expected = call_new()
+    if isinstance(expected, pd.DataFrame):
+        pd.testing.assert_frame_equal(out, expected)
+    else:
+        assert nx.utils.graphs_equal(out, expected)
 
 
 def _renamed_parameter_calls():

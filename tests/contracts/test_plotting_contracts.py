@@ -5,6 +5,8 @@ of layer a caller may pass: points, lines, polygons, their Multi* forms, a mix o
 no row; a numeric column with NaN, one value only, no value at all, a column of text with a
 missing value; frames with a repeated index label or a non-default index; in every mode (plain,
 categories, a classification scheme, user bins, a colour bar, a legend, sizes from a column).
+The cases are not every combination of these options but every pair of them: each kind of layer
+meets each set of values, each index and each mode at least once (``_pairs``).
 """
 
 from __future__ import annotations
@@ -80,11 +82,34 @@ def _modes(values):
         yield "sizes", {"column": "value", "cbar": True, "geometry_size_factor": 3}
 
 
+def _pairs():
+    """(kind, values, index, mode, kwargs) covering every pair of the four options: the index is
+    the sum of the other three positions, modulo 3, so with any two options fixed it still takes
+    every value as the third varies."""
+    for (k, kind), (v, values) in itertools.product(enumerate(KINDS), enumerate(VALUES)):
+        for m, (mode, kwargs) in enumerate(_modes(values)):
+            yield kind, values, INDEXES[(k + v + m) % len(INDEXES)], mode, kwargs
+
+
 CASES = [
     pytest.param(kind, values, index, mode, kwargs, id=f"{kind}-{values}-{index}-{mode}")
-    for kind, values, index in itertools.product(KINDS, VALUES, INDEXES)
-    for mode, kwargs in _modes(values)
+    for kind, values, index, mode, kwargs in _pairs()
 ]
+
+
+def _grid_cases():
+    """(kind, values, mode, kwargs) covering every pair of the three options: the mode turns with
+    the kind and the values, and a kind that has not met a mode by then meets it on numbers."""
+    met = set()
+    for (k, kind), (v, values) in itertools.product(enumerate(KINDS), enumerate(VALUES)):
+        modes = list(_modes(values))
+        mode, kwargs = modes[(k + v) % len(modes)]
+        met.add((kind, mode))
+        yield pytest.param(kind, values, mode, kwargs, id=f"{kind}-{values}-{mode}")
+    for kind in KINDS:
+        for mode, kwargs in _modes("numeric"):
+            if (kind, mode) not in met:
+                yield pytest.param(kind, "numeric", mode, kwargs, id=f"{kind}-numeric-{mode}")
 
 
 @pytest.fixture(autouse=True)
@@ -113,12 +138,8 @@ def test_plot_gdf_with_no_row_or_one(n, mode, kwargs):
     assert isinstance(fig, plt.Figure)
 
 
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("values", list(VALUES))
-@pytest.mark.parametrize("mode, kwargs", list(_modes("numeric")), ids=lambda v: str(v)[:12])
+@pytest.mark.parametrize("kind, values, mode, kwargs", list(_grid_cases()))
 def test_plot_grids(kind, values, mode, kwargs):
-    if values == "text" and mode not in ("plain", "categories"):
-        pytest.skip("no scale for text")
     gdfs = [_frame(kind, values), _frame("polygons", values, n=4, index="sparse")]
     copies = inv.snapshot(*gdfs)
     fig = ci.plot_grid_gdfs_column(gdfs, ncols=2, titles=["a", "b"], **kwargs)

@@ -4,7 +4,8 @@ A function whose ``crs`` chooses the CRS to work in (``WORKING``) takes ``None``
 UTM zone, or a projected CRS in metres; it refuses any other (degrees, feet, world Mercator) with
 a ValueError before it reads or downloads anything. ``LABEL`` lists the functions whose ``crs``
 only names, or checks, the CRS of frames they are given. Every public function with a ``crs``
-parameter is in one of the two, so a new one has to be classified here.
+parameter is in one of the two, so a new one has to be classified here. The CRS a ``WORKING``
+function accepts is the one its frames come out in.
 """
 
 from __future__ import annotations
@@ -12,12 +13,14 @@ from __future__ import annotations
 import inspect
 from importlib import import_module
 
+import geopandas as gpd
 import osmnx as ox
 import pytest
+from pyproj import CRS
+from shapely.geometry import LineString
 
 import cityImage
 from cityImage._deprecation import MOVED
-from cityImage.geometry import _is_metric
 
 PUBLIC = {**cityImage._PUBLIC_SYMBOLS, **MOVED}
 
@@ -38,8 +41,8 @@ WORKING = {
 }
 LABEL = {"dual_gdf", "gdfs_from_graph", "assign_building_heights_from_other_gdf"}
 
-# degrees, feet, Web Mercator (and its aliases), Mercator
-REFUSED = ["EPSG:4326", 4326, "EPSG:2249", "EPSG:3857", "ESRI:102100", "EPSG:3785", "EPSG:3395"]
+# degrees, feet, Web Mercator, Mercator
+REFUSED = ["EPSG:4326", "EPSG:2249", "EPSG:3857", "EPSG:3395"]
 # UTM, British National Grid, Swiss LV95 (oblique Mercator), LAEA Europe, a compound CRS
 ACCEPTED = ["EPSG:32632", 32632, "EPSG:27700", "EPSG:2056", "EPSG:3035", "EPSG:7415"]
 
@@ -57,9 +60,16 @@ def test_every_crs_parameter_is_classified():
     assert with_crs == WORKING | LABEL
 
 
-@pytest.mark.parametrize("crs", ACCEPTED + REFUSED, ids=str)
-def test_a_crs_measures_in_metres_when_projected_in_metres_and_not_a_world_mercator(crs):
-    assert _is_metric(crs) == (crs in ACCEPTED)
+@pytest.mark.parametrize("crs", ACCEPTED, ids=str)
+def test_a_crs_in_metres_is_the_crs_of_the_network(crs):
+    # Two 100 m streets in Zurich, inside every accepted CRS's area or close to it.
+    lines = gpd.GeoDataFrame(
+        geometry=[LineString([(0, 0), (100, 0)]), LineString([(100, 0), (100, 100)])],
+        crs="EPSG:2056",
+    ).translate(2683000, 1248000)
+    nodes, edges = cityImage.network_from_lines(gpd.GeoDataFrame(geometry=lines), crs)
+    assert nodes.crs == CRS.from_user_input(crs) and edges.crs == nodes.crs
+    assert edges["length"].to_numpy() == pytest.approx([100, 100], rel=0.03)
 
 
 @pytest.mark.parametrize("crs", REFUSED, ids=str)

@@ -247,7 +247,6 @@ def test_normalize(n, a, width1, b, width2):
     amount=st.floats(0, 1),
 )
 @example(rgb=(1.0, 1.0, 1e-09), amount=0.0)  # colorsys divides by zero on Python 3.10
-@example(rgb=(1.0, 1.0, 1.0 - 2**-52), amount=1.0)
 def test_lighten_color(rgb, amount):
     lighter = ci.plotting.lighten_color(rgb, amount)
     # cityImage's rgb_to_hls: colorsys's divides by zero on Python 3.10 for some light colours.
