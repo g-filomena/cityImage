@@ -342,7 +342,10 @@ def remove_disconnected_islands(nodes_gdf, edges_gdf):
     nodes_gdf, edges_gdf: tuple of GeoDataFrames
         The updated junctions and street segments GeoDataFrame.
     """
-    Ng = graph_from_gdf(nodes_gdf, edges_gdf)
+    # The components need the junctions and which streets join them, not their attributes.
+    Ng = nx.Graph()
+    Ng.add_nodes_from(nodes_gdf["nodeID"])
+    Ng.add_edges_from(zip(edges_gdf["u"], edges_gdf["v"], strict=True))
     if Ng.number_of_nodes() == 0:
         return nodes_gdf, edges_gdf  # an empty network has no islands (and NetworkX raises)
     if not nx.is_connected(Ng):

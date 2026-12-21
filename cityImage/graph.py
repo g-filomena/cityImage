@@ -14,7 +14,7 @@ in dedicated modules or are delegated to external libraries.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from typing import Any
 
 import geopandas as gpd
@@ -55,13 +55,19 @@ def _set_node_attributes_from_gdf(
         nx.set_node_attributes(graph, values=attribute_values, name=attribute_name)
 
 
-def _edge_attributes(row: pd.Series, exclude: set[str]) -> dict[str, Any]:
+def _edge_attributes(row: Mapping[str, Any], exclude: set[str]) -> dict[str, Any]:
     """Return edge attributes to attach to a NetworkX edge."""
     return {
         label: value
         for label, value in row.items()
         if label not in exclude and (isinstance(value, list) or not _is_missing_scalar(value))
     }
+
+
+def _edge_rows(edges: gpd.GeoDataFrame) -> list[dict[str, Any]]:
+    """The rows of ``edges`` as dicts, column -> value: what ``iterrows`` gives, without making a
+    Series for each row."""
+    return edges.to_dict("records")
 
 
 @network_aware("other")
@@ -109,7 +115,7 @@ def graph_from_gdf(
     graph.add_nodes_from(nodes.index)
     _set_node_attributes_from_gdf(graph, nodes)
 
-    for _, row in edges.iterrows():
+    for row in _edge_rows(edges):
         graph.add_edge(row["u"], row["v"], **_edge_attributes(row, set()))
 
     return graph
@@ -134,8 +140,8 @@ def _multigraph_from_gdf(nodes_gdf: gpd.GeoDataFrame, edges_gdf: gpd.GeoDataFram
     multigraph.add_nodes_from(nodes.index)
     _set_node_attributes_from_gdf(multigraph, nodes)
 
-    for _, row in edges.iterrows():
-        key = row["key"] if "key" in row.index else None
+    for row in _edge_rows(edges):
+        key = row.get("key")
         # network_from_lines keys every edge 0, so parallel streets share a key: a fresh one keeps
         # the second street instead of overwriting the first.
         if key is not None and multigraph.has_edge(row["u"], row["v"], key):
