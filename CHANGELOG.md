@@ -6,7 +6,7 @@ All notable changes to **cityImage** are recorded here. The format follows
 
 Entries marked **⚠ behaviour** change the output of an existing call with the same arguments.
 
-## [3.3.0] — 2026-12-21
+## [3.3.0] — 2026-12-22
 
 The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 3.2.0 too.
 
