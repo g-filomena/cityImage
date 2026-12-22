@@ -17,5 +17,6 @@ then go through each step, with its own functions and parameters.
    Barriers <Barriers.ipynb>
    Landmarks (OSM) <Landmarks_fromOSM.ipynb>
    Landmarks (local files) <Landmarks_Local_Files.ipynb>
+   Landmarks: 3D visibility from raster data (Groningen) <Landmarks_3D_from_Rasters.ipynb>
    Network cleaning <NetworkCleaning.ipynb>
  
