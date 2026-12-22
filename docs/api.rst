@@ -157,13 +157,10 @@ Regions and districts
    identify_regions_primal
    regions_from_dual_partition
    regions_from_primal_partition
-   polygonise_partitions
    district_polygons
    districts_to_nodes_from_edges
    districts_to_edges_from_nodes
    districts_to_nodes_from_polygons
-   amend_nodes_membership
-   find_gateways
 
 Land use
 --------
@@ -407,5 +404,5 @@ Colours: ``cityImage.plotting``
 Deprecated names
 ----------------
 
-Names renamed, made private or replaced in 3.2 work until 4.0 with a ``FutureWarning`` that
+Names renamed, made private, replaced or deprecated in 3.2 and 3.3 work until 4.0 with a ``FutureWarning`` that
 says what to use; the CHANGELOG lists them.

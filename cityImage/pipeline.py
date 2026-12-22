@@ -41,12 +41,13 @@ import pandas as pd
 import shapely
 
 from ._deprecation import warn_deprecated_argument
-from .barriers import _park_areas, _structuring_barriers, assign_structuring_barriers
+from .barriers import _structuring_barriers, assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
 from .data_utils import _is_missing_scalar, rescale
 from .geometry import _metric_crs, _working_crs
 from .graph import dual_gdf, dual_graph_from_gdf, graph_from_gdf
+from .network import _tagged
 from .network_topology import clean_network
 from .regions import (
     INVALID_DISTRICT,
@@ -138,7 +139,10 @@ class CityImageConfig:
         ``"Greater London"`` for central London). The districts then form on the whole city,
         and are drawn over the study area (the hull of the nodes), which they tile: each point
         is in the district of the nearest street centroid (``district_polygons``). When the
-        barriers (downloaded or given) hold a coastline, the sea is not part of the study area. The 2019 paper partitioned the network
+        barriers (downloaded or given) hold water, the water is not part of the
+        study area (the rivers, lakes and sea that no node lies in); when the barriers are
+        downloaded, nor are the surfaces of rivers and canals (``natural=water`` with
+        ``water=river``, ``riverbank`` or ``canal``), which are not barriers. The 2019 paper partitioned the network
         within 8 km of Boston City Hall for paths and nodes within 4 km. Without
         ``district_place``, the study area widened by ``district_margin``.
     district_margin
@@ -171,17 +175,15 @@ class CityImageConfig:
         the districts everywhere; the ``edges`` element keeps only their stretch within the
         study area. Barriers given as ``barriers`` are used as they are, so they should cover
         the district area. Off by default, as in the 2019 paper.
-    open_space_districts
-        If True, every park of at least ``parks_min_area`` (the parks of the barriers, so
-        downloaded or given as for ``district_barriers``) is a district of its own, with
-        ``open_space`` True (Boston Common, say), cut out of the other districts; the nodes
-        within a park take its district. A park's district is its part within the study area
-        (the hull of the nodes), kept when at least ``parks_min_area`` or when nodes are in it.
-        Off by default: the parks are then in the district of their nearest streets.
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
     include_primary_barriers, include_secondary_barriers, parks_min_area
         Passed to ``barriers_from_osm``.
+    structuring_secondary_barriers
+        If True, the secondary roads (``include_secondary_barriers``, or ``"secondary_road"``
+        barriers given) are structuring barriers too: they count for ``sep_barr`` and, with
+        ``district_barriers``, bound the districts. Off by default: they bound places without
+        dividing the city.
     buildings_min_area
         Buildings smaller than this (m²) are not downloaded (``buildings_from_osm``).
     landmark_scoring
@@ -208,10 +210,10 @@ class CityImageConfig:
     district_resolution: float = 1.0
     district_excluded_highways: tuple[str, ...] | None = None  # deprecated
     district_barriers: bool = False
-    open_space_districts: bool = False
     random_state: int | None = 0
     include_primary_barriers: bool = True
     include_secondary_barriers: bool = False
+    structuring_secondary_barriers: bool = False
     parks_min_area: float = 100000
     buildings_min_area: float | None = 200
     landmark_scoring: LandmarkScoringConfig = field(default_factory=LandmarkScoringConfig)
@@ -497,10 +499,9 @@ def image_of_the_city(
         edges = _rank(edges, "Ab", config.lynch_bins)
 
     result_edges = None
-    # The districts need the barriers to stop at them, or the parks among them to be districts.
-    barriers_for_districts = "districts" in requested and (
-        config.district_barriers or config.open_space_districts
-    )
+    river_surfaces = None  # downloaded with the barriers; only cut from the districts' drawing
+    # The districts need the barriers to stop at them.
+    barriers_for_districts = "districts" in requested and config.district_barriers
     if given_districts and "districts" in requested:
         assert district_nodes is not None and district_edges is not None  # given_districts
         district_nodes, district_edges = _given_district_network(
@@ -508,27 +509,28 @@ def image_of_the_city(
         )
     if "edges" in requested or barriers_for_districts:
         if barriers is None and barriers_for_districts and given_districts:
-            from .osm import barriers_from_osm
+            from .osm import _barriers_and_river_surfaces_from_osm
 
             assert district_edges is not None  # given_districts
             hull = gpd.GeoSeries([district_edges.geometry.union_all().convex_hull], crs=crs)
-            barriers = barriers_from_osm(
+            barriers, river_surfaces = _barriers_and_river_surfaces_from_osm(
                 hull.to_crs("EPSG:4326").iloc[0],
                 download_method="polygon",
                 crs=crs,
+                distance=None,
                 include_primary=config.include_primary_barriers,
                 include_secondary=config.include_secondary_barriers,
                 parks_min_area=config.parks_min_area,
             )
         if barriers is None and place is not None:
-            from .osm import barriers_from_osm
+            from .osm import _barriers_and_river_surfaces_from_osm
 
             barriers_area = (place, download_method, distance)
             if barriers_for_districts and config._districts_on_drive:
                 # The districts partition the district area: the barriers must bound them
                 # there too. The edges keep only their stretch within the study area.
                 barriers_area = _district_area(place, download_method, distance, config)
-            barriers = barriers_from_osm(
+            barriers, river_surfaces = _barriers_and_river_surfaces_from_osm(
                 barriers_area[0],
                 download_method=barriers_area[1],
                 crs=crs,
@@ -540,7 +542,7 @@ def image_of_the_city(
         if barriers is None or barriers.empty:
             if "edges" in requested:
                 _warn("edges", "no barriers were found or given")
-            if barriers_for_districts and config.district_barriers:
+            if barriers_for_districts:
                 warnings.warn(
                     "districts: no barriers were found or given, so they are not used to bound "
                     "the districts",
@@ -552,7 +554,9 @@ def image_of_the_city(
             barriers = barriers.to_crs(crs)
             if "edges" in requested:
                 result_edges = _barriers_within(barriers, edges)
-                edges = assign_structuring_barriers(edges, result_edges)
+                edges = assign_structuring_barriers(
+                    edges, result_edges, secondary_roads=config.structuring_secondary_barriers
+                )
 
     districts = district_network = None
     if "districts" in requested:
@@ -579,12 +583,9 @@ def image_of_the_city(
             )
             metadata["district_network"] = "paths network"
         district_barriers = barriers if config.district_barriers else None
-        open_spaces = None
-        if config.open_space_districts and barriers is not None:
-            open_spaces = _open_spaces(barriers, config.parks_min_area)
-        coastline = None
+        water = None
         if barriers is not None:
-            coastline = barriers[barriers["barrier_type"] == "coastline"]
+            water = barriers[barriers["barrier_type"] == "water"]
         nodes, districts, district_network = _districts(
             nodes,
             edges,
@@ -592,8 +593,8 @@ def image_of_the_city(
             district_graph,
             config,
             barriers=district_barriers,
-            open_spaces=open_spaces,
-            coastline=coastline,
+            water=water,
+            river_surfaces=river_surfaces,
         )
 
     landmarks = None
@@ -845,8 +846,8 @@ def _districts(
     district_graph: Any,
     config: CityImageConfig,
     barriers: gpd.GeoDataFrame | None = None,
-    open_spaces: gpd.GeoSeries | None = None,
-    coastline: gpd.GeoDataFrame | None = None,
+    water: gpd.GeoDataFrame | None = None,
+    river_surfaces: gpd.GeoSeries | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame | None, gpd.GeoDataFrame]:
     """Partition ``district_edges``, draw the partitions over the study area and give each node
     the district it lies in.
@@ -861,24 +862,25 @@ def _districts(
     railway or a major road. Only the structuring barriers count, as for ``sep_barr``; they are
     not clipped to the study area, so that they also bound the districts in the wider network.
 
-    With ``open_spaces`` (park polygons, from ``_open_spaces``), each park is a district of its
-    own with ``open_space`` True, cut out of the others; one whose part in the study area is
-    smaller than ``parks_min_area`` and holds no node is left out.
-
-    With ``coastline`` (the ``"coastline"`` barriers), the sea is left out of the study area
-    (``_without_the_sea``), so no district covers it.
+    With ``water`` (the ``"water"`` barriers), the rivers, lakes and sea are
+    left out of the study area (``_without_water``), so no district covers them; so are
+    ``river_surfaces`` (the polygons of rivers and canals, downloaded with the barriers), which
+    play no part in the partition.
     """
     weight = config.district_weight
     column = f"p_{weight or 'topo'}"
     barrier_field = None
     if barriers is not None:
-        barriers = _structuring_barriers(barriers)
+        secondary = config.structuring_secondary_barriers
+        barriers = _structuring_barriers(barriers, secondary)
         if barriers.empty:
             barriers = None  # only parks or secondary roads: nothing bounds the districts
     if barriers is not None:
         if "barrierID" not in barriers.columns:
             barriers = barriers.assign(barrierID=np.arange(len(barriers)))
-        district_edges = assign_structuring_barriers(district_edges, barriers)
+        district_edges = assign_structuring_barriers(
+            district_edges, barriers, secondary_roads=secondary
+        )
         barrier_field = "sep_barr"
     partitioned = identify_regions(
         district_graph,
@@ -898,35 +900,18 @@ def _districts(
         return nodes, None, _partition_of(partitioned, column, kept)
 
     study_area = nodes.geometry.union_all().convex_hull
-    if coastline is not None and not coastline.empty:
-        study_area = _without_the_sea(study_area, coastline, nodes)
+    if water is not None and not water.empty:
+        study_area = _without_water(study_area, water, nodes, edges)
+    if river_surfaces is not None and not river_surfaces.empty:
+        rivers = shapely.union_all(river_surfaces.to_crs(nodes.crs).geometry.to_numpy())
+        if not shapely.covers(rivers, study_area):
+            study_area = shapely.difference(study_area, rivers)
     polygons = district_polygons(kept, column, study_area)
     polygons[column] = polygons[column].astype(int)
-    polygons["open_space"] = False
-    if open_spaces is not None and not open_spaces.empty:
-        parks = shapely.intersection(open_spaces.to_numpy(), study_area)
-        parks = parks[~shapely.is_empty(parks)]
-        if len(parks):
-            first = int(polygons[column].max()) + 1
-            polygons = polygons.assign(
-                geometry=polygons.geometry.difference(shapely.union_all(parks))
-            )
-            polygons = polygons[~polygons.geometry.is_empty]
-            parks_gdf = gpd.GeoDataFrame(
-                {column: np.arange(first, first + len(parks)), "open_space": True},
-                geometry=parks,
-                crs=polygons.crs,
-            )
-            polygons = pd.concat([polygons, parks_gdf], ignore_index=True)
     nodes = districts_to_nodes_from_polygons(nodes, polygons, column)
-    if polygons["open_space"].any():
-        small = polygons["open_space"] & (polygons.geometry.area < config.parks_min_area)
-        polygons = polygons[~small | polygons[column].isin(nodes[column])]
     nodes = nodes.rename(columns={column: "district"})
     polygons = polygons.rename(columns={column: "district"})
     polygons["geometry"] = [_as_multipolygon(polygon) for polygon in polygons.geometry]
-    if not config.open_space_districts:
-        polygons = polygons.drop(columns="open_space")
     return nodes, polygons.reset_index(drop=True), _partition_of(partitioned, column, kept)
 
 
@@ -938,41 +923,47 @@ def _partition_of(
     return partitioned.drop(columns=column).assign(district=district.astype("Int64"))
 
 
-def _without_the_sea(area: Any, coastline: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame) -> Any:
-    """``area`` without the sea: split along the coastline, the pieces holding a node.
+def _without_water(
+    area: Any, water: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
+) -> Any:
+    """``area`` without its water: split along the water barriers (the outlines of rivers and
+    lakes, the axes of rivers and canals, the coastline), the pieces holding a node.
 
-    The coastline is taken a metre beyond the area, so that where it leaves the area it crosses
-    the boundary (a coastline cut exactly at the boundary may end a hair short of it, and close
-    nothing). Only a stretch of coastline that meets the boundary, or itself, on both ends cuts
-    the area: where OSM's coastline has a gap, the sea there stays. A node on the coastline
-    itself holds neither of its sides. Without a piece holding a node, the area is kept whole.
+    A river or a lake mapped with its outline is a piece without nodes, and goes; along a river
+    mapped by its axis alone both banks hold nodes, and nothing goes. The lines are taken a metre
+    beyond the area, so that where they leave it they cross the boundary (a line cut exactly at
+    the boundary may end a hair short of it, and close nothing); where a line has a gap, as
+    OSM's coastline sometimes has, the water there stays. A node on a water line holds neither
+    of its sides, and nor does a node on a bridge (all its edges with a ``bridge``). Without a
+    piece holding a node, the area is kept whole.
     """
-    coast = shapely.intersection(
-        shapely.union_all(coastline.geometry.to_numpy()), shapely.buffer(area, 1.0)
+    lines = shapely.intersection(
+        shapely.union_all(water.geometry.to_numpy()), shapely.buffer(area, 1.0)
     )
-    if coast.is_empty:
+    if lines.is_empty:
         return area
-    lines = shapely.get_parts(shapely.union_all([area.boundary, coast]))
-    pieces = shapely.get_parts(shapely.polygonize(lines))
+    pieces = shapely.get_parts(
+        shapely.polygonize(shapely.get_parts(shapely.union_all([area.boundary, lines])))
+    )
     pieces = pieces[shapely.within(shapely.point_on_surface(pieces), area)]
     if len(pieces) < 2:
         return area
-    points = nodes.geometry.to_numpy()
-    points = points[~shapely.dwithin(points, coast, 1e-6)]
-    _, with_nodes = shapely.STRtree(pieces).query(points, predicate="intersects")
+    holding = nodes[~shapely.dwithin(nodes.geometry.to_numpy(), lines, 1e-6)]
+    if "bridge" in edges.columns:
+        ends = pd.concat(
+            [
+                edges[["u", "bridge"]].rename(columns={"u": "node"}),
+                edges[["v", "bridge"]].rename(columns={"v": "node"}),
+            ]
+        )
+        on_land = ends.loc[~ends["bridge"].map(_tagged), "node"]
+        holding = holding[holding["nodeID"].isin(on_land)]
+    _, with_nodes = shapely.STRtree(pieces).query(
+        holding.geometry.to_numpy(), predicate="intersects"
+    )
     if len(with_nodes) == 0:
         return area
     return shapely.union_all(pieces[np.unique(with_nodes)])
-
-
-def _open_spaces(barriers: gpd.GeoDataFrame, min_area: float) -> gpd.GeoSeries:
-    """The parks of ``barriers`` as polygons, those of at least ``min_area``.
-
-    A park barrier is a ring of a park's outline; the polygons are rebuilt from all the rings at
-    once, so that a ring within another (a pond in a park) is a hole of it (``_park_areas``).
-    """
-    areas = _park_areas(barriers).geometry
-    return gpd.GeoSeries([park for park in areas if park.area >= min_area], crs=barriers.crs)
 
 
 def _landmarks(

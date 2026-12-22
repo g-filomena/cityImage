@@ -18,7 +18,8 @@ buildings given in another CRS than the raster's get the same values.
 ``assign_building_heights_from_other_gdf`` (vector): a building takes the lowest ``base`` and the
 highest ``height`` of the detailed buildings it contains, those containing it, those whose own
 best match it is with at least ``min_overlap`` of their area, and its own best match with at least
-``min_overlap`` of its area; NaN without any. Every row and its index, geometry and other columns
+``min_overlap`` of its area; NaN without any, and a base is NaN when the layer has no
+``base_field``. Every row and its index, geometry and other columns
 are kept; the order of the rows does not matter.
 """
 
@@ -406,9 +407,12 @@ def _detailed_oracle(buildings, detailed, heights, bases, min_overlap):
     layer=layers(),
     min_overlap=st.sampled_from([0.2, 0.4, 0.8]),
     layout=st.sampled_from(BUILDING_LAYOUTS),
+    with_bases=st.booleans(),
 )
-def test_heights_from_a_detailed_layer(layer, min_overlap, layout):
+def test_heights_from_a_detailed_layer(layer, min_overlap, layout, with_bases):
     shapes, detailed_shapes, heights, bases = layer
+    if not with_bases:
+        bases = [np.nan] * len(detailed_shapes)
     buildings = _layout(
         gpd.GeoDataFrame(
             {"buildingID": [3 * k + 1 for k in range(len(shapes))], "height": 99.0, "kind": "b"},
@@ -422,6 +426,8 @@ def test_heights_from_a_detailed_layer(layer, min_overlap, layout):
         geometry=detailed_shapes,
         crs=cat.CRS,
     )
+    if not with_bases:
+        detailed = detailed.drop(columns="b")
     copies = inv.snapshot(buildings, detailed)
     out = ci.assign_building_heights_from_other_gdf(
         buildings, detailed, cat.CRS, base_field="b", height_field="h", min_overlap=min_overlap

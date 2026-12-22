@@ -79,7 +79,12 @@ def assign_building_heights_from_other_gdf(
     buildings_gdf = buildings_gdf.copy()
     detailed_buildings_gdf = multipolygons_to_polygons(detailed_buildings_gdf)
 
-    detailed_buildings_gdf["base"] = detailed_buildings_gdf[base_field]
+    # a layer of heights alone is a normal input: its bases are unknown
+    detailed_buildings_gdf["base"] = (
+        detailed_buildings_gdf[base_field]
+        if base_field in detailed_buildings_gdf.columns
+        else np.nan
+    )
     detailed_buildings_gdf["height"] = detailed_buildings_gdf[height_field]
 
     buildings_gdf["base"] = 9999.0

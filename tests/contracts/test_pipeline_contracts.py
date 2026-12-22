@@ -7,7 +7,8 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
   class its rescaled score falls in;
 - every node has the integer district of the polygon it lies in, and no gateway; the district
   polygons are valid and tile the study area (the hull of the nodes): they cover it and do not
-  overlap; with a coastline among the barriers, they tile it without the sea;
+  overlap; with a coastline among the barriers, they tile it without the sea; downloaded with
+  the barriers, a river's surface is left out of them too, and is no barrier;
 - every building comes back, with its ID, and its scores are NaN only where the schema's rules
   allow (``schema._SCORE_NAN_RULES``);
 - the result does not depend on the order of the rows or on the IDs of nodes and streets;
@@ -163,13 +164,14 @@ def _bay(nodes):
     return LineString(corners), Polygon(corners).intersection(hull)
 
 
-def test_the_districts_leave_out_the_sea(image):
+def test_the_districts_leave_out_the_water(image):
+    # The sea beyond a coastline, or a river's bed within its outline: no node lies there.
     nodes, edges = cat.network_in("city", "id_index")
     coast, sea = _bay(image.nodes)  # on the study area of the image, the hull of its nodes
     barriers = pd.concat(
         [
             _barriers(),
-            gpd.GeoDataFrame({"barrier_type": ["coastline"]}, geometry=[coast], crs=cat.CRS),
+            gpd.GeoDataFrame({"barrier_type": ["water"]}, geometry=[coast], crs=cat.CRS),
         ],
         ignore_index=True,
     )
@@ -188,6 +190,66 @@ def test_the_districts_leave_out_the_sea(image):
     assert land.difference(districts.union_all()).area < 1e-6 * land.area
     assert abs(districts.area.sum() - land.area) < 1e-6 * land.area
     assert _districts_by_points(img) == _districts_by_points(image)
+
+
+def _with_river_surface(monkeypatch, surface):
+    """``image_of_the_city`` on a place whose network is the catalogue's city and whose barrier
+    download holds only ``surface``, mapped as a river's (``natural=water``, ``water=river``);
+    no surface: the download holds nothing."""
+    nodes, edges = cat.network_in("city", "id_index")
+
+    def network(query, **kwargs):
+        return nodes.copy(), edges.copy()
+
+    def features(query, tags, **kwargs):
+        rows = [] if surface is None else [surface]
+        return gpd.GeoDataFrame(
+            {"natural": ["water"] * len(rows), "water": ["river"] * len(rows)},
+            geometry=gpd.GeoSeries(rows, crs=cat.CRS),
+            crs=cat.CRS,
+        )
+
+    monkeypatch.setattr(ci.osm, "network_from_osm", network)
+    monkeypatch.setattr(ci.osm, "features_from_osm", features)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return ci.image_of_the_city(
+            (0.0, 0.0),
+            download_method="distance_from_point",
+            distance=500,
+            crs=cat.CRS,
+            elements=("nodes", "edges", "districts"),
+            config=CONFIG,
+        )
+
+
+def test_the_districts_leave_out_a_rivers_surface(monkeypatch):
+    """A river's surface, downloaded with the barriers, is cut from the districts' drawing only:
+    it is no barrier, and the nodes on land keep their districts."""
+    plain = _with_river_surface(monkeypatch, None)
+    hull = plain.nodes.geometry.union_all().convex_hull
+    xmin, ymin, xmax, ymax = hull.bounds
+    middle, half = (ymin + ymax) / 2, (ymax - ymin) / 20
+    river = box(xmin - 10, middle - half, xmax + 10, middle + half)
+    img = _with_river_surface(monkeypatch, river)
+    water, land = hull.intersection(river), hull.difference(river)
+    districts = img.districts.geometry.union_all()
+    assert img.edges is None  # no barrier
+    assert water.area > 0 and districts.intersection(water).area < 1e-6 * water.area
+    assert land.difference(districts).area < 1e-6 * land.area
+    assert abs(img.districts.geometry.area.sum() - land.area) < 1e-6 * land.area
+    on_land = ~img.nodes.geometry.intersects(river)
+    assert on_land.any()
+    by_point = {
+        (p.x, p.y): d for p, d in zip(plain.nodes.geometry, plain.nodes["district"], strict=True)
+    }
+    kept = [by_point[(p.x, p.y)] for p in img.nodes.geometry[on_land]]
+    assert _same_grouping(kept, list(img.nodes["district"][on_land]))
+
+
+def _same_grouping(a, b):
+    """Whether two labellings group the same items together, whatever the labels."""
+    return len(set(a)) == len(set(b)) == len(set(zip(a, b, strict=True)))
 
 
 def test_the_district_network_comes_with_its_partition(image):

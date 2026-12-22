@@ -39,13 +39,8 @@ CITY_HALL = (42.3603, -71.0580)
 RESOLUTIONS = (1.0, 1.5, 2.0, 3.0)
 VARIANTS = {
     "plain": {},
-    "barriers_parks": {"district_barriers": True, "open_space_districts": True},
-    "parks": {"open_space_districts": True},
-    "barriers_no_primary_parks": {
-        "district_barriers": True,
-        "include_primary_barriers": False,
-        "open_space_districts": True,
-    },
+    "barriers": {"district_barriers": True},
+    "barriers_no_primary": {"district_barriers": True, "include_primary_barriers": False},
 }
 # Approximate centres of the districts Lynch's Boston interviewees named, inside the study area.
 LYNCH = {
@@ -119,7 +114,6 @@ def main(out: Path) -> None:
                     "resolution": resolution,
                     "districts": len(districts),
                     "in_study_area": len(inside),
-                    "open_spaces": int(districts.get("open_space", pd.Series(False)).sum()),
                     "median_km2_in_study": round(inside.area.median() / 1e6, 3),
                     "lynch_points_covered": int(labels.notna().sum()),
                     "lynch_distinct": int(labels.dropna().nunique()),

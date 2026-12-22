@@ -18,7 +18,7 @@ import pandas as pd
 from shapely.geometry import Point
 
 from .adapters import standardize_buildings_gdf
-from .barriers import barrier_osm_feature_tags, barriers_from_osm_features
+from .barriers import _river_surfaces, barrier_osm_feature_tags, barriers_from_osm_features
 from .data_utils import _is_missing_scalar
 from .geometry import _areas, _metric_crs, multipolygons_to_polygons
 from .landuse import classify_raw_land_uses_into_osm_groups, raw_land_uses_from_osm
@@ -465,6 +465,31 @@ def barriers_from_osm(
     features are then split by kind as separate queries would have returned them. cityImage
     applies its barrier extraction semantics and returns a single barrier GeoDataFrame.
     """
+    barriers, _ = _barriers_and_river_surfaces_from_osm(
+        query,
+        download_method=download_method,
+        crs=crs,
+        distance=distance,
+        include_primary=include_primary,
+        include_secondary=include_secondary,
+        parks_min_area=parks_min_area,
+    )
+    return barriers
+
+
+def _barriers_and_river_surfaces_from_osm(
+    query: Any,
+    *,
+    download_method: str,
+    crs: Any,
+    distance: float | None,
+    include_primary: bool,
+    include_secondary: bool,
+    parks_min_area: float,
+) -> tuple[gpd.GeoDataFrame, gpd.GeoSeries]:
+    """``barriers_from_osm``, and the surfaces of rivers and canals of the same download
+    (``barriers._river_surfaces``), which ``image_of_the_city`` leaves out of the districts'
+    drawing."""
     crs = _metric_crs(crs)
     tags_by_name = barrier_osm_feature_tags(
         include_primary=include_primary, include_secondary=include_secondary
@@ -477,11 +502,11 @@ def barriers_from_osm(
         crs=crs,
     )
     feature_inputs = _features_by_tags(features, tags_by_name)
-
-    return barriers_from_osm_features(
+    barriers = barriers_from_osm_features(
         **feature_inputs,
         crs=crs,
         include_primary=include_primary,
         include_secondary=include_secondary,
         parks_min_area=parks_min_area,
     )
+    return barriers, _river_surfaces(feature_inputs["water_gdf"], barriers.crs)

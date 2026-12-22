@@ -6,7 +6,9 @@ All notable changes to **cityImage** are recorded here. The format follows
 
 Entries marked **⚠ behaviour** change the output of an existing call with the same arguments.
 
-## [Unreleased]
+## [3.3.0] — 2026-12-21
+
+The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 3.2.0 too.
 
 ### Added
 
@@ -15,6 +17,9 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
 - `image_of_the_city(district_nodes=..., district_edges=...)`: the network the districts
   partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
   motorways left out as a downloaded one, so several runs can share it.
+- `assign_structuring_barriers(secondary_roads=True)` and
+  `CityImageConfig(structuring_secondary_barriers=True)`: the secondary roads are structuring
+  barriers too (`sep_barr`, and the districts with `district_barriers`). Off by default.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
   and the `standardize_*` functions) warn when a frame with rows is in a CRS that does not
   measure in metres.
@@ -25,13 +30,21 @@ Entries marked **⚠ behaviour** change the output of an existing call with the 
   area, which they tile; a partition too small to keep gives its area to its neighbours. Each
   node takes the district it lies in: nodes are not amended and have no `gateway` column. The
   districts are MultiPolygons. They were drawn from the blocks, and left gaps.
-- **⚠ behaviour** The coastline is a barrier of its own, `barrier_type="coastline"` (it was
-  `"water"`); it is structuring (`sep_barr`) and read by `along_water`. When the barriers hold a
-  coastline, the districts leave out the sea. Rivers, railways and roads act on the partition
-  only (`district_barriers`), not on the district polygons.
+- **⚠ behaviour** `image_of_the_city`'s districts leave out the water: the study area is split
+  along the water barriers (rivers, lakes, the coastline), and the pieces where no node lies (not counting
+  nodes on bridges) go, such as lakes, ponds and the sea. A river mapped by its axis alone has
+  nodes on both banks and stays. When the barriers are downloaded, the surfaces of rivers and
+  canals (`natural=water` with `water=river`, `riverbank` or `canal`) are left out too; they are
+  not barriers. Railways and roads act on the partition only
+  (`district_barriers`), not on the district polygons.
 - **⚠ behaviour** `3dvis` divides each sight-line measure by its largest value over the buildings
   reached, instead of rescaling it min-max: only a building no sight line reaches scores 0.
 - The landmark notebooks use the package's default weights.
+- **⚠ behaviour** `park_barriers_from_osm_features`, and so `barriers_from_osm`, give each park
+  a barrier of its own (one row: its outline, its holes wider than 20 m included); parks less
+  than 20 m apart merged into one, and a street between them was within it (`w_parks`).
+  `along_within_parks` takes each park's area from its own outline: a park within another is in
+  it, not a hole of it.
 - `dual_gdf`, `dual_graph_from_gdf` and `compute_3d_sight_lines` are faster, with the same
   results.
 
@@ -50,6 +63,16 @@ Each works until 4.0, with a `FutureWarning`.
 - `CityImageConfig(district_excluded_highways=...)`: the districts' network leaves out
   `pipeline.DISTRICT_EXCLUDED_HIGHWAYS` (`motorway`, `motorway_link`); the values given are
   still left out instead.
+
+### Removed
+
+- `CityImageConfig(open_space_districts=...)` (3.2.0, on GitHub only): the parks have no part in
+  the districts.
+
+### Fixed
+
+- `assign_building_heights_from_other_gdf` takes a detailed layer without `base_field` (heights
+  alone): the bases are then NaN. It raised `KeyError`.
 
 ## [3.2.0] — 2026-12-21
 
@@ -822,8 +845,8 @@ below records what the repository shows.
 | 0.12 | 2020-06 | Travis CI, requirement fixes. |
 | 0.1 – 0.11 | 2019-11 | Initial releases, following Filomena, Verstegen & Manley (2019), *A computational approach to The Image of the City*, Cities 89. |
 
-[Unreleased]: https://github.com/g-filomena/cityImage/compare/v3.2.0...HEAD
-[3.2.0]: https://github.com/g-filomena/cityImage/compare/v3.1.0...v3.2.0
+[3.3.0]: https://github.com/g-filomena/cityImage/compare/3.2.0...v3.3.0
+[3.2.0]: https://github.com/g-filomena/cityImage/compare/v3.1.0...3.2.0
 [3.1.0]: https://github.com/g-filomena/cityImage/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/g-filomena/cityImage/compare/v2.1.1...v3.0.0
 [2.1.1]: https://github.com/g-filomena/cityImage/compare/v2.1.0...v2.1.1

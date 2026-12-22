@@ -208,14 +208,14 @@ def test_place_downloads_the_drive_network_for_districts(monkeypatch):
 
     def fake_barriers(place, **kwargs):
         calls.append(("barriers", None))
-        return barriers.copy()
+        return barriers.copy(), gpd.GeoSeries([], crs=barriers.crs)
 
     def fake_buildings(place, **kwargs):
         calls.append(("buildings", None))
         return buildings.copy()
 
     monkeypatch.setattr(osm, "network_from_osm", fake_network)
-    monkeypatch.setattr(osm, "barriers_from_osm", fake_barriers)
+    monkeypatch.setattr(osm, "_barriers_and_river_surfaces_from_osm", fake_barriers)
     monkeypatch.setattr(osm, "buildings_from_osm", fake_buildings)
     monkeypatch.setattr(ox, "geocode_to_gdf", fake_geocode)
     with warnings.catch_warnings():
@@ -245,10 +245,10 @@ def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, di
         # a barrier far beyond the study area, as over a wider district area
         far = barriers.copy()
         far["geometry"] = far.geometry.translate(50_000, 0)
-        return pd.concat([barriers, far], ignore_index=True)
+        return pd.concat([barriers, far], ignore_index=True), gpd.GeoSeries([], crs=barriers.crs)
 
     monkeypatch.setattr(osm, "network_from_osm", fake_network)
-    monkeypatch.setattr(osm, "barriers_from_osm", fake_barriers)
+    monkeypatch.setattr(osm, "_barriers_and_river_surfaces_from_osm", fake_barriers)
     config = ci.CityImageConfig(
         min_district_size=3,
         district_place=district,
@@ -434,68 +434,6 @@ def test_district_barriers_keep_each_district_on_one_bank():
     # on the other bank
     assert bounded.max() <= 2
     assert (bounded > 0).sum() < (plain > 0).sum()
-
-
-def _park_barriers(edges, side=300.0):
-    """A square park of ``side`` metres in the middle of the network, as park barriers are: its
-    outline, with a pond (a ring inside it) that is a hole of the park."""
-    from shapely.geometry import Polygon
-
-    minx, miny, maxx, maxy = edges.total_bounds
-    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
-    park = box(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2)
-    pond = Polygon(box(cx - 20, cy - 20, cx + 20, cy + 20).exterior.coords)
-    return gpd.GeoDataFrame(
-        {"barrier_type": ["park", "park"], "barrierID": [100, 101]},
-        geometry=[park.exterior, pond.exterior],
-        crs=edges.crs,
-    )
-
-
-def test_open_spaces_are_the_large_parks_with_their_holes():
-    from cityImage.pipeline import _open_spaces
-
-    _, edges = york_raw_network()
-    parks = _park_barriers(edges)
-
-    spaces = _open_spaces(parks, min_area=50_000)
-    assert len(spaces) == 1
-    assert spaces.iloc[0].area == pytest.approx(300 * 300 - 40 * 40)
-    assert _open_spaces(parks, min_area=100_000).empty
-
-
-def test_open_space_districts_add_the_parks_as_districts():
-    nodes, edges, _, water = _layers()
-    barriers = pd.concat([water, _park_barriers(edges)], ignore_index=True)
-
-    def image(open_space):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            return ci.image_of_the_city(
-                nodes=nodes,
-                edges=edges,
-                barriers=barriers,
-                elements=("nodes", "districts"),
-                config=ci.CityImageConfig(
-                    min_district_size=3, open_space_districts=open_space, parks_min_area=50_000
-                ),
-            )
-
-    plain, with_parks = image(False), image(True)
-    districts = with_parks.districts
-
-    assert "open_space" not in plain.districts.columns
-    spaces = districts[districts["open_space"]]
-    assert len(spaces) == 1
-    park = spaces.geometry.iloc[0]
-    # the districts of streets are cut along the park
-    streets = districts[~districts["open_space"]]
-    assert streets.geometry.intersection(park).area.max() < 1.0
-    # the nodes within the park take its district, the others keep theirs
-    inside = with_parks.nodes.geometry.within(park)
-    assert inside.any()
-    assert (with_parks.nodes.loc[inside, "district"] == spaces["district"].iloc[0]).all()
-    assert not (with_parks.nodes.loc[~inside, "district"] == spaces["district"].iloc[0]).any()
 
 
 def test_district_barriers_are_only_the_structuring_ones():

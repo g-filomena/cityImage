@@ -36,7 +36,6 @@ BOSTON_CONFIG = {
     "district_download_method": "distance_from_point",
     "district_distance": 8000,
     "district_resolution": 3,
-    "open_space_districts": True,
 }
 CITIES = {
     "freiburg": {

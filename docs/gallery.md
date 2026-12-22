@@ -45,13 +45,14 @@ img.explore()
 1.5 km around Boston Common, the area of Lynch's own study (*The Image of the City*, 1960,
 chapter 2). The John F. Fitzgerald Surface Road, along the Rose Kennedy Greenway, and Purchase
 Street are the strongest paths, then Essex Street. The edges are crowded: OpenStreetMap tags many
-of Boston's streets as major roads, and their 61 km of barriers outweigh the 17 km along the
+of Boston's streets as major roads, and their 60 km of barriers outweigh the 17 km along the
 water, where Lynch's interviewees saw above all the Charles River.
 `CityImageConfig(include_primary_barriers=False)` keeps only the motorways and trunk roads.
 As in Filomena, Verstegen & Manley (2019), the districts partition the drive network within
-8 km of City Hall, here at a finer resolution, with the large parks, the Common among them, as
-districts of their own: 8 of the 13 districts Lynch's interviewees named fall in one of them,
-each in a different one.
+8 km of City Hall, here at a finer resolution. Of the 13 districts Lynch's interviewees named,
+the 12 within the study area fall in 7 different ones: Beacon Hill, the West End and Scollay
+Square share one, as do the Financial District, the Shopping District and the Waterfront, and
+the Common and Chinatown.
 
 ```python
 config = ci.CityImageConfig(
@@ -59,7 +60,6 @@ config = ci.CityImageConfig(
     district_download_method="distance_from_point",
     district_distance=8000,
     district_resolution=3,
-    open_space_districts=True,
 )
 img = ci.image_of_the_city(
     (42.357, -71.064),

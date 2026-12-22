@@ -104,3 +104,14 @@ autodoc_typehints = "none"
 autodoc_member_order = "bysource"
 napoleon_google_docstring = True
 napoleon_numpy_docstring = True
+
+
+def _skip_type_docstrings(app, what, name, obj, options, lines):
+    """A constant (a dict, a tuple) has no docstring of its own: autodoc would show its type's
+    (``dict.__doc__``), which is not about the constant and is not valid reStructuredText."""
+    if what in ("data", "attribute") and obj.__doc__ == type(obj).__doc__:
+        lines.clear()
+
+
+def setup(app):
+    app.connect("autodoc-process-docstring", _skip_type_docstrings)

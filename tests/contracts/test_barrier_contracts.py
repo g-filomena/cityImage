@@ -4,16 +4,16 @@ Assignment, checked pair by pair against plain shapely on a scene of hard barrie
 catalogue's networks:
 
 - ``assign_structuring_barriers``: ``sep_barr`` is true exactly for the streets that cross a
-  structuring barrier (not a park, not a secondary road): a barrier ID crosses a street when one
-  of its rows intersects it and none only touches it.
+  structuring barrier (not a park; a secondary road only with ``secondary_roads``): a barrier ID
+  crosses a street when one of its rows intersects it and none only touches it.
 - ``barriers_along_edges`` / ``barriers_along``: a barrier is along a street when it comes within
   ``offset`` of it without touching or crossing it (any row of its ID), and the straight line from
   the street's midpoint to the barrier's nearest point crosses no other street near this one;
   each ID is listed once. ``barriers_along`` is ``barriers_along_edges`` for one street.
 - ``along_water``: ``bridge`` is true for a street crossing water; ``a_rivers`` is the water
   along it within 200 m, never the water it crosses.
-- ``along_within_parks``: ``w_parks`` lists the parks whose area (the polygon of the outline) a
-  street enters, and not those it only touches.
+- ``along_within_parks``: ``w_parks`` lists the parks whose area (the polygon of each park's own
+  outline, its inner rings holes) a street enters, and not those it only touches.
 - None depends on the order or index of streets and barriers, none modifies its input, and an
   empty network gives an empty answer.
 
@@ -42,7 +42,7 @@ from tests.contracts import invariants as inv
 pytestmark = pytest.mark.timeout(300)
 LAYOUTS = list(cat.LAYOUTS)
 SHAPES = ("clean_grid", "grid", "crescent", "loop_street", "three_d", "unnoded_crossing")
-STRUCTURING = ("water", "coastline", "railway", "road")
+STRUCTURING = ("water", "railway", "road")
 
 
 # --- the scene ------------------------------------------------------------------------------
@@ -60,15 +60,16 @@ def barrier_scene() -> gpd.GeoDataFrame:
     """
     rows = [
         (10, "water", LineString([(150, -50), (150, 350)])),  # crosses the streets it meets
-        (11, "coastline", LineString([(-50, -30), (350, -30)])),  # 30 m south of the grid
+        (11, "water", LineString([(-50, -30), (350, -30)])),  # a coastline 30 m south of the grid
         (3, "railway", _ring(210, 210, 290, 290)),  # inside a block, 10 m from its streets
         (7, "road", LineString([(120, -80), (120, 0)])),  # ends on a street: touches only
         (20, "road", LineString([(60, 50), (140, 50)])),
         (20, "road", LineString([(100, 80), (60, 80)])),
         (30, "secondary_road", LineString([(-50, 150), (50, 150)])),
         (41, "park", _ring(90, 190, 210, 210)),  # around the street y = 200, x 100..200
-        (50, "park", _ring(-80, 120, 80, 280)),  # a park astride the street x = 0 ...
-        (51, "park", _ring(-40, 160, 40, 240)),  # ... with an enclave: a hole, not a park
+        # a park astride the street x = 0, with an enclave (a hole of its outline) ...
+        (50, "park", MultiLineString([_ring(-80, 120, 80, 280), _ring(-40, 160, 40, 240)])),
+        (51, "park", _ring(-20, 250, 20, 270)),  # ... and a park within it, not a hole of it
         (40, "water", MultiLineString([[(330, 50), (330, 250)], [(500, 0), (500, 10)]])),
     ]
     ids, kinds, geometries = zip(*rows, strict=True)
@@ -169,17 +170,19 @@ def _by_edge_id(edges, column):
 # --- assignment -----------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("secondary_roads", [False, True])
 @pytest.mark.parametrize("barrier_layout", list(BARRIER_LAYOUTS))
 @pytest.mark.parametrize("layout", LAYOUTS)
 @pytest.mark.parametrize("shape", SHAPES)
-def test_assign_structuring_barriers(shape, layout, barrier_layout):
+def test_assign_structuring_barriers(shape, layout, barrier_layout, secondary_roads):
     _, edges, barriers = _scene(shape, layout, barrier_layout)
     copies = inv.snapshot(edges, barriers)
-    out = ci.assign_structuring_barriers(edges, barriers)
+    out = ci.assign_structuring_barriers(edges, barriers, secondary_roads=secondary_roads)
     inv.assert_unchanged([edges, barriers], copies)
     assert out.index.equals(edges.index) and list(out["edgeID"]) == list(edges["edgeID"])
     assert out["sep_barr"].dtype == bool
-    structuring = barriers[barriers["barrier_type"].isin(STRUCTURING)]
+    kinds = STRUCTURING + (("secondary_road",) if secondary_roads else ())
+    structuring = barriers[barriers["barrier_type"].isin(kinds)]
     for edge_id, line, flag in zip(out["edgeID"], out.geometry, out["sep_barr"], strict=True):
         assert flag == bool(_crossing_ids(line, structuring)), f"edge {edge_id}"
 
@@ -230,7 +233,7 @@ def test_along_water(shape, layout, barrier_layout):
     inv.assert_unchanged([edges, barriers], copies)
     assert sorted(out["edgeID"]) == sorted(edges["edgeID"])
     inv.assert_index_convention(out, "edgeID", always_ids=True)
-    water = barriers[barriers["barrier_type"].isin(["water", "coastline"])]
+    water = barriers[barriers["barrier_type"] == "water"]
     # the oracle's positions are those of the output's rows
     out_edges = out[["edgeID", "geometry"]]
     for position, (edge_id, line, bridge, rivers) in enumerate(
@@ -259,36 +262,38 @@ def test_along_within_parks(shape, layout, barrier_layout):
 
 
 def _park_areas_oracle(barriers):
-    """Each park ring filled, less the rings inside it (one level of nesting, as in the scene)."""
-    rings = barriers[barriers["barrier_type"] == "park"]
-    filled = {
-        int(i): Polygon(g.coords) for i, g in zip(rings["barrierID"], rings.geometry, strict=True)
-    }
+    """Each park filled from its own outline (one row per park, as in the scene): its largest
+    ring, less its other rings. Another park is never a hole."""
+    parks = barriers[barriers["barrier_type"] == "park"]
     areas = {}
-    for i, polygon in filled.items():
-        if any(polygon.within(other) for j, other in filled.items() if j != i):
-            continue  # a hole
-        holes = [other for j, other in filled.items() if j != i and other.within(polygon)]
-        areas[i] = polygon.difference(shapely.union_all(holes)) if holes else polygon
+    for barrier_id, outline in zip(parks["barrierID"], parks.geometry, strict=True):
+        rings = sorted(
+            (Polygon(ring.coords) for ring in shapely.get_parts(outline)),
+            key=lambda ring: ring.area,
+            reverse=True,
+        )
+        areas[int(barrier_id)] = shapely.difference(rings[0], shapely.union_all(rings[1:]))
     return gpd.GeoDataFrame(
         {"barrierID": list(areas)}, geometry=list(areas.values()), crs=barriers.crs
     )
 
 
 def test_along_within_parks_flags_a_street_inside_a_park_and_not_one_in_its_hole():
+    """A street in a park within another is in both; one in the enclave of a park, in neither."""
     _, edges, barriers = _scene("clean_grid", "id_index")
     streets = gpd.GeoDataFrame(
-        {"edgeID": [1, 2, 3, 4]},
+        {"edgeID": [1, 2, 3, 4, 5]},
         geometry=[
             LineString([(100, 200), (200, 200)]),  # inside park 41
             LineString([(-20, 180), (20, 220)]),  # in the enclave of park 50
             LineString([(0, 130), (0, 200)]),  # from park 50 into its enclave
             LineString([(-40, 160), (40, 160)]),  # along the enclave's edge
+            LineString([(0, 245), (0, 265)]),  # into park 51, within park 50
         ],
         crs=cat.CRS,
     )
     out = ci.along_within_parks(streets, barriers)
-    assert out["w_parks"].tolist() == [[41], [], [50], []]
+    assert [sorted(ids) for ids in out["w_parks"]] == [[41], [], [50], [], [50, 51]]
 
 
 @pytest.mark.parametrize(
@@ -424,7 +429,7 @@ def osm_parks():
     return _osm(
         [
             ("park", _polygon(10000, 0, 10500, 500)),  # 250 000 m2
-            ("park", _polygon(10515, 0, 11000, 500)),  # 15 m from the first: one outline
+            ("park", _polygon(10515, 0, 11000, 500)),  # 15 m from the first: a park of its own
             ("park", _polygon(12000, 0, 12100, 100)),  # 10 000 m2: too small
             ("garden", _polygon(13000, 0, 13600, 600)),
         ],
@@ -446,10 +451,10 @@ def _features():
 EXTRACTORS = {
     "road": lambda f, **kw: ci.barriers.road_barriers_from_osm_features(f["roads_gdf"], **kw),
     "water": lambda f, **kw: ci.barriers.water_barriers_from_osm_features(
-        waterways_gdf=f["waterways_gdf"], water_gdf=f["water_gdf"], **kw
-    ),
-    "coastline": lambda f, **kw: ci.barriers.water_barriers_from_osm_features(
-        coastline_gdf=f["coastline_gdf"], **kw
+        waterways_gdf=f["waterways_gdf"],
+        water_gdf=f["water_gdf"],
+        coastline_gdf=f["coastline_gdf"],
+        **kw,
     ),
     "railway": lambda f, **kw: ci.barriers.railway_barriers_from_osm_features(
         f["railways_gdf"], **kw
@@ -527,15 +532,14 @@ def test_water_barriers_keep_rivers_canals_and_lakes():
     assert not _near(out, riverbank.exterior, out.crs)
 
 
-def test_the_coastline_is_a_barrier_of_its_own():
+def test_the_coastline_is_a_water_barrier():
     out = ci.barriers.water_barriers_from_osm_features(
         waterways_gdf=osm_waterways(), coastline_gdf=osm_coastline()
     )
     _assert_barrier_frame(out)
-    coast = out[out["barrier_type"] == "coastline"]
-    assert _near(coast, osm_coastline().geometry.iloc[0], out.crs)
-    assert not _near(coast, osm_waterways().geometry.iloc[0], out.crs)
-    assert set(out["barrier_type"]) == {"water", "coastline"}
+    assert _near(out, osm_coastline().geometry.iloc[0], out.crs)
+    assert _near(out, osm_waterways().geometry.iloc[0], out.crs)
+    assert set(out["barrier_type"]) == {"water"}
 
 
 @pytest.mark.parametrize("keep_light_rail", [False, True])
@@ -553,16 +557,18 @@ def test_railway_barriers_keep_rail_and_no_tunnel(keep_light_rail):
         assert _near(out, geometry, out.crs, tolerance=12) == keep, f"{value} (tunnel={tunnel})"
 
 
-def test_park_barriers_merge_near_parks_and_keep_the_large_ones():
+def test_park_barriers_keep_each_large_park_apart():
+    """Two parks 15 m apart are two barriers, each its park's outline; small parks and other
+    leisure values are left out."""
     parks = osm_parks()
     out = ci.barriers.park_barriers_from_osm_features(parks)
     _assert_barrier_frame(out)
-    assert len(out) == 1, "two parks 15 m apart should share one outline"
-    outline = Polygon(out.geometry.iloc[0].coords)
-    both = gpd.GeoSeries(list(parks.geometry[:2]), crs="EPSG:4326").to_crs(out.crs).union_all()
-    # the closing's arcs are polygons inscribed in circles: corners move in by millimetres
-    assert outline.buffer(0.05).covers(both)
-    assert outline.area < both.area + 20 * 1000, "the outline spreads beyond the parks"
+    assert len(out) == 2, "each park is a barrier of its own"
+    projected = gpd.GeoSeries(list(parks.geometry[:2]), crs="EPSG:4326").to_crs(out.crs)
+    for outline, park in zip(out.geometry, projected, strict=True):
+        filled = Polygon(outline.coords)
+        # the closing's arcs are polygons inscribed in circles: corners move in by millimetres
+        assert filled.buffer(0.05).covers(park) and park.buffer(0.05).covers(filled)
     for geometry in parks.geometry[2:]:
         assert not _near(out, geometry.exterior, out.crs)
 
@@ -575,7 +581,7 @@ def test_park_barriers_keep_a_wide_hole_and_close_a_narrow_one():
     parks = _osm([("park", Polygon(outer, [wide, narrow]))], ["leisure", "geometry"])
     out = ci.barriers.park_barriers_from_osm_features(parks)
     _assert_barrier_frame(out)
-    assert len(out) == 2, "the outline and the enclave's ring"
+    assert len(out) == 1, "one park: its outline, the enclave's ring included"
     shapes = gpd.GeoSeries([Polygon(wide).exterior, Polygon(narrow).exterior], crs="EPSG:4326")
     wide_ring, narrow_ring = shapes.to_crs(out.crs)
     assert out.geometry.distance(wide_ring).min() < 0.05
@@ -633,12 +639,11 @@ def test_combined_barriers_have_one_crs_and_every_kind():
         "road",
         "secondary_road",
         "water",
-        "coastline",
         "railway",
         "park",
     }
     by_kind = defaultdict(int)
     for kind in out["barrier_type"]:
         by_kind[kind] += 1
-    assert by_kind["park"] == 1
+    assert by_kind["park"] == 2
     assert shapely.get_num_geometries(out.geometry.to_numpy()).min() >= 1

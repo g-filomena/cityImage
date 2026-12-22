@@ -78,18 +78,6 @@ def test_park_barrier_stays_on_the_park_edge():
     assert edges["w_parks"].tolist() == [[], [0]]
 
 
-def test_parks_closer_than_twenty_metres_merge_into_one_barrier():
-    halves = [
-        Polygon([(0, 0), (240, 0), (240, 500), (0, 500)]),
-        Polygon([(250, 0), (500, 0), (500, 500), (250, 500)]),
-    ]
-    parks = gpd.GeoDataFrame({"leisure": ["park", "park"]}, geometry=halves, crs=CRS)
-
-    barriers = ci.barriers.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
-
-    assert len(barriers) == 1
-
-
 def test_water_barriers_from_osm_features_combines_rivers_and_large_lakes():
     waterways = gpd.GeoDataFrame(
         {"waterway": ["river", "stream", "canal"]},

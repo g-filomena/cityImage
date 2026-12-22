@@ -51,6 +51,9 @@ EXCLUDED_WATER_VALUES = {
     "reservoir",
     "bay",
 }
+# The ``water`` values of the surfaces of rivers and canals (``natural=water``): not barriers (the
+# river is its axis), only left out of the districts' drawing.
+RIVER_SURFACE_VALUES = {"river", "riverbank", "canal"}
 RAILWAY_BARRIER_VALUES = {"rail"}
 LIGHT_RAILWAY_BARRIER_VALUES = {"light_rail", "tram"}
 PARK_LEISURE_VALUES = {"park"}
@@ -174,7 +177,7 @@ def road_barriers_from_osm_features(
 
     Motorways and trunk roads, and primary roads with ``include_primary``, are ``"road"``
     barriers. Secondary roads, with ``include_secondary``, are ``"secondary_road"`` barriers:
-    edges of the image, but not structuring ones (see :func:`assign_structuring_barriers`).
+    edges of the image, structuring only when asked (see :func:`assign_structuring_barriers`).
     """
     crs = _working_crs(crs, roads_gdf)
     roads = _as_projected(roads_gdf, crs)
@@ -210,9 +213,7 @@ def water_barriers_from_osm_features(
 ) -> gpd.GeoDataFrame:
     """Build water barrier features from already-downloaded OSM water features.
 
-    Rivers, canals and lakes are ``"water"`` barriers; the coastline is a ``"coastline"``
-    barrier, kept apart since the sea beyond it is not part of the city (the districts leave it
-    out).
+    Rivers, canals, lakes and the coastline are all ``"water"`` barriers.
     """
     crs = _working_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
     parts: list[gpd.GeoDataFrame] = []
@@ -235,21 +236,27 @@ def water_barriers_from_osm_features(
             lakes = lakes[lakes["length"] >= min_lake_boundary_length].drop(columns=["length"])
         parts.append(lakes)
 
-    parts = [part for part in parts if not part.empty]
-    if parts:
-        water_all = gpd.GeoDataFrame(
-            pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs
-        )
-        parts = [_geometries_to_lines(water_all, barrier_type="water", crs=crs)]
-
     coastline = _as_projected(coastline_gdf, crs)
     if not coastline.empty:
-        parts.append(_geometries_to_lines(coastline, barrier_type="coastline", crs=crs))
+        parts.append(_geometries_to_lines(coastline, barrier_type="water", crs=crs))
 
     parts = [part for part in parts if not part.empty]
     if not parts:
         return _empty_barriers(crs=crs, barrier_type="water")
-    return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
+
+    water_all = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
+    return _geometries_to_lines(water_all, barrier_type="water", crs=crs)
+
+
+def _river_surfaces(water_gdf: gpd.GeoDataFrame | None, crs: Any = None) -> gpd.GeoSeries:
+    """The surfaces of rivers and canals among ``water_gdf`` (``natural=water`` with a ``water``
+    in ``RIVER_SURFACE_VALUES``), as polygons in ``crs``."""
+    water = _as_projected(water_gdf, crs)
+    if water.empty or "water" not in water.columns:
+        return gpd.GeoSeries([], crs=water.crs if water.crs is not None else crs)
+    surfaces = water.geometry[water["water"].isin(RIVER_SURFACE_VALUES)]
+    surfaces = surfaces[surfaces.geom_type.isin(["Polygon", "MultiPolygon"])]
+    return surfaces.reset_index(drop=True)
 
 
 def railway_barriers_from_osm_features(
@@ -288,7 +295,11 @@ def park_barriers_from_osm_features(
     *,
     min_area: float = 100000,
 ) -> gpd.GeoDataFrame:
-    """Build park barrier features from already-downloaded OSM leisure features."""
+    """Build park barrier features from already-downloaded OSM leisure features.
+
+    Each park of at least ``min_area`` is one ``"park"`` barrier, its outline; parks are never
+    merged, however near.
+    """
     crs = _working_crs(crs, parks_gdf)
     parks = _as_projected(parks_gdf, crs)
     if parks.empty:
@@ -302,11 +313,11 @@ def park_barriers_from_osm_features(
     if parks.empty:
         return _empty_barriers(crs=crs, barrier_type="park")
 
-    # A closing: parks less than 20 m apart merge, holes narrower than 20 m fill, and the outline
-    # stays on the park's edge. A wider hole (an enclave, a pond) stays: its ring is a park
-    # barrier of its own, and a hole of the park in along_within_parks.
-    park_boundary = _union_all(parks.geometry).buffer(10).buffer(-10).boundary
-    return _features_gdf(_simplify_barrier(park_boundary), crs=crs, barrier_type="park")
+    # A closing of each park on its own: its gaps and holes narrower than 20 m fill, and the
+    # outline stays on its edge. A wider hole (an enclave, a pond) stays, a ring of its outline
+    # and a hole of the park in along_within_parks.
+    closed = parks.geometry.buffer(10).buffer(-10)
+    return _features_gdf(list(closed[~closed.is_empty].boundary), crs=crs, barrier_type="park")
 
 
 def barriers_from_osm_features(
@@ -382,7 +393,7 @@ def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> 
     """
     edges_gdf = edges_gdf.set_index("edgeID", drop=False)
     edges_gdf.index.name = None
-    water = barriers_gdf[barriers_gdf["barrier_type"].isin(["water", "coastline"])]
+    water = barriers_gdf[barriers_gdf["barrier_type"] == "water"]
     crossing = _crossing_barriers_all(edges_gdf.geometry, water)
     edges_gdf["bridge"] = [len(ids) > 0 for ids in crossing]
     edges_gdf["a_rivers"] = _barriers_along(edges_gdf, water, offset=200)
@@ -395,8 +406,9 @@ def along_within_parks(
     """Add ``w_parks``: the IDs of the parks whose area each street segment enters (not those it
     only touches).
 
-    A park's area is rebuilt from all the park rings at once (see `_park_areas`), so a
-    street in a hole of a park (an enclave, a pond) is not within it.
+    A park's area is rebuilt from its own outline (see `_park_areas`), so a street in a hole of
+    a park (an enclave, a pond) is not within it; parks are never merged, so a street between
+    two parks is within neither.
     """
     edges_gdf = edges_gdf.copy()  # so w_parks is not written into the caller's frame
     edges_gdf["w_parks"] = _crossing_barriers_all(edges_gdf.geometry, _park_areas(barriers_gdf))
@@ -404,28 +416,22 @@ def along_within_parks(
 
 
 def _park_areas(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """The parks of a barrier layer as polygons, with the ``barrierID`` of their outline.
+    """The parks of a barrier layer as polygons, with their ``barrierID``.
 
-    The park barriers are the rings of the parks' outlines. The polygons are built from all the
-    rings at once, so a ring within another is a hole of it (and a ring within that hole a park
-    again). Each polygon takes the ID of the ring that runs along most of its exterior. A ring
-    that is not closed (an outline clipped by a study area) bounds no area.
+    Each park's area is built from its own outline (the rows of its ``barrierID``): an inner
+    ring is a hole of it. Another park is never a hole, even when it lies within. An outline
+    that is not closed (clipped by a study area) bounds no area.
     """
     rings = barriers_gdf[barriers_gdf["barrier_type"] == "park"]
-    columns = {"barrierID": pd.Series(dtype="int64")}
-    if rings.empty:
-        return gpd.GeoDataFrame(columns, geometry=gpd.GeoSeries([], crs=barriers_gdf.crs))
-    built = shapely.build_area(shapely.union_all(rings.geometry.to_numpy()))
-    areas = [area for area in shapely.get_parts(built) if not area.is_empty]
-    ring_geometries = rings.geometry.to_numpy()
-    ring_ids = rings["barrierID"].to_numpy()
-    ids = []
-    for area in areas:
-        candidates = rings.sindex.query(area.exterior, predicate="intersects")
-        overlap = shapely.length(shapely.intersection(ring_geometries[candidates], area.exterior))
-        ids.append(ring_ids[candidates[np.argmax(overlap)]])
+    ids: list[Any] = []
+    areas: list[Any] = []
+    for barrier_id, outline in rings.groupby("barrierID", sort=False).geometry:
+        area = shapely.build_area(shapely.union_all(outline.to_numpy()))
+        if not area.is_empty:
+            ids.append(barrier_id)
+            areas.append(area)
     return gpd.GeoDataFrame(
-        {"barrierID": pd.Series(ids, dtype=ring_ids.dtype)},
+        {"barrierID": pd.Series(ids, dtype=rings["barrierID"].dtype)},
         geometry=gpd.GeoSeries(areas, crs=barriers_gdf.crs),
     )
 
@@ -544,23 +550,28 @@ def _ids_per_line(
     return result
 
 
-_NON_STRUCTURING_BARRIER_TYPES = ("secondary_road", "park")
-
-
-def _structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """The structuring barriers: those that separate the parts of a city (water, the coastline,
-    railways, major roads), without parks and secondary roads, which bound places without dividing the city."""
-    return barriers_gdf[~barriers_gdf["barrier_type"].isin(_NON_STRUCTURING_BARRIER_TYPES)]
+def _structuring_barriers(
+    barriers_gdf: gpd.GeoDataFrame, secondary_roads: bool = False
+) -> gpd.GeoDataFrame:
+    """The structuring barriers: those that separate the parts of a city (water, railways, major
+    roads, and secondary roads with ``secondary_roads``), without parks, which bound places
+    without dividing the city."""
+    excluded = ["park"] if secondary_roads else ["park", "secondary_road"]
+    return barriers_gdf[~barriers_gdf["barrier_type"].isin(excluded)]
 
 
 def assign_structuring_barriers(
     edges_gdf: gpd.GeoDataFrame,
     barriers_gdf: gpd.GeoDataFrame,
+    *,
+    secondary_roads: bool = False,
 ) -> gpd.GeoDataFrame:
-    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water, the
-    coastline, railway, major road; not a park or a secondary road)."""
+    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water,
+    railway, major road; not a park). Secondary roads are structuring with
+    ``secondary_roads=True``."""
     edges_gdf = edges_gdf.copy()
-    crossing = _crossing_barriers_all(edges_gdf.geometry, _structuring_barriers(barriers_gdf))
+    structuring = _structuring_barriers(barriers_gdf, secondary_roads)
+    crossing = _crossing_barriers_all(edges_gdf.geometry, structuring)
     edges_gdf["sep_barr"] = [len(ids) > 0 for ids in crossing]
     return edges_gdf
 

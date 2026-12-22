@@ -231,7 +231,7 @@ def test_barriers_from_osm_downloads_every_barrier_in_one_query(monkeypatch):
     )
     assert barriers["barrier_type"].tolist() == separately["barrier_type"].tolist()
     assert barriers.geometry.geom_equals(separately.geometry).all()
-    assert set(barriers["barrier_type"]) == {"road", "water", "coastline", "railway", "park"}
+    assert set(barriers["barrier_type"]) == {"road", "water", "railway", "park"}
 
 
 def test_network_from_osm_returns_empty_on_insufficient_response(monkeypatch):
