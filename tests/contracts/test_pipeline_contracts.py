@@ -256,8 +256,8 @@ def test_the_district_network_comes_with_its_partition(image):
     """Each street kept in the partition whose centroid is in the study area lies in its
     district's polygon there (the Voronoi cell of its centroid is part of it); the network is no
     layer of the image."""
-    streets = image._district_network
-    assert streets is not None and "_district_network" not in image.layers()
+    streets = image.district_streets
+    assert streets is not None and "district_streets" not in image.layers()
     kept = streets[streets["district"].notna()]
     assert len(kept) and set(kept["district"]) == set(image.districts["district"])
     polygons = image.districts.set_index("district").geometry

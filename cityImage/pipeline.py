@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -41,29 +40,31 @@ import pandas as pd
 import shapely
 
 from ._deprecation import warn_deprecated_argument
-from .barriers import _structuring_barriers, assign_structuring_barriers
+from ._districts import DISTRICT_EXCLUDED_HIGHWAYS as DISTRICT_EXCLUDED_HIGHWAYS
+from ._districts import _widened_area, district_network, district_source
+from ._districts import districts as partition_districts
+from .barriers import assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
-from .data_utils import _is_missing_scalar, rescale
+from .data_utils import rescale
 from .geometry import _metric_crs, _working_crs
 from .graph import dual_gdf, dual_graph_from_gdf, graph_from_gdf
-from .network import _tagged
+from .io import _from_gpkg, _gpkg_ready
 from .network_topology import clean_network
-from .regions import (
-    INVALID_DISTRICT,
-    _as_multipolygon,
-    district_polygons,
-    districts_to_nodes_from_polygons,
-    identify_regions,
-)
 from .schema import (
     EDGE_ID,
     NODE_ID,
+    _require_schema,
     validate_buildings_gdf,
     validate_edges_gdf,
     validate_nodes_gdf,
 )
-from .scoring import LandmarkScoringConfig, score_cityimage_buildings
+from .scoring import (
+    LYNCH_BINS,
+    LandmarkScoringConfig,
+    lynch_classes,
+    score_cityimage_buildings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +72,6 @@ ELEMENTS = ("paths", "nodes", "edges", "districts", "landmarks")
 # keys of the layer metadata CityImage.to_file stores
 _METADATA_KEY = "cityImage_metadata"
 _CONFIG_KEY = "cityImage_config"
-# Lynch's ranges, the share of interviewees mentioning an element (12.5-25%, 25-50%, 50-75%, over
-# 75%), applied to the rescaled scores as in Filomena, Verstegen & Manley (2019).
-LYNCH_BINS = (0.125, 0.25, 0.5, 0.75)
-# The OSM highway values the districts' network leaves out: motorways are Lynch's edges.
-DISTRICT_EXCLUDED_HIGHWAYS: tuple[str, ...] = ("motorway", "motorway_link")
 
 
 def _default_clean_kwargs() -> dict[str, Any]:
@@ -128,8 +124,12 @@ class CityImageConfig:
         download from, the street network of the paths. Until 4.0, ``"same"`` still partitions
         the street network of the paths, with a ``FutureWarning``.
     district_weight
-        Dual-graph weight of the partition: ``"rad"`` (angular change, as in the paper),
-        ``"length"`` or ``None`` (topological).
+        The weight of the links of the dual graph, read as how strongly two streets are tied:
+        ``"rad"`` (as in the paper: the deflection between two streets, so that a turn ties them and a
+        straight continuation hardly does; the districts hold together by local movement and
+        are bounded by the long straight lines of through movement, see ``identify_regions``),
+        ``"length"`` (long streets tie the most) or ``None`` (the topology alone, as in Law,
+        2017).
     min_district_size
         Partitions with this many streets or fewer are left out: their area goes to the
         neighbouring districts.
@@ -178,12 +178,9 @@ class CityImageConfig:
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
     include_primary_barriers, include_secondary_barriers, parks_min_area
-        Passed to ``barriers_from_osm``.
-    structuring_secondary_barriers
-        If True, the secondary roads (``include_secondary_barriers``, or ``"secondary_road"``
-        barriers given) are structuring barriers too: they count for ``sep_barr`` and, with
-        ``district_barriers``, bound the districts. Off by default: they bound places without
-        dividing the city.
+        Passed to ``barriers_from_osm``. Secondary roads, when included, are structuring
+        barriers like the major roads: they count for ``sep_barr`` and, with
+        ``district_barriers``, bound the districts.
     buildings_min_area
         Buildings smaller than this (m²) are not downloaded (``buildings_from_osm``).
     landmark_scoring
@@ -213,7 +210,6 @@ class CityImageConfig:
     random_state: int | None = 0
     include_primary_barriers: bool = True
     include_secondary_barriers: bool = False
-    structuring_secondary_barriers: bool = False
     parks_min_area: float = 100000
     buildings_min_area: float | None = 200
     landmark_scoring: LandmarkScoringConfig = field(default_factory=LandmarkScoringConfig)
@@ -252,10 +248,11 @@ class CityImage:
     scores (``gScore``, ``gScore_sc``) and ``lynch_class``. An element that was not requested, or
     could not be computed, is ``None``.
 
-    ``_district_network`` is not an element: the streets the districts partition (the drive
+    ``district_streets`` is not an element: the streets the districts partition (the drive
     network, the paths network or the one given), each with its partition (``district``, missing
-    for a street left out: crossing a barrier, or of a partition too small to keep). It is there
-    to look at; it is neither written by :meth:`to_file` nor read back.
+    for a street left out: crossing a barrier, or of a partition too small to keep). The
+    polygons are a drawing; partitions are best compared on these streets. It is neither written
+    by :meth:`to_file` nor read back.
     """
 
     paths: gpd.GeoDataFrame | None
@@ -265,7 +262,7 @@ class CityImage:
     landmarks: gpd.GeoDataFrame | None
     config: CityImageConfig | None
     metadata: dict[str, Any]
-    _district_network: gpd.GeoDataFrame | None = field(default=None, repr=False, compare=False)
+    district_streets: gpd.GeoDataFrame | None = field(default=None, repr=False, compare=False)
 
     def layers(self) -> dict[str, gpd.GeoDataFrame]:
         """The computed elements, by name."""
@@ -479,13 +476,9 @@ def image_of_the_city(
             sc = calculate_centrality(graph, "straightness", weight="length")
             nodes["Sc"] = _node_values(nodes, centrality_nodes, sc, wider_centrality)
         nodes = _rank(nodes, "Bc", config.lynch_bins)
-    districts_on_paths = (
-        "districts" in requested
-        and not given_districts
-        and not (config._districts_on_drive and place is not None)
-    )
+    source = district_source(place, given_districts, config) if "districts" in requested else None
     dual_graph = None
-    if "paths" in requested or districts_on_paths:
+    if "paths" in requested or source == "paths":
         nodes_dual, edges_dual = dual_gdf(nodes, edges, crs)
         dual_graph = dual_graph_from_gdf(nodes_dual, edges_dual)
     edges = edges.copy()
@@ -498,43 +491,39 @@ def image_of_the_city(
         edges["Ab"] = _edge_values(edges, centrality_edges, ab, wider_centrality)
         edges = _rank(edges, "Ab", config.lynch_bins)
 
+    # The network the districts partition comes first: the barriers bounding them are downloaded
+    # over its area.
+    study_query = (place, download_method, distance) if place is not None else None
+    network = None
+    if source is not None:
+        network = district_network(
+            source,
+            study_query,
+            crs,
+            config,
+            nodes=nodes,
+            edges=edges,
+            dual_graph=dual_graph,
+            district_nodes=district_nodes,
+            district_edges=district_edges,
+        )
+        metadata["district_network"] = network.source
+
     result_edges = None
     river_surfaces = None  # downloaded with the barriers; only cut from the districts' drawing
-    # The districts need the barriers to stop at them.
-    barriers_for_districts = "districts" in requested and config.district_barriers
-    if given_districts and "districts" in requested:
-        assert district_nodes is not None and district_edges is not None  # given_districts
-        district_nodes, district_edges = _given_district_network(
-            district_nodes, district_edges, crs, config
-        )
+    barriers_for_districts = network is not None and config.district_barriers
     if "edges" in requested or barriers_for_districts:
-        if barriers is None and barriers_for_districts and given_districts:
+        query = network.barriers_area if barriers_for_districts and network else study_query
+        if barriers is None and query is not None:
             from .osm import _barriers_and_river_surfaces_from_osm
 
-            assert district_edges is not None  # given_districts
-            hull = gpd.GeoSeries([district_edges.geometry.union_all().convex_hull], crs=crs)
+            # Over the district area, the barriers bound the districts there too; the edges
+            # keep only their stretch within the study area.
             barriers, river_surfaces = _barriers_and_river_surfaces_from_osm(
-                hull.to_crs("EPSG:4326").iloc[0],
-                download_method="polygon",
+                query[0],
+                download_method=query[1],
                 crs=crs,
-                distance=None,
-                include_primary=config.include_primary_barriers,
-                include_secondary=config.include_secondary_barriers,
-                parks_min_area=config.parks_min_area,
-            )
-        if barriers is None and place is not None:
-            from .osm import _barriers_and_river_surfaces_from_osm
-
-            barriers_area = (place, download_method, distance)
-            if barriers_for_districts and config._districts_on_drive:
-                # The districts partition the district area: the barriers must bound them
-                # there too. The edges keep only their stretch within the study area.
-                barriers_area = _district_area(place, download_method, distance, config)
-            barriers, river_surfaces = _barriers_and_river_surfaces_from_osm(
-                barriers_area[0],
-                download_method=barriers_area[1],
-                crs=crs,
-                distance=barriers_area[2],
+                distance=query[2],
                 include_primary=config.include_primary_barriers,
                 include_secondary=config.include_secondary_barriers,
                 parks_min_area=config.parks_min_area,
@@ -554,45 +543,18 @@ def image_of_the_city(
             barriers = barriers.to_crs(crs)
             if "edges" in requested:
                 result_edges = _barriers_within(barriers, edges)
-                edges = assign_structuring_barriers(
-                    edges, result_edges, secondary_roads=config.structuring_secondary_barriers
-                )
+                edges = assign_structuring_barriers(edges, result_edges)
 
-    districts = district_network = None
-    if "districts" in requested:
-        if given_districts:
-            assert district_nodes is not None and district_edges is not None  # given_districts
-            district_edges, district_graph = _district_network(
-                district_nodes, district_edges, crs, config
-            )
-            metadata["district_network"] = "given"
-        elif config._districts_on_drive and (
-            place is not None or config.district_place is not None
-        ):
-            district_edges, district_graph = _drive_dual_graph(
-                place, download_method, distance, crs, config
-            )
-            metadata["district_network"] = (
-                f"OSM (drive) of {config.district_place}"
-                if config.district_place is not None
-                else f"OSM (drive), study area + {config.district_margin:g} m"
-            )
-        else:
-            district_edges, district_graph = _district_network(
-                nodes, edges, crs, config, dual_graph=dual_graph
-            )
-            metadata["district_network"] = "paths network"
-        district_barriers = barriers if config.district_barriers else None
-        water = None
-        if barriers is not None:
-            water = barriers[barriers["barrier_type"] == "water"]
-        nodes, districts, district_network = _districts(
+    districts = district_streets = None
+    if network is not None:
+        water = None if barriers is None else barriers[barriers["barrier_type"] == "water"]
+        nodes, districts, district_streets = partition_districts(
             nodes,
             edges,
-            district_edges,
-            district_graph,
+            network.edges,
+            network.graph,
             config,
-            barriers=district_barriers,
+            barriers=barriers if config.district_barriers else None,
             water=water,
             river_surfaces=river_surfaces,
         )
@@ -622,7 +584,7 @@ def image_of_the_city(
         landmarks=landmarks,
         config=config,
         metadata=metadata,
-        _district_network=district_network,
+        district_streets=district_streets,
     )
 
 
@@ -632,12 +594,6 @@ def _requested_elements(elements: Iterable[str]) -> tuple[str, ...]:
     if unknown:
         raise ValueError(f"unknown elements {sorted(unknown)}; choose from {list(ELEMENTS)}")
     return requested
-
-
-def _require_schema(report: Any, name: str) -> None:
-    if not report.ok:
-        missing = ", ".join(report.missing_columns)
-        raise ValueError(f"{name} does not match the cityImage schema; missing: {missing}")
 
 
 def _warn(element: str, reason: str) -> None:
@@ -656,13 +612,6 @@ def _rank(gdf: gpd.GeoDataFrame, score: str, bins: tuple[float, ...]) -> gpd.Geo
     return gdf
 
 
-def lynch_classes(scaled: Any, bins: tuple[float, ...] = LYNCH_BINS) -> np.ndarray:
-    """The Lynch class of each rescaled (0-1) score: 1 for a score reaching the highest of
-    ``bins``, counting up as the ranges go down, and 0 for a score below the lowest (or NaN)."""
-    reached = np.digitize(pd.Series(scaled, dtype=float).fillna(-1.0).to_numpy(), bins)
-    return np.where(reached > 0, len(bins) + 1 - reached, 0).astype(int)
-
-
 def _barriers_within(barriers: gpd.GeoDataFrame, edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """The barriers clipped to the study area, with a ``barrierID``.
 
@@ -677,41 +626,6 @@ def _barriers_within(barriers: gpd.GeoDataFrame, edges: gpd.GeoDataFrame) -> gpd
         within = within.reset_index(drop=True)
         within["barrierID"] = within.index.astype(int)
     return within
-
-
-def _drive_dual_graph(
-    place: Any, download_method: str, distance: float | None, crs: Any, config: CityImageConfig
-) -> tuple[gpd.GeoDataFrame, Any]:
-    from .osm import network_from_osm
-
-    place, download_method, distance = _district_area(place, download_method, distance, config)
-    nodes, edges = network_from_osm(
-        place, download_method=download_method, network_type="drive", crs=crs, distance=distance
-    )
-    nodes, edges = clean_network(nodes, edges, **dict(config.clean_kwargs))
-    return _district_network(nodes, edges, crs, config)
-
-
-def _given_district_network(
-    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame, crs: Any, config: CityImageConfig
-) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """The district network given to ``image_of_the_city``, checked, in ``crs`` and cleaned as a
-    downloaded one."""
-    _require_schema(validate_nodes_gdf(nodes), "district_nodes")
-    _require_schema(validate_edges_gdf(edges), "district_edges")
-    if crs is not None:
-        nodes, edges = nodes.to_crs(crs), edges.to_crs(crs)
-    return clean_network(nodes, edges, **dict(config.clean_kwargs))
-
-
-def _district_area(
-    place: Any, download_method: str, distance: float | None, config: CityImageConfig
-) -> tuple[Any, str, float | None]:
-    """The query of the area the districts partition: ``district_place``, or else the study
-    area widened by ``district_margin``."""
-    if config.district_place is not None:
-        return config.district_place, config.district_download_method, config.district_distance
-    return _widened_area(place, download_method, distance, config.district_margin)
 
 
 def _wider_network(
@@ -780,192 +694,6 @@ def _edge_values(
     return pd.Series(out, index=edges.index)
 
 
-def _widened_area(
-    place: Any, download_method: str, distance: float | None, margin: float
-) -> tuple[Any, str, float | None]:
-    """The query of the area of ``place`` widened by ``margin`` metres: a distance grows by it,
-    a place or a polygon is buffered by it."""
-    if margin == 0:
-        return place, download_method, distance
-    if download_method in {"distance_from_point", "distance_from_address"} and distance:
-        return place, download_method, distance + margin
-    if download_method == "polygon":
-        polygon = place
-    else:
-        import osmnx as ox
-
-        polygon = ox.geocode_to_gdf(place).geometry.union_all()
-    area = gpd.GeoSeries([polygon], crs="EPSG:4326")
-    metric = area.estimate_utm_crs()
-    wider = gpd.GeoSeries([area.to_crs(metric).iloc[0].buffer(margin)], crs=metric)
-    return wider.to_crs("EPSG:4326").iloc[0], "polygon", None
-
-
-def _highway_values(value: Any) -> set[str]:
-    """The OSM ``highway`` values of an edge: one, or several on a merged edge."""
-    if isinstance(value, list | tuple | set | np.ndarray):
-        return {str(v) for v in value if not _is_missing_scalar(v)}
-    if _is_missing_scalar(value):
-        return set()
-    return set(re.findall(r"[A-Za-z_]+", str(value)))
-
-
-def _district_network(
-    nodes: gpd.GeoDataFrame,
-    edges: gpd.GeoDataFrame,
-    crs: Any,
-    config: CityImageConfig,
-    dual_graph: Any = None,
-) -> tuple[gpd.GeoDataFrame, Any]:
-    """The streets the districts partition (without ``DISTRICT_EXCLUDED_HIGHWAYS``) and their
-    dual graph; ``dual_graph``, the dual graph of all ``edges``, is reused when none is left out.
-
-    A street is left out only after cleaning, so that cleaning does not drop as an island the
-    part of the network the left-out streets alone connect.
-    """
-    excluded = set(
-        DISTRICT_EXCLUDED_HIGHWAYS
-        if config.district_excluded_highways is None
-        else config.district_excluded_highways
-    )
-    if excluded and "highway" in edges.columns:
-        left_out = edges["highway"].apply(lambda value: bool(_highway_values(value) & excluded))
-    else:
-        left_out = pd.Series(False, index=edges.index)
-    if dual_graph is not None and not left_out.any():
-        return edges, dual_graph
-    edges = edges[~left_out]
-    nodes_dual, edges_dual = dual_gdf(nodes, edges, crs)
-    return edges, dual_graph_from_gdf(nodes_dual, edges_dual)
-
-
-def _districts(
-    nodes: gpd.GeoDataFrame,
-    edges: gpd.GeoDataFrame,
-    district_edges: gpd.GeoDataFrame,
-    district_graph: Any,
-    config: CityImageConfig,
-    barriers: gpd.GeoDataFrame | None = None,
-    water: gpd.GeoDataFrame | None = None,
-    river_surfaces: gpd.GeoSeries | None = None,
-) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame | None, gpd.GeoDataFrame]:
-    """Partition ``district_edges``, draw the partitions over the study area and give each node
-    the district it lies in.
-
-    The partitions with more than ``min_district_size`` streets are drawn from the streets'
-    centroids (``district_polygons``) over the study area (the hull of the nodes): they cover it
-    without overlapping, and the area of a partition left out goes to its neighbours. Each node
-    takes the district of the polygon it lies in.
-
-    With ``barriers``, the streets of ``district_edges`` crossing a structuring barrier are left
-    out of the partition (``sep_barr``), so a district does not hold together across a river, a
-    railway or a major road. Only the structuring barriers count, as for ``sep_barr``; they are
-    not clipped to the study area, so that they also bound the districts in the wider network.
-
-    With ``water`` (the ``"water"`` barriers), the rivers, lakes and sea are
-    left out of the study area (``_without_water``), so no district covers them; so are
-    ``river_surfaces`` (the polygons of rivers and canals, downloaded with the barriers), which
-    play no part in the partition.
-    """
-    weight = config.district_weight
-    column = f"p_{weight or 'topo'}"
-    barrier_field = None
-    if barriers is not None:
-        secondary = config.structuring_secondary_barriers
-        barriers = _structuring_barriers(barriers, secondary)
-        if barriers.empty:
-            barriers = None  # only parks or secondary roads: nothing bounds the districts
-    if barriers is not None:
-        if "barrierID" not in barriers.columns:
-            barriers = barriers.assign(barrierID=np.arange(len(barriers)))
-        district_edges = assign_structuring_barriers(
-            district_edges, barriers, secondary_roads=secondary
-        )
-        barrier_field = "sep_barr"
-    partitioned = identify_regions(
-        district_graph,
-        district_edges,
-        weight=weight,
-        random_state=config.random_state,
-        resolution=config.district_resolution,
-        barrier_field=barrier_field,
-    )
-    sizes = partitioned[column].value_counts()
-    kept = partitioned[
-        partitioned[column].isin(sizes[sizes > config.min_district_size].index)
-        & (partitioned[column] != INVALID_DISTRICT)
-    ]
-    if kept.empty:
-        _warn("districts", f"no partition has more than {config.min_district_size} streets")
-        return nodes, None, _partition_of(partitioned, column, kept)
-
-    study_area = nodes.geometry.union_all().convex_hull
-    if water is not None and not water.empty:
-        study_area = _without_water(study_area, water, nodes, edges)
-    if river_surfaces is not None and not river_surfaces.empty:
-        rivers = shapely.union_all(river_surfaces.to_crs(nodes.crs).geometry.to_numpy())
-        if not shapely.covers(rivers, study_area):
-            study_area = shapely.difference(study_area, rivers)
-    polygons = district_polygons(kept, column, study_area)
-    polygons[column] = polygons[column].astype(int)
-    nodes = districts_to_nodes_from_polygons(nodes, polygons, column)
-    nodes = nodes.rename(columns={column: "district"})
-    polygons = polygons.rename(columns={column: "district"})
-    polygons["geometry"] = [_as_multipolygon(polygon) for polygon in polygons.geometry]
-    return nodes, polygons.reset_index(drop=True), _partition_of(partitioned, column, kept)
-
-
-def _partition_of(
-    partitioned: gpd.GeoDataFrame, column: str, kept: gpd.GeoDataFrame
-) -> gpd.GeoDataFrame:
-    """The partitioned streets with their district (``district``), missing where none was kept."""
-    district = partitioned[column].where(partitioned.index.isin(kept.index))
-    return partitioned.drop(columns=column).assign(district=district.astype("Int64"))
-
-
-def _without_water(
-    area: Any, water: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame
-) -> Any:
-    """``area`` without its water: split along the water barriers (the outlines of rivers and
-    lakes, the axes of rivers and canals, the coastline), the pieces holding a node.
-
-    A river or a lake mapped with its outline is a piece without nodes, and goes; along a river
-    mapped by its axis alone both banks hold nodes, and nothing goes. The lines are taken a metre
-    beyond the area, so that where they leave it they cross the boundary (a line cut exactly at
-    the boundary may end a hair short of it, and close nothing); where a line has a gap, as
-    OSM's coastline sometimes has, the water there stays. A node on a water line holds neither
-    of its sides, and nor does a node on a bridge (all its edges with a ``bridge``). Without a
-    piece holding a node, the area is kept whole.
-    """
-    lines = shapely.intersection(
-        shapely.union_all(water.geometry.to_numpy()), shapely.buffer(area, 1.0)
-    )
-    if lines.is_empty:
-        return area
-    pieces = shapely.get_parts(
-        shapely.polygonize(shapely.get_parts(shapely.union_all([area.boundary, lines])))
-    )
-    pieces = pieces[shapely.within(shapely.point_on_surface(pieces), area)]
-    if len(pieces) < 2:
-        return area
-    holding = nodes[~shapely.dwithin(nodes.geometry.to_numpy(), lines, 1e-6)]
-    if "bridge" in edges.columns:
-        ends = pd.concat(
-            [
-                edges[["u", "bridge"]].rename(columns={"u": "node"}),
-                edges[["v", "bridge"]].rename(columns={"v": "node"}),
-            ]
-        )
-        on_land = ends.loc[~ends["bridge"].map(_tagged), "node"]
-        holding = holding[holding["nodeID"].isin(on_land)]
-    _, with_nodes = shapely.STRtree(pieces).query(
-        holding.geometry.to_numpy(), predicate="intersects"
-    )
-    if len(with_nodes) == 0:
-        return area
-    return shapely.union_all(pieces[np.unique(with_nodes)])
-
-
 def _landmarks(
     buildings: gpd.GeoDataFrame, edges: gpd.GeoDataFrame, config: CityImageConfig
 ) -> gpd.GeoDataFrame:
@@ -990,114 +718,3 @@ def _landmarks(
         structural_kwargs=config.structural_kwargs,
     )
     return _rank(scored, "gScore", config.lynch_bins)
-
-
-def _gpkg_ready(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """A copy of ``gdf`` that a GeoPackage stores whole: every column written and read back.
-
-    - Column names become text, and a name a GeoPackage would take for another (names differ
-      only in case there, as OSM's ``fixme`` and ``FIXME``; ``fid`` is its feature ID) gets a
-      suffix, ``_2``, ``_3`` ...; each renaming is logged.
-    - List-like values become JSON lists (a missing item ``null``), which :func:`_from_gpkg`
-      reads back; dicts their text; durations and integers beyond 64 bits, which it has no type
-      for, become text.
-    """
-    out = gdf.copy()
-    geometry = out.geometry.name
-    taken = {"fid", str(geometry).lower()}
-    names = {}
-    for column in out.columns:
-        if column == geometry:
-            continue
-        name = str(column)
-        if name.lower() in taken:
-            stem, k = name, 2
-            while f"{stem}_{k}".lower() in taken:
-                k += 1
-            name = f"{stem}_{k}"
-            logger.warning(
-                "to_file: column %r is written as %r (a GeoPackage takes the name for another)",
-                column,
-                name,
-            )
-        taken.add(name.lower())
-        names[column] = name
-    out = out.rename(columns=names)
-
-    for column in out.columns:
-        if column == geometry:
-            continue
-        values = out[column]
-        if pd.api.types.is_timedelta64_dtype(values):
-            out[column] = values.astype(str).where(values.notna(), None)
-        elif pd.api.types.is_unsigned_integer_dtype(values) and len(values):
-            if values.max() > np.iinfo("int64").max:
-                out[column] = values.astype(str)
-            else:
-                out[column] = values.astype("int64")
-        elif values.dtype == object:
-            out[column] = values.apply(_gpkg_value)
-    return out
-
-
-_LIST_LIKE = (list, tuple, set, np.ndarray)
-
-
-def _gpkg_value(value: Any) -> Any:
-    """A value of an object column as a GeoPackage can store it. A list-like becomes a JSON list
-    (``["retail", null]``): a missing item (None, NaN, ...) is ``null`` in its place, so that
-    lists read back with their items where they were (``land_uses`` and ``land_uses_overlap`` go
-    by position), numbers stay numbers and an item may hold a comma."""
-    if isinstance(value, _LIST_LIKE):
-        return json.dumps(_json_item(value), ensure_ascii=False)
-    if isinstance(value, dict):
-        return str(value)
-    if isinstance(value, pd.Timedelta):
-        return str(value)
-    is_integer = isinstance(value, (int, np.integer)) and not isinstance(value, bool)
-    if is_integer and not np.iinfo("int64").min <= int(value) <= np.iinfo("int64").max:
-        return str(value)
-    return value
-
-
-def _json_item(item: Any) -> Any:
-    """An item of a list as JSON holds it: a missing value is None (``null``), a number or a
-    bool its Python self, a list-like a list (a set in a fixed order), anything else its text."""
-    if isinstance(item, _LIST_LIKE):
-        items = sorted(item, key=str) if isinstance(item, set) else list(item)
-        return [_json_item(x) for x in items]
-    if _is_missing_scalar(item):
-        return None
-    if isinstance(item, (bool, np.bool_)):
-        return bool(item)
-    if isinstance(item, (int, np.integer)):
-        return int(item)
-    if isinstance(item, (float, np.floating)):
-        return float(item)
-    return item if isinstance(item, str) else str(item)
-
-
-def _from_gpkg(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """A layer read from a GeoPackage written by :func:`_gpkg_ready`, with its lists back: a text
-    column whose every value is a JSON list becomes a column of lists (``null`` items None, a
-    missing cell None). Other columns are left as read."""
-    geometry = gdf.geometry.name
-    for column in gdf.columns:
-        dtype = gdf[column].dtype
-        if column == geometry or not (
-            pd.api.types.is_object_dtype(dtype) or pd.api.types.is_string_dtype(dtype)
-        ):
-            continue
-        values = gdf[column].tolist()
-        texts = [value for value in values if not _is_missing_scalar(value)]
-        if not texts or not all(
-            isinstance(text, str) and text.startswith("[") and text.endswith("]") for text in texts
-        ):
-            continue
-        try:
-            lists = [None if _is_missing_scalar(value) else json.loads(value) for value in values]
-        except ValueError:
-            continue
-        if all(item is None or isinstance(item, list) for item in lists):
-            gdf[column] = pd.Series(lists, index=gdf.index, dtype=object)
-    return gdf

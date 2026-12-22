@@ -49,7 +49,8 @@ def _best_partition(
 
     ``weight="topo"`` partitions on the topology alone. Any other weight must be an attribute
     of the edges: Louvain counts a missing one as 1 without a word, which would hand back a
-    topological partition under the weight's name.
+    topological partition under the weight's name. Louvain reads a weight as how strongly two
+    nodes are tied, as given.
     """
     import networkx as nx
 
@@ -149,16 +150,6 @@ def _dual_id_dict(partition: Mapping[Any, int], dual_graph: Any, attribute: str)
     return regions
 
 
-def _min_distance_geometry_gdf(geometry: Any, gdf: gpd.GeoDataFrame) -> tuple[float, Any]:
-    """Return minimum distance and index label of the nearest geometry row."""
-    if gdf.empty:
-        raise ValueError("Cannot calculate nearest geometry from an empty GeoDataFrame")
-
-    distances = gdf.geometry.distance(geometry)
-    index = distances.idxmin()
-    return float(distances.loc[index]), index
-
-
 def _geometry_union(geometries: gpd.GeoSeries) -> Any:
     """Union geometries with GeoPandas/Shapely compatibility."""
     if hasattr(geometries, "union_all"):
@@ -214,6 +205,14 @@ def identify_regions(
 ) -> gpd.GeoDataFrame:
     """Identify edge-based regions: the Louvain partition of the dual graph (NetworkX).
 
+    ``weight`` is the weight of the links, read as how strongly two streets are tied: ``None``
+    partitions on the topology alone. With ``"rad"`` (or ``"deg"``), the deflection between two
+    streets, a turn ties two streets and a street going straight on into the next ties them
+    little: a region is held together by local movement, the turns between the streets of a
+    neighbourhood, and the long straight lines of through movement (avenues, main roads) are
+    cheap to cut and bound the regions, as Lynch's main roads often bound his districts. With
+    ``"length"`` long streets tie the most.
+
     The partition maximises modularity on the dual graph. It is fixed by
     ``random_state``; ``None`` draws a different one on each call. ``resolution`` sets the scale
     of the regions: below 1 fewer and larger, above 1 more and smaller. Modularity cannot tell
@@ -257,6 +256,10 @@ def identify_regions_primal(
     barrier_field: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Identify node-based regions: the Louvain partition of the primal graph (NetworkX).
+
+    ``weight`` is the weight of the links, read as how strongly two junctions are tied:
+    ``None`` partitions on the topology alone; with ``"length"`` the junctions of long streets
+    tie the most.
 
     The partition is fixed by ``random_state``; ``None`` draws a different one on each call.
     ``resolution`` sets the scale of the regions: below 1 fewer and larger, above 1 more and

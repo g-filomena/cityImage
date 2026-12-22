@@ -13,6 +13,9 @@
   MultiPolygons, the same id on a node and a way, heights as text, no feature at all) the
   polygonal buildings at least ``min_area`` large, valid for ``validate_buildings_gdf``, IDs
   0..n-1, heights only with ``keep_osm_heights``.
+- ``features_from_osm`` and ``network_from_osm``: an area with nothing to download is an empty
+  layer; a server answering without data (a busy page, not JSON) is an error, never an empty
+  layer.
 """
 
 from __future__ import annotations
@@ -334,3 +337,40 @@ def test_barriers_from_osm_is_the_separate_queries(rows, primary, secondary, mon
     assert all(
         a.equals_exact(b, 1e-6) for a, b in zip(got.geometry, expected.geometry, strict=True)
     )
+
+
+def _insufficient(busy):
+    """The error OSMnx raises: from the JSON decoding of a busy page, or for no matching data."""
+    from osmnx._errors import InsufficientResponseError
+
+    error = InsufficientResponseError("busy" if busy else "No matching features")
+    if busy:
+        try:
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+        except ValueError as cause:
+            error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize(
+    ("download", "osmnx_call"),
+    [
+        (lambda: osm.features_from_osm("Torino", {"building": True}), "features_from_place"),
+        (lambda: osm.network_from_osm("Torino", network_type="drive"), "graph_from_place"),
+    ],
+)
+def test_a_server_without_data_is_an_error_and_an_empty_area_an_empty_layer(
+    download, osmnx_call, busy, monkeypatch
+):
+    def answer(*args, **kwargs):
+        raise _insufficient(busy)
+
+    monkeypatch.setattr(osm.ox, osmnx_call, answer)
+    if busy:
+        with pytest.raises(RuntimeError, match="without data"):
+            download()
+        return
+    out = download()
+    layers = out if isinstance(out, tuple) else (out,)
+    assert all(layer.empty for layer in layers)

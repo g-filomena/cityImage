@@ -15,7 +15,8 @@ from shapely.geometry import LineString, box
 
 import cityImage as ci
 import cityImage.osm as osm
-from cityImage.pipeline import LYNCH_BINS, _district_area, _district_network, _rank
+from cityImage._districts import _district_area, _district_network
+from cityImage.pipeline import LYNCH_BINS, _rank
 from tests.fixtures.cityimage_minimal import york_raw_network
 
 CONFIG = ci.CityImageConfig(min_district_size=3)

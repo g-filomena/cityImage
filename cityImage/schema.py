@@ -186,6 +186,13 @@ def _warn_if_not_in_metres(gdf: gpd.GeoDataFrame, frame_name: str) -> None:
     )
 
 
+def _require_schema(report: Any, name: str) -> None:
+    """Raise a ValueError naming the missing columns when ``report`` is not ok."""
+    if not report.ok:
+        missing = ", ".join(report.missing_columns)
+        raise ValueError(f"{name} does not match the cityImage schema; missing: {missing}")
+
+
 def validate_nodes_gdf(nodes_gdf: gpd.GeoDataFrame) -> SchemaReport:
     """Validate the minimal cityImage node table contract: the columns, the geometries, and a
     ``nodeID`` that is never missing nor repeated. A frame in a CRS that does not measure in metres

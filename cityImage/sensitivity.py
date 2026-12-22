@@ -18,10 +18,11 @@ import pandas as pd
 
 from .data_utils import rescale
 from .landmarks import COMPONENT_INDEXES
-from .pipeline import LYNCH_BINS, lynch_classes
 from .scoring import (
     DEFAULT_GLOBAL_COMPONENT_WEIGHTS,
     DEFAULT_GLOBAL_INDEX_WEIGHTS,
+    LYNCH_BINS,
+    lynch_classes,
     score_buildings_global,
 )
 

@@ -119,6 +119,24 @@ def _validate_download_method(download_method: str) -> None:
         )
 
 
+def _no_matching_data(exc: Exception) -> bool:
+    """Whether an error of an OSMnx download means that the area has nothing to download (an
+    empty layer), and not that the server answered without data.
+
+    OSMnx raises ``InsufficientResponseError`` for both. A server too busy to answer sends a
+    page that is not JSON (an HTML page with status 200); OSMnx then raises it from the
+    ``JSONDecodeError``, a ``ValueError``. That is an error, not an empty area, and it is raised
+    again, so that a city is not built without its barriers or buildings.
+    """
+    if exc.__class__.__name__ != "InsufficientResponseError":
+        return False
+    if isinstance(exc.__cause__, ValueError):
+        raise RuntimeError(
+            "the OpenStreetMap server answered without data (it may be busy); try again later"
+        ) from exc
+    return True
+
+
 def features_from_osm(
     query: Any,
     tags: Mapping[str, Any],
@@ -157,10 +175,9 @@ def features_from_osm(
         else:
             raise ValueError(f"Unknown download_method: {download_method}")
     except Exception as exc:
-        if exc.__class__.__name__ == "InsufficientResponseError":
-            features = _empty_osm_features(tags, crs="EPSG:4326")
-        else:
+        if not _no_matching_data(exc):
             raise
+        features = _empty_osm_features(tags, crs="EPSG:4326")
 
     if crs is not None and not features.empty:
         features = features.to_crs(crs)
@@ -359,9 +376,9 @@ def network_from_osm(
                 **filter_kwargs,
             )
     except Exception as exc:
-        if exc.__class__.__name__ == "InsufficientResponseError":
-            return _empty_network(crs)
-        raise
+        if not _no_matching_data(exc):
+            raise
+        return _empty_network(crs)
 
     return _network_from_osmnx_graph(
         graph,

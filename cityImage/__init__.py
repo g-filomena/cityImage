@@ -29,6 +29,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "assign_elevations_from_rasters": "height",
     "assign_height_from_dtm": "height",
     "assign_structuring_barriers": "barriers",
+    "structuring_barriers": "barriers",
     "attach_sparse_land_uses": "landuse",
     "barriers_along": "barriers",
     "barriers_along_edges": "barriers",

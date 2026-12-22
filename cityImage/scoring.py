@@ -14,6 +14,8 @@ from importlib import import_module
 from typing import Any
 
 import geopandas as gpd
+import numpy as np
+import pandas as pd
 
 from ._deprecation import warn_deprecated_argument
 from .schema import (
@@ -45,6 +47,18 @@ DEFAULT_GLOBAL_COMPONENT_WEIGHTS: dict[str, float] = {
 
 DEFAULT_LOCAL_INDEX_WEIGHTS: dict[str, float] = DEFAULT_GLOBAL_INDEX_WEIGHTS.copy()
 DEFAULT_LOCAL_COMPONENT_WEIGHTS: dict[str, float] = DEFAULT_GLOBAL_COMPONENT_WEIGHTS.copy()
+
+
+# Lynch's ranges, the share of interviewees mentioning an element (12.5-25%, 25-50%, 50-75%, over
+# 75%), applied to the rescaled scores as in Filomena, Verstegen & Manley (2019).
+LYNCH_BINS = (0.125, 0.25, 0.5, 0.75)
+
+
+def lynch_classes(scaled: Any, bins: tuple[float, ...] = LYNCH_BINS) -> np.ndarray:
+    """The Lynch class of each rescaled (0-1) score: 1 for a score reaching the highest of
+    ``bins``, counting up as the ranges go down, and 0 for a score below the lowest (or NaN)."""
+    reached = np.digitize(pd.Series(scaled, dtype=float).fillna(-1.0).to_numpy(), bins)
+    return np.where(reached > 0, len(bins) + 1 - reached, 0).astype(int)
 
 
 @dataclass(frozen=True)

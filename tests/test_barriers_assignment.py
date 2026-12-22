@@ -121,26 +121,6 @@ def test_road_barriers_include_secondary_and_drop_tunnels():
     assert sorted(barriers["barrier_type"]) == ["road", "secondary_road"]
 
 
-def test_secondary_roads_are_not_structuring():
-    roads = gpd.GeoDataFrame(
-        {"highway": ["motorway", "secondary"]},
-        geometry=[LineString([(3, -5), (3, 5)]), LineString([(7, -5), (7, 5)])],
-        crs=CRS,
-    )
-    barriers = ci.barriers.road_barriers_from_osm_features(roads, crs=CRS, include_secondary=True)
-    barriers["barrierID"] = range(len(barriers))
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [1, 2]},
-        geometry=[LineString([(0, 0), (5, 0)]), LineString([(5, 1), (10, 1)])],
-        crs=CRS,
-    )
-
-    assigned = ci.assign_structuring_barriers(edges, barriers)
-
-    # Only the street crossing the motorway is cut off; the secondary road is an edge only.
-    assert assigned["sep_barr"].tolist() == [True, False]
-
-
 def test_railway_barriers_keep_light_rail_and_empty_when_none_match():
     railways = gpd.GeoDataFrame(
         {"railway": ["rail", "light_rail"]},
@@ -154,19 +134,6 @@ def test_railway_barriers_keep_light_rail_and_empty_when_none_match():
         {"railway": ["subway"]}, geometry=[LineString([(0, 0), (1, 0)])], crs=CRS
     )
     assert ci.barriers.railway_barriers_from_osm_features(none, crs=CRS).empty
-
-
-def test_assign_structuring_barriers_excludes_parks_and_secondary_roads():
-    edges = gpd.GeoDataFrame({"edgeID": [1]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS)
-    barriers = gpd.GeoDataFrame(
-        {"barrierID": [1, 2], "barrier_type": ["park", "secondary_road"]},
-        geometry=[LineString([(5, -5), (5, 5)]), LineString([(7, -5), (7, 5)])],
-        crs=CRS,
-    )
-
-    assigned = ci.assign_structuring_barriers(edges, barriers)
-    # Both crossing barriers are of excluded types -> no structuring separation.
-    assert assigned["sep_barr"].tolist() == [False]
 
 
 def _street_grid():

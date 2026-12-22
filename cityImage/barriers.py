@@ -34,7 +34,7 @@ from shapely.geometry import (
     MultiPolygon,
     Polygon,
 )
-from shapely.ops import polygonize_full, unary_union
+from shapely.ops import unary_union
 
 from .geometry import _working_crs
 
@@ -176,8 +176,8 @@ def road_barriers_from_osm_features(
     """Build road barrier features from already-downloaded OSM highway features.
 
     Motorways and trunk roads, and primary roads with ``include_primary``, are ``"road"``
-    barriers. Secondary roads, with ``include_secondary``, are ``"secondary_road"`` barriers:
-    edges of the image, structuring only when asked (see :func:`assign_structuring_barriers`).
+    barriers. Secondary roads, with ``include_secondary``, are ``"secondary_road"`` barriers,
+    structuring too: including them is the one choice about them.
     """
     crs = _working_crs(crs, roads_gdf)
     roads = _as_projected(roads_gdf, crs)
@@ -283,10 +283,12 @@ def railway_barriers_from_osm_features(
     if railways.empty:
         return _empty_barriers(crs=crs, barrier_type="railway")
 
-    railway_union = _union_all(railways.geometry)
-    polygons = polygonize_full(railway_union)
-    railway_boundary = unary_union(polygons).buffer(10).boundary
-    return _features_gdf(_simplify_barrier(railway_boundary), crs=crs, barrier_type="railway")
+    # The outline 10 m around the tracks and the areas they close (a yard, a loop): tracks under
+    # 20 m apart, and the land between them, are one barrier.
+    tracks = _union_all(railways.geometry)
+    closed = shapely.polygonize(shapely.get_parts(tracks))
+    outline = shapely.union_all([tracks, closed]).buffer(10).boundary
+    return _features_gdf(_simplify_barrier(outline), crs=crs, barrier_type="railway")
 
 
 def park_barriers_from_osm_features(
@@ -550,27 +552,26 @@ def _ids_per_line(
     return result
 
 
-def _structuring_barriers(
-    barriers_gdf: gpd.GeoDataFrame, secondary_roads: bool = False
-) -> gpd.GeoDataFrame:
-    """The structuring barriers: those that separate the parts of a city (water, railways, major
-    roads, and secondary roads with ``secondary_roads``), without parks, which bound places
-    without dividing the city."""
-    excluded = ["park"] if secondary_roads else ["park", "secondary_road"]
-    return barriers_gdf[~barriers_gdf["barrier_type"].isin(excluded)]
+def structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """The structuring barriers of ``barriers_gdf``: those that separate the parts of a city and
+    bound its districts (``water``, ``railway``, ``road``, and ``secondary_road`` when the
+    secondary roads were included), without parks, which bound places without dividing the
+    city.
+
+    The barriers that :func:`assign_structuring_barriers` and ``image_of_the_city``'s
+    ``district_barriers`` use, so the ones to draw with the districts.
+    """
+    return barriers_gdf[barriers_gdf["barrier_type"] != "park"]
 
 
 def assign_structuring_barriers(
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    *,
-    secondary_roads: bool = False,
+    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
-    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier (water,
-    railway, major road; not a park). Secondary roads are structuring with
-    ``secondary_roads=True``."""
+    """Add boolean ``sep_barr``: whether a street crosses a structuring barrier
+    (:func:`structuring_barriers`: water, railway, major road, secondary road when included; not
+    a park)."""
     edges_gdf = edges_gdf.copy()
-    structuring = _structuring_barriers(barriers_gdf, secondary_roads)
+    structuring = structuring_barriers(barriers_gdf)
     crossing = _crossing_barriers_all(edges_gdf.geometry, structuring)
     edges_gdf["sep_barr"] = [len(ids) > 0 for ids in crossing]
     return edges_gdf

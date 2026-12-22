@@ -145,6 +145,7 @@ the Lynchian ``edge`` semantics used by cityImage.
    along_within_parks
    barriers_along
    barriers_along_edges
+   structuring_barriers
    assign_structuring_barriers
 
 Regions and districts

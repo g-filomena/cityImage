@@ -93,7 +93,7 @@ class StreetNetwork:
     ) -> StreetNetwork:
         """The network written by :meth:`to_file`, or any two layers in cityImage's schema. A
         column of lists that :meth:`to_file` wrote comes back as lists."""
-        from .pipeline import _from_gpkg
+        from .io import _from_gpkg
 
         return cls(
             _from_gpkg(gpd.read_file(path, layer=nodes_layer)),
@@ -103,7 +103,7 @@ class StreetNetwork:
     def to_file(self, path: str, *, nodes_layer: str = "nodes", edges_layer: str = "edges") -> None:
         """Write the nodes and the edges to a GeoPackage, one layer each, every column kept as
         :meth:`CityImage.to_file <cityImage.CityImage.to_file>` keeps them."""
-        from .pipeline import _gpkg_ready
+        from .io import _gpkg_ready
 
         _gpkg_ready(self.nodes).to_file(path, layer=nodes_layer, driver="GPKG")
         _gpkg_ready(self.edges).to_file(path, layer=edges_layer, driver="GPKG")

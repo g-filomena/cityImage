@@ -17,9 +17,11 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 - `image_of_the_city(district_nodes=..., district_edges=...)`: the network the districts
   partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
   motorways left out as a downloaded one, so several runs can share it.
-- `assign_structuring_barriers(secondary_roads=True)` and
-  `CityImageConfig(structuring_secondary_barriers=True)`: the secondary roads are structuring
-  barriers too (`sep_barr`, and the districts with `district_barriers`). Off by default.
+- `structuring_barriers(barriers_gdf)`: the barriers that separate the parts of a city (all but
+  the parks), the ones `sep_barr` and the districts use and so the ones to draw with the
+  districts.
+- `CityImage.district_streets`: the streets the districts partition, each with its partition
+  (missing for a street left out). Not a layer: neither written nor read back.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
   and the `standardize_*` functions) warn when a frame with rows is in a CRS that does not
   measure in metres.
@@ -40,6 +42,12 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 - **⚠ behaviour** `3dvis` divides each sight-line measure by its largest value over the buildings
   reached, instead of rescaling it min-max: only a building no sight line reaches scores 0.
 - The landmark notebooks use the package's default weights.
+- With `nodes` and `edges` given, no place and `CityImageConfig(district_place=...,
+  district_barriers=True)`, the barriers that bound the districts are downloaded over the district
+  area (none were downloaded, so they bounded nothing).
+- Secondary roads, when included (`include_secondary=True`,
+  `CityImageConfig(include_secondary_barriers=True)`), are structuring barriers, as in 3.1.0
+  (not in 3.2.0); they keep `barrier_type="secondary_road"`.
 - **⚠ behaviour** `park_barriers_from_osm_features`, and so `barriers_from_osm`, give each park
   a barrier of its own (one row: its outline, its holes wider than 20 m included); parks less
   than 20 m apart merged into one, and a street between them was within it (`w_parks`).
@@ -71,6 +79,11 @@ Each works until 4.0, with a `FutureWarning`.
 
 ### Fixed
 
+- `features_from_osm` and `network_from_osm`, and so every download of `barriers_from_osm`,
+  `buildings_from_osm` and `image_of_the_city`, raise a `RuntimeError` when the server answers
+  without data (a busy Overpass sends a page that is not JSON); they returned an empty layer, so
+  a city could be built without its barriers or buildings. An area with nothing to download
+  still gives an empty layer.
 - `assign_building_heights_from_other_gdf` takes a detailed layer without `base_field` (heights
   alone): the bases are then NaN. It raised `KeyError`.
 

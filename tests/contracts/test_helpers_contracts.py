@@ -294,9 +294,10 @@ MISSING = {"None": None, "NaN": np.nan, "pd.NA": pd.NA, "NaT": pd.NaT, "float na
 
 
 def _missing_readers():
+    from cityImage._districts import _highway_values
+    from cityImage.io import _gpkg_value
     from cityImage.landuse.utils import _clean_tokens, _normalize_token, _to_list
     from cityImage.osm import _unit_overlaps_for_land_uses
-    from cityImage.pipeline import _gpkg_value, _highway_values
 
     return {
         "_clean_tokens": _clean_tokens,

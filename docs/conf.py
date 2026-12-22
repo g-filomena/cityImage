@@ -59,7 +59,6 @@ intersphinx_disabled_reftypes = ["*"]
 
 templates_path = ["_templates"]
 exclude_patterns = [
-    "otherExamples/*",
     "_build",
     "Thumbs.db",
     ".DS_Store",

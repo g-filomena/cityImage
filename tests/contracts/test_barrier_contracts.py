@@ -4,7 +4,7 @@ Assignment, checked pair by pair against plain shapely on a scene of hard barrie
 catalogue's networks:
 
 - ``assign_structuring_barriers``: ``sep_barr`` is true exactly for the streets that cross a
-  structuring barrier (not a park; a secondary road only with ``secondary_roads``): a barrier ID
+  structuring barrier (any but a park): a barrier ID
   crosses a street when one of its rows intersects it and none only touches it.
 - ``barriers_along_edges`` / ``barriers_along``: a barrier is along a street when it comes within
   ``offset`` of it without touching or crossing it (any row of its ID), and the straight line from
@@ -42,7 +42,7 @@ from tests.contracts import invariants as inv
 pytestmark = pytest.mark.timeout(300)
 LAYOUTS = list(cat.LAYOUTS)
 SHAPES = ("clean_grid", "grid", "crescent", "loop_street", "three_d", "unnoded_crossing")
-STRUCTURING = ("water", "railway", "road")
+STRUCTURING = ("water", "railway", "road", "secondary_road")
 
 
 # --- the scene ------------------------------------------------------------------------------
@@ -170,26 +170,25 @@ def _by_edge_id(edges, column):
 # --- assignment -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("secondary_roads", [False, True])
 @pytest.mark.parametrize("barrier_layout", list(BARRIER_LAYOUTS))
 @pytest.mark.parametrize("layout", LAYOUTS)
 @pytest.mark.parametrize("shape", SHAPES)
-def test_assign_structuring_barriers(shape, layout, barrier_layout, secondary_roads):
+def test_assign_structuring_barriers(shape, layout, barrier_layout):
     _, edges, barriers = _scene(shape, layout, barrier_layout)
     copies = inv.snapshot(edges, barriers)
-    out = ci.assign_structuring_barriers(edges, barriers, secondary_roads=secondary_roads)
+    out = ci.assign_structuring_barriers(edges, barriers)
     inv.assert_unchanged([edges, barriers], copies)
     assert out.index.equals(edges.index) and list(out["edgeID"]) == list(edges["edgeID"])
     assert out["sep_barr"].dtype == bool
-    kinds = STRUCTURING + (("secondary_road",) if secondary_roads else ())
-    structuring = barriers[barriers["barrier_type"].isin(kinds)]
+    structuring = barriers[barriers["barrier_type"].isin(STRUCTURING)]
+    pd.testing.assert_frame_equal(ci.structuring_barriers(barriers), structuring)
     for edge_id, line, flag in zip(out["edgeID"], out.geometry, out["sep_barr"], strict=True):
         assert flag == bool(_crossing_ids(line, structuring)), f"edge {edge_id}"
 
 
 def test_assign_structuring_barriers_counts_a_crossing_once_an_id_only_touches():
     """The scene's ID 20 crosses x = 100 with one row and touches it with the other: no crossing;
-    a street crossed by the river is; one met only by the end of a road barrier is not."""
+    a street crossed by the river is, and so is one crossed by a secondary road."""
     nodes, edges = cat.network_in("clean_grid", "id_index")
     out = ci.assign_structuring_barriers(edges, barrier_scene())
     flags = {
@@ -198,7 +197,7 @@ def test_assign_structuring_barriers_counts_a_crossing_once_an_id_only_touches()
     }
     assert not flags[((100.0, 0.0), (100.0, 100.0))]
     assert flags[((100.0, 100.0), (200.0, 100.0))]  # the river at x = 150
-    assert not flags[((0.0, 100.0), (0.0, 200.0))]  # the secondary road is not structuring
+    assert flags[((0.0, 100.0), (0.0, 200.0))]  # the secondary road at y = 150
 
 
 @pytest.mark.parametrize("offset", [25, 100])
