@@ -1,6 +1,6 @@
 """Contracts of the districts.
 
-- ``identify_regions``: every street gets an integer district, except those crossing a barrier
+- ``identify_regions_dual``: every street gets an integer district, except those crossing a barrier
   (``barrier_field``), which get none; the same seed gives the same partition; the partition, as
   sets of streets, does not depend on the input's IDs, index or row order.
 - ``identify_regions_primal``: the same, for nodes.
@@ -11,8 +11,8 @@
 - ``district_polygons``: the districts tile the area (they cover it and do not overlap); each
   street's centroid lies in its district's polygon; streets without a district are left out;
   the polygons do not depend on the input's IDs, index or row order.
-- ``districts_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
-- ``districts_to_edges_from_nodes``: ``_u``/``_v`` are the ends' districts, ``_uv`` theirs when
+- ``_districts_to_nodes_from_edges``: a node takes the district of one of its nearest streets.
+- ``_districts_to_edges_from_nodes``: ``_u``/``_v`` are the ends' districts, ``_uv`` theirs when
   they agree and ``INVALID_DISTRICT`` otherwise.
 - ``_find_gateways`` (behind the deprecated ``find_gateways``): exactly the nodes with a neighbour in another district.
 - ``_amend_nodes_membership`` (behind the deprecated ``amend_nodes_membership``): afterwards every district has at least ``min_size_district`` nodes
@@ -68,7 +68,7 @@ def test_identify_regions(layout, weight, barriers):
     dual = _dual(nodes, edges)
     copies = inv.snapshot(edges)
     field = "sep_barr" if barriers else None
-    out = ci.identify_regions(dual, edges, weight=weight, barrier_field=field)
+    out = ci.identify_regions_dual(dual, edges, weight=weight, barrier_field=field)
     inv.assert_unchanged([edges], copies)
     column = f"p_{weight or 'topo'}"
     assert sorted(out["edgeID"]) == sorted(edges["edgeID"])
@@ -77,7 +77,7 @@ def test_identify_regions(layout, weight, barriers):
     assert out.loc[crossing, column].isna().all(), "a street crossing a barrier got a district"
     known = out[column].dropna()
     assert (known == known.round()).all() and (known >= 0).all()
-    again = ci.identify_regions(dual, edges, weight=weight, barrier_field=field)
+    again = ci.identify_regions_dual(dual, edges, weight=weight, barrier_field=field)
     assert again[column].equals(out[column]), "the same seed gave another partition"
 
 
@@ -87,7 +87,7 @@ def test_identify_regions_does_not_depend_on_the_layout(weight):
     reference = None
     for layout in LAYOUTS:
         nodes, edges = _clean_city(layout)
-        out = ci.identify_regions(_dual(nodes, edges), edges, weight=weight)
+        out = ci.identify_regions_dual(_dual(nodes, edges), edges, weight=weight)
         partition = _as_street_sets(out, column)
         if reference is None:
             reference = partition
@@ -112,7 +112,7 @@ def test_identify_regions_primal_does_not_depend_on_the_layout():
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_polygonise_partitions(layout, blocks):
     nodes, edges = _clean_city(layout)
-    regions = ci.identify_regions(_dual(nodes, edges), edges)
+    regions = ci.identify_regions_dual(_dual(nodes, edges), edges)
     copies = inv.snapshot(regions)
     polygons = ci.regions._polygonise_partitions(regions, "p_topo", blocks=blocks)
     inv.assert_unchanged([regions], copies)
@@ -138,9 +138,9 @@ def test_polygonise_partitions(layout, blocks):
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_district_to_nodes_from_edges_takes_a_nearest_street(layout):
     nodes, edges = _clean_city(layout)
-    regions = ci.identify_regions(_dual(nodes, edges), edges)
+    regions = ci.identify_regions_dual(_dual(nodes, edges), edges)
     copies = inv.snapshot(nodes, regions)
-    out = ci.districts_to_nodes_from_edges(nodes, regions, "p_topo")
+    out = ci.regions._districts_to_nodes_from_edges(nodes, regions, "p_topo")
     inv.assert_unchanged([nodes, regions], copies)
     assert list(out["nodeID"]) == list(nodes["nodeID"])
     for point, district in zip(out.geometry, out["p_topo"], strict=True):
@@ -155,23 +155,26 @@ def test_district_to_nodes_from_edges_does_not_depend_on_the_layout(layout):
         return {(p.x, p.y): d for p, d in zip(nodes_out.geometry, nodes_out["p_topo"], strict=True)}
 
     nodes, edges = _clean_city("id_index")
-    regions = ci.identify_regions(_dual(nodes, edges), edges)
-    reference = by_point(ci.districts_to_nodes_from_edges(nodes, regions, "p_topo"))
+    regions = ci.identify_regions_dual(_dual(nodes, edges), edges)
+    reference = by_point(ci.regions._districts_to_nodes_from_edges(nodes, regions, "p_topo"))
     nodes_l, regions_l = cat.LAYOUTS[layout](nodes, regions)
-    assert by_point(ci.districts_to_nodes_from_edges(nodes_l, regions_l, "p_topo")) == reference
+    assert (
+        by_point(ci.regions._districts_to_nodes_from_edges(nodes_l, regions_l, "p_topo"))
+        == reference
+    )
 
 
 def _nodes_with_districts(layout):
     nodes, edges = _clean_city(layout)
-    regions = ci.identify_regions(_dual(nodes, edges), edges)
-    return ci.districts_to_nodes_from_edges(nodes, regions, "p_topo"), edges
+    regions = ci.identify_regions_dual(_dual(nodes, edges), edges)
+    return ci.regions._districts_to_nodes_from_edges(nodes, regions, "p_topo"), edges
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
 def test_districts_to_edges_from_nodes(layout):
     nodes, edges = _nodes_with_districts(layout)
     copies = inv.snapshot(nodes, edges)
-    out = ci.districts_to_edges_from_nodes(nodes, edges, "p_topo")
+    out = ci.regions._districts_to_edges_from_nodes(nodes, edges, "p_topo")
     inv.assert_unchanged([nodes, edges], copies)
     district = dict(zip(nodes["nodeID"], nodes["p_topo"], strict=True))
     for u, v, du, dv, duv in zip(

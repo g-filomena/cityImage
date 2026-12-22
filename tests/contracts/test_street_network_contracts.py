@@ -316,12 +316,12 @@ CALLS = {
     ),
     "correct_edge_geometries": (ci.correct_edge_geometries, {}, "edges"),
     "districts_to_nodes_from_edges": (
-        ci.districts_to_nodes_from_edges,
+        ci.regions._districts_to_nodes_from_edges,
         {"column": "district"},
         "nodes",
     ),
     "districts_to_edges_from_nodes": (
-        ci.districts_to_edges_from_nodes,
+        ci.regions._districts_to_edges_from_nodes,
         {"column": "district"},
         "edges",
     ),

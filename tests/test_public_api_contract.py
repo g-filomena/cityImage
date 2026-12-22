@@ -45,8 +45,8 @@ CORE_PUBLIC_SYMBOLS = [
     "classify_sparse_land_uses",
     "attach_sparse_land_uses",
     "classify_land_use",
-    "regions_from_dual_partition",
-    "districts_to_nodes_from_edges",
+    "identify_regions_dual",
+    "district_polygons",
     "find_gateways",
     "barriers_from_osm_features",
     "network_from_file",
@@ -81,11 +81,7 @@ HARD_REMOVED_PUBLIC_SYMBOLS = {
 OPTIONAL_SYMBOLS_BY_EXTRA = {
     "matplotlib": ["plot_gdf", "rand_cmap", "plot_grid_gdfs_column"],
     "igraph": ["calculate_centrality", "straightness_centrality"],
-    "rasterstats": [
-        "buildings_height_from_dem_dtm",
-        "buildings_base_from_dtm",
-        "assign_elevations_from_rasters",
-    ],
+    "rasterstats": ["assign_elevations_from_rasters"],
     "dask": ["compute_3d_sight_lines"],
 }
 

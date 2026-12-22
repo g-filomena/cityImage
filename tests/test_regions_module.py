@@ -21,7 +21,9 @@ def test_regions_from_dual_partition_maps_dual_partition_to_primal_edges():
     dual_graph.add_node("d", edgeID=104)
     partition = {"a": 7, "b": 7, "c": 8, "d": 8}
 
-    regions = ci.regions_from_dual_partition(partition, dual_graph, edges_gdf, column="district")
+    regions = ci.regions._regions_from_dual_partition(
+        partition, dual_graph, edges_gdf, column="district"
+    )
 
     assert regions.sort_values("edgeID")["district"].tolist() == [7, 7, 8, 8]
 
@@ -30,7 +32,7 @@ def test_regions_from_primal_partition_maps_partition_to_nodes():
     nodes_gdf, _ = minimal_network()
     partition = {1: 10, 2: 10, 3: 11, 4: 11}
 
-    regions = ci.regions_from_primal_partition(partition, nodes_gdf, column="district")
+    regions = ci.regions._regions_from_primal_partition(partition, nodes_gdf, column="district")
 
     assert regions.sort_values("nodeID")["district"].tolist() == [10, 10, 11, 11]
 
@@ -53,7 +55,7 @@ def test_identify_regions_resolution_sets_the_scale_of_the_regions():
     dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     def regions(resolution):
-        partition = ci.identify_regions(dual, edges, weight="rad", resolution=resolution)
+        partition = ci.identify_regions_dual(dual, edges, weight="rad", resolution=resolution)
         return partition["p_rad"].nunique()
 
     assert regions(0.3) < regions(1.0) < regions(3.0)
@@ -107,7 +109,7 @@ def test_district_gateway_semantics_remain_stable():
     edges_with_districts = edges_gdf.copy()
     edges_with_districts["district"] = [1, 1, 2, 2]
 
-    nodes_with_districts = ci.districts_to_nodes_from_edges(
+    nodes_with_districts = ci.regions._districts_to_nodes_from_edges(
         nodes_gdf.copy(),
         edges_with_districts.copy(),
         "district",
@@ -117,7 +119,7 @@ def test_district_gateway_semantics_remain_stable():
     nodes_indexed = nodes_with_districts.copy().set_index("nodeID", drop=False)
     edges_indexed = edges_gdf.copy().set_index("edgeID", drop=False)
 
-    edges_from_nodes = ci.districts_to_edges_from_nodes(
+    edges_from_nodes = ci.regions._districts_to_edges_from_nodes(
         nodes_indexed.copy(),
         edges_indexed.copy(),
         "district",
@@ -138,7 +140,7 @@ def test_identify_regions_gives_every_edge_a_region():
     nodes_dual, edges_dual = ci.dual_gdf(nodes_gdf.copy(), edges_gdf.copy(), CRS, angle="degree")
     dual_graph = ci.dual_graph_from_gdf(nodes_dual.copy(), edges_dual.copy())
 
-    regions = ci.identify_regions(dual_graph, edges_gdf.copy())
+    regions = ci.identify_regions_dual(dual_graph, edges_gdf.copy())
 
     assert "p_topo" in regions.columns
     assert len(regions) == len(edges_gdf)
@@ -180,8 +182,8 @@ def _york_dual_graph():
 def test_identify_regions_weights_by_the_angle_the_dual_graph_carries():
     dual_graph, edges_gdf = _york_dual_graph()
 
-    angular = ci.identify_regions(dual_graph, edges_gdf.copy(), weight="rad")
-    topological = ci.identify_regions(dual_graph, edges_gdf.copy())
+    angular = ci.identify_regions_dual(dual_graph, edges_gdf.copy(), weight="rad")
+    topological = ci.identify_regions_dual(dual_graph, edges_gdf.copy())
 
     # The weight is read: an angular partition is not the topological one under another name.
     assert angular["p_rad"].tolist() != topological["p_topo"].tolist()
@@ -192,7 +194,7 @@ def test_identify_regions_rejects_a_weight_no_edge_has(weight):
     dual_graph, edges_gdf = _york_dual_graph()
 
     with pytest.raises(ValueError, match="no edge of the graph has"):
-        ci.identify_regions(dual_graph, edges_gdf.copy(), weight=weight)
+        ci.identify_regions_dual(dual_graph, edges_gdf.copy(), weight=weight)
 
 
 def test_identify_regions_primal_rejects_a_weight_no_edge_has():
@@ -220,7 +222,7 @@ def _city_across_a_river():
         geometry=[LineString([(250, -100), (250, 600)])],
         crs=CRS,
     )
-    edges = ci.assign_structuring_barriers(edges, river)
+    edges = ci.barriers._assign_structuring_barriers(edges, river)
     return nodes, edges
 
 
@@ -238,11 +240,11 @@ def test_identify_regions_does_not_reach_across_barriers():
     dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
     # at a coarse resolution the river does not stop a region...
-    spanning = ci.identify_regions(dual, edges, resolution=0.05)
+    spanning = ci.identify_regions_dual(dual, edges, resolution=0.05)
     assert (_banks(spanning, "p_topo").map(len) == 2).any()
 
     # ...unless the bridges are left out of the partition
-    bounded = ci.identify_regions(dual, edges, resolution=0.05, barrier_field="sep_barr")
+    bounded = ci.identify_regions_dual(dual, edges, resolution=0.05, barrier_field="sep_barr")
     assert (_banks(bounded, "p_topo").map(len) == 1).all()
     assert bounded.loc[bounded["sep_barr"], "p_topo"].isna().all()
     assert bounded.loc[~bounded["sep_barr"], "p_topo"].notna().all()
@@ -262,7 +264,7 @@ def test_identify_regions_needs_the_barrier_column():
     nodes_dual, edges_dual = ci.dual_gdf(nodes, edges, edges.crs)
     dual = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
     with pytest.raises(KeyError, match="no 'crossing' column"):
-        ci.identify_regions(dual, edges.drop(columns="sep_barr"), barrier_field="crossing")
+        ci.identify_regions_dual(dual, edges.drop(columns="sep_barr"), barrier_field="crossing")
 
 
 def test_disconnected_district_keeps_its_largest_part():

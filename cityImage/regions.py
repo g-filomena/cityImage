@@ -1,17 +1,10 @@
-"""District/region and gateway semantics.
+"""Districts (Lynch's regions): partitions of a street network and their polygons.
 
-This module keeps the cityImage-specific district/gateway semantics while
-making community detection an explicitly delegated operation.
-
-Any partition of the dual graph, as a mapping from its nodes to communities, gives regions:
-
-```python
-communities = nx.community.louvain_communities(dual_graph, weight="rad", seed=0)
-partition = {node: i for i, community in enumerate(communities) for node in community}
-regions = ci.regions_from_dual_partition(partition, dual_graph, edges_gdf, column="p_rad")
-```
-
-``identify_regions`` and ``identify_regions_primal`` do this with NetworkX's Louvain method.
+``identify_regions_dual`` partitions the dual graph (streets as nodes) and
+``identify_regions_primal`` the primal graph (junctions as nodes), with NetworkX's Louvain
+method; ``district_polygons`` draws a partition of the streets as polygons that tile an area.
+Assigning nodes and streets to districts, amending them and finding gateways are PedSimCity's;
+the deprecated public functions that did it stay until cityImage 4.0.
 """
 
 from __future__ import annotations
@@ -157,7 +150,7 @@ def _geometry_union(geometries: gpd.GeoSeries) -> Any:
     return unary_union(list(geometries))
 
 
-def regions_from_dual_partition(
+def _regions_from_dual_partition(
     partition: Mapping[Any, int],
     dual_graph: Any,
     edges_gdf: gpd.GeoDataFrame,
@@ -183,7 +176,7 @@ def regions_from_dual_partition(
     return regions
 
 
-def regions_from_primal_partition(
+def _regions_from_primal_partition(
     partition: Mapping[Any, int],
     nodes_gdf: gpd.GeoDataFrame,
     *,
@@ -195,7 +188,7 @@ def regions_from_primal_partition(
     return regions
 
 
-def identify_regions(
+def identify_regions_dual(
     dual_graph: Any,
     edges_gdf: gpd.GeoDataFrame,
     weight: str | None = None,
@@ -219,8 +212,8 @@ def identify_regions(
     apart communities below a size that grows with the network, so the same ``resolution`` gives
     larger regions on a larger network.
 
-    ``barrier_field`` names a boolean column of ``edges_gdf`` (e.g. ``sep_barr``, from
-    ``assign_structuring_barriers``): the streets where it is true, those crossing a barrier
+    ``barrier_field`` names a boolean column of ``edges_gdf`` (e.g. ``sep_barr``, true for the
+    streets crossing a structuring barrier): the streets where it is true, those crossing a barrier
     such as bridges, are left out of the partition and get no region. A region then never
     reaches across a barrier through them: a river crossed only by bridges separates the
     regions on its two banks, as Lynch's edges bound his districts.
@@ -239,7 +232,7 @@ def identify_regions(
     partition = _best_partition(
         graph, weight=weight, random_state=random_state, resolution=resolution
     )
-    return regions_from_dual_partition(
+    return _regions_from_dual_partition(
         partition,
         dual_graph,
         edges_gdf,
@@ -282,7 +275,7 @@ def identify_regions_primal(
     partition = _best_partition(
         graph, weight=weight, random_state=random_state, resolution=resolution
     )
-    return regions_from_primal_partition(partition, nodes_gdf, column=f"p_{weight}")
+    return _regions_from_primal_partition(partition, nodes_gdf, column=f"p_{weight}")
 
 
 def _polygonise_partitions(
@@ -533,7 +526,7 @@ def _polygonal(geometry: Any) -> Any:
 
 
 @network_aware("nodes")
-def districts_to_nodes_from_edges(
+def _districts_to_nodes_from_edges(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -564,7 +557,7 @@ def _nearest_district(points: gpd.GeoSeries, gdf: gpd.GeoDataFrame, column: str)
 
 
 @network_aware("edges")
-def districts_to_edges_from_nodes(
+def _districts_to_edges_from_nodes(
     nodes_gdf: gpd.GeoDataFrame,
     edges_gdf: gpd.GeoDataFrame,
     column: str,
@@ -594,7 +587,7 @@ def districts_to_edges_from_nodes(
     return edges_gdf
 
 
-def districts_to_nodes_from_polygons(
+def _districts_to_nodes_from_polygons(
     nodes_gdf: gpd.GeoDataFrame,
     partitions_gdf: gpd.GeoDataFrame,
     column: str,
@@ -911,6 +904,84 @@ def polygonise_partitions(
         min_block_width=min_block_width,
         closing=closing,
     )
+
+
+# Moved to PedSimCity: public until cityImage 4.0, with a FutureWarning.
+
+
+def districts_to_nodes_from_edges(
+    nodes_gdf: gpd.GeoDataFrame,
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (districts_to_nodes_from_edges moves to PedSimCity).
+    Assign edge-based district IDs to nodes: each node takes the district of its nearest street that
+    has one (streets left out of the partition, such as those crossing a barrier, are skipped).
+    Where several such streets are as near, as at a junction of streets of different districts, the
+    node takes the district most of them belong to, then the lowest.
+    """
+    warn_moved_out("districts_to_nodes_from_edges")
+    return _districts_to_nodes_from_edges(nodes_gdf, edges_gdf, column)
+
+
+def districts_to_edges_from_nodes(
+    nodes_gdf: gpd.GeoDataFrame,
+    edges_gdf: gpd.GeoDataFrame,
+    column: str,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (districts_to_edges_from_nodes moves to PedSimCity).
+    Assign node-based district IDs to edges.
+    """
+    warn_moved_out("districts_to_edges_from_nodes")
+    return _districts_to_edges_from_nodes(nodes_gdf, edges_gdf, column)
+
+
+def districts_to_nodes_from_polygons(
+    nodes_gdf: gpd.GeoDataFrame,
+    partitions_gdf: gpd.GeoDataFrame,
+    column: str,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (districts_to_nodes_from_polygons moves to PedSimCity).
+    Assign polygon-based district IDs to nodes: each node takes the district of the polygon it lies
+    in, or else of the nearest. In several polygons (on a border), or as near to several, it takes
+    the district most of them belong to, then the lowest. The nodes may be of any network: the
+    districts' own, or another over the same area (a walk network for the districts of the drive
+    network, from ``district_polygons``).
+    """
+    warn_moved_out("districts_to_nodes_from_polygons")
+    return _districts_to_nodes_from_polygons(nodes_gdf, partitions_gdf, column)
+
+
+# Deprecated: public until cityImage 4.0, with a FutureWarning.
+
+
+def regions_from_dual_partition(
+    partition: Mapping[Any, int],
+    dual_graph: Any,
+    edges_gdf: gpd.GeoDataFrame,
+    *,
+    column: str = "p_topo",
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0: map the partition onto the streets or nodes yourself,
+    or use identify_regions_dual or identify_regions_primal. Assign a precomputed dual-graph
+    partition to primal street segments.
+    """
+    warn_deprecated_function("regions_from_dual_partition")
+    return _regions_from_dual_partition(partition, dual_graph, edges_gdf, column=column)
+
+
+def regions_from_primal_partition(
+    partition: Mapping[Any, int],
+    nodes_gdf: gpd.GeoDataFrame,
+    *,
+    column: str = "p_topo",
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0: map the partition onto the streets or nodes yourself,
+    or use identify_regions_dual or identify_regions_primal. Assign a precomputed primal-graph
+    partition to street nodes.
+    """
+    warn_deprecated_function("regions_from_primal_partition")
+    return _regions_from_primal_partition(partition, nodes_gdf, column=column)
 
 
 __getattr__ = module_getattr(__name__)

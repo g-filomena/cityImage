@@ -55,8 +55,6 @@ def test_compute_3d_sight_lines_end_to_end(monkeypatch, tmp_path):
         nodes_gdf=_nodes(),
         target_buildings_gdf=buildings.copy(),
         obstructions_buildings_gdf=buildings.copy(),
-        edges_gdf=_edges(),
-        city_name="Test",
         distance_along=5,
         min_observer_target_distance=100,
         num_workers=1,
@@ -74,18 +72,19 @@ def test_compute_3d_sight_lines_with_consolidation(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     buildings = _buildings()
 
-    out = ci.compute_3d_sight_lines(
-        nodes_gdf=_nodes(),
-        target_buildings_gdf=buildings.copy(),
-        obstructions_buildings_gdf=buildings.copy(),
-        edges_gdf=_edges(),
-        city_name="TestC",
-        distance_along=5,
-        min_observer_target_distance=100,
-        consolidate=True,
-        consolidate_tolerance=5.0,
-        num_workers=1,
-    )
+    # consolidate is deprecated (removed in 4.0): until then it works, with a FutureWarning
+    with pytest.warns(FutureWarning, match="consolidate"):
+        out = ci.compute_3d_sight_lines(
+            nodes_gdf=_nodes(),
+            target_buildings_gdf=buildings.copy(),
+            obstructions_buildings_gdf=buildings.copy(),
+            edges_gdf=_edges(),
+            distance_along=5,
+            min_observer_target_distance=100,
+            consolidate=True,
+            consolidate_tolerance=5.0,
+            num_workers=1,
+        )
 
     # The consolidate path additionally runs consolidate_nodes and the final _last_check;
     # it must still yield genuine 3D sight lines (observers are 20 units apart, so the
@@ -97,21 +96,20 @@ def test_compute_3d_sight_lines_with_consolidation(monkeypatch, tmp_path):
 
 
 def test_compute_3d_sight_lines_splits_into_multiple_chunks(monkeypatch, tmp_path):
-    # Regression: a small sight_lines_chunk_size forces the multi-chunk branch, which used to
+    # Regression: a small chunk size forces the multi-chunk branch, which used to
     # np.array_split the observers GeoDataFrame into bare ndarrays and crash in _prepare_chunk_data
     # ("'numpy.ndarray' object has no attribute 'drop'"). Real cities always hit this branch.
     monkeypatch.chdir(tmp_path)
+    # << projected lines (2 x n_targets) exceed this -> chunking
+    monkeypatch.setattr(ci.visibility3d, "_SIGHT_LINES_CHUNK_SIZE", 1)
     buildings = _buildings()
 
     out = ci.compute_3d_sight_lines(
         nodes_gdf=_nodes(),  # 2 observers
         target_buildings_gdf=buildings.copy(),
         obstructions_buildings_gdf=buildings.copy(),
-        edges_gdf=_edges(),
-        city_name="TestChunked",
         distance_along=5,
         min_observer_target_distance=100,
-        sight_lines_chunk_size=1,  # << projected lines (2 x n_targets) exceeds this -> chunking
         num_workers=1,
     )
 
@@ -130,8 +128,6 @@ def test_compute_3d_sight_lines_no_visible_returns_empty(monkeypatch, tmp_path):
         nodes_gdf=_nodes(),
         target_buildings_gdf=buildings.copy(),
         obstructions_buildings_gdf=buildings.copy(),
-        edges_gdf=_edges(),
-        city_name="TestEmpty",
         distance_along=5,
         min_observer_target_distance=100000,
         num_workers=1,
@@ -170,8 +166,6 @@ def test_observer_eye_height_clears_a_wall_ground_level_does_not(monkeypatch, tm
             nodes_gdf=nodes.copy(),
             target_buildings_gdf=target.copy(),
             obstructions_buildings_gdf=obstructions.copy(),
-            edges_gdf=_edges(),
-            city_name="Test",
             distance_along=5,
             min_observer_target_distance=100,
             observer_height=observer_height,
@@ -214,6 +208,7 @@ def _city_for_chunks():
 
 def test_sight_lines_are_the_same_computed_in_parallel(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ci.visibility3d, "_SIGHT_LINES_CHUNK_SIZE", 10)
     nodes, buildings, edges = _city_for_chunks()
 
     def run(workers):
@@ -221,11 +216,8 @@ def test_sight_lines_are_the_same_computed_in_parallel(monkeypatch, tmp_path):
             nodes_gdf=nodes,
             target_buildings_gdf=buildings.copy(),
             obstructions_buildings_gdf=buildings.copy(),
-            edges_gdf=edges,
-            city_name="Test",
             distance_along=5,
             min_observer_target_distance=100,
-            sight_lines_chunk_size=10,
             num_workers=workers,
         )
 

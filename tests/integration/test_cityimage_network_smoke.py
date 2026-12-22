@@ -317,7 +317,7 @@ def test_regions():
     )
     dual_graph = ci.dual_graph_from_gdf(nodes_dual, edges_dual)
 
-    dual_regions = ci.identify_regions(dual_graph, edges_gdf, weight=None)
+    dual_regions = ci.identify_regions_dual(dual_graph, edges_gdf, weight=None)
     primal_regions = ci.identify_regions_primal(graph_susa, nodes_gdf, weight=None)
 
     polygons_gdf = ci.regions._polygonise_partitions(
@@ -326,10 +326,10 @@ def test_regions():
     polygons_gdf = ci.regions._polygonise_partitions(
         dual_regions, "p_topo", convex_hull=True, buffer=30
     )
-    _ = ci.districts_to_edges_from_nodes(primal_regions, edges_gdf, "p_topo")
-    _ = ci.districts_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
+    _ = ci.regions._districts_to_edges_from_nodes(primal_regions, edges_gdf, "p_topo")
+    _ = ci.regions._districts_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
 
-    nodes_gdf = ci.districts_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
+    nodes_gdf = ci.regions._districts_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
     min_size_district = 10
     nodes_gdf = ci.regions._amend_nodes_membership(
         nodes_gdf, edges_gdf, "p_topo", min_size_district=min_size_district
@@ -346,10 +346,10 @@ def test_barriers():
 
     barriers_gdf = _barriers_from_osmnx_features()
     # assign barriers to street network
-    edges_gdf_updated = ci.along_within_parks(edges_gdf, barriers_gdf)
-    edges_gdf_updated = ci.along_water(edges_gdf_updated, barriers_gdf)
-    edges_gdf_updated = ci.along_within_parks(edges_gdf_updated, barriers_gdf)
-    edges_gdf_updated = ci.assign_structuring_barriers(edges_gdf_updated, barriers_gdf)
+    edges_gdf_updated = ci.barriers._along_within_parks(edges_gdf, barriers_gdf)
+    edges_gdf_updated = ci.barriers._along_water(edges_gdf_updated, barriers_gdf)
+    edges_gdf_updated = ci.barriers._along_within_parks(edges_gdf_updated, barriers_gdf)
+    edges_gdf_updated = ci.barriers._assign_structuring_barriers(edges_gdf_updated, barriers_gdf)
 
 
 def test_landmarks():
@@ -389,17 +389,13 @@ def test_landmarks():
 
     # testing with only 5 nodes, to avoid time issues
     sight_lines_pars = {"distance_along": 300, "min_observer_target_distance": 400}
-    consolidation_pars = {"consolidate": True, "consolidate_tolerance": 15}
-    processing_pars = {"sight_lines_chunk_size": 1000000, "num_workers": 1}
+    processing_pars = {"num_workers": 1}
 
     sight_lines = ci.compute_3d_sight_lines(
         nodes_gdf=nodes_gdf.iloc[:7],
         target_buildings_gdf=buildings_gdf,
         obstructions_buildings_gdf=buildings_gdf,
-        edges_gdf=edges_gdf,
-        city_name="York",
         **sight_lines_pars,
-        **consolidation_pars,
         **processing_pars,
     )
     # historical elements

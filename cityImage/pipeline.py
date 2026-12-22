@@ -8,14 +8,12 @@ existing cityImage function, so the pipeline adds no method of its own:
   length (``network_from_osm``, ``clean_network``, ``calculate_centrality``);
 - **paths**: angular betweenness of the streets (``Ab``): betweenness of the dual graph, whose
   links are weighted by the angle between two streets;
-- **districts**: modularity partitions of the dual graph of the drive network of the city the
-  study area belongs to (``district_place``), or of the study area and a margin, without its
-  motorways, weighted by angle (``identify_regions``), drawn from the streets' centroids over
-  the study area, which they tile (``district_polygons``), and on the street nodes, each with
-  the district it lies in;
-- **edges**: the barriers (``barriers_from_osm``), and the streets crossing them
-  (``assign_structuring_barriers``);
-- **landmarks**: the global landmark score of the buildings (``score_cityimage_buildings``).
+- **districts**: modularity partitions of the dual graph of the drive network of the study area
+  and a margin (or of the drive network given), without its motorways, weighted by angle
+  (``identify_regions_dual``), drawn from the streets' centroids over the study area, which
+  they tile (``district_polygons``);
+- **edges**: the barriers (``barriers_from_osm``);
+- **landmarks**: the global landmark score of the buildings (``score_buildings_global``).
 
 Every layer keeps all its features with their scores. As in the paper, the scores of nodes, paths
 and landmarks are rescaled to 0-1 over the study area and ranked in Lynch's ranges (``lynch_bins``:
@@ -41,9 +39,8 @@ import shapely
 
 from ._deprecation import warn_deprecated_argument
 from ._districts import DISTRICT_EXCLUDED_HIGHWAYS as DISTRICT_EXCLUDED_HIGHWAYS
-from ._districts import _widened_area, district_network, district_source
+from ._districts import _widened_area, district_network
 from ._districts import districts as partition_districts
-from .barriers import assign_structuring_barriers
 from .buildings import known_heights
 from .centrality import calculate_centrality
 from .data_utils import rescale
@@ -62,8 +59,8 @@ from .schema import (
 from .scoring import (
     LYNCH_BINS,
     LandmarkScoringConfig,
+    _score_cityimage_buildings,
     lynch_classes,
-    score_cityimage_buildings,
 )
 
 logger = logging.getLogger(__name__)
@@ -118,39 +115,34 @@ class CityImageConfig:
         every other element, is unchanged, and the scores are rescaled and ranked over the study
         area only. A distance grows by the margin; a place or a polygon is buffered by it. Needs
         a place to download from. 0 (the default): the study area alone.
-    district_network
-        Deprecated: the districts always partition the drive network, downloaded from the same
-        place (as the paper partitions a wider network for districts); without a place to
-        download from, the street network of the paths. Until 4.0, ``"same"`` still partitions
-        the street network of the paths, with a ``FutureWarning``.
     district_weight
         The weight of the links of the dual graph, read as how strongly two streets are tied:
         ``"rad"`` (as in the paper: the deflection between two streets, so that a turn ties them and a
         straight continuation hardly does; the districts hold together by local movement and
-        are bounded by the long straight lines of through movement, see ``identify_regions``),
+        are bounded by the long straight lines of through movement, see ``identify_regions_dual``),
         ``"length"`` (long streets tie the most) or ``None`` (the topology alone, as in Law,
         2017).
     min_district_size
         Partitions with this many streets or fewer are left out: their area goes to the
         neighbouring districts.
-    district_place, district_download_method, district_distance
-        The area whose drive network the districts partition, as a query of
-        ``network_from_osm``: the city or the metropolitan area the study area belongs to (e.g.
-        ``"Greater London"`` for central London). The districts then form on the whole city,
-        and are drawn over the study area (the hull of the nodes), which they tile: each point
-        is in the district of the nearest street centroid (``district_polygons``). When the
-        barriers (downloaded or given) hold water, the water is not part of the
-        study area (the rivers, lakes and sea that no node lies in); when the barriers are
-        downloaded, nor are the surfaces of rivers and canals (``natural=water`` with
-        ``water=river``, ``riverbank`` or ``canal``), which are not barriers. The 2019 paper partitioned the network
-        within 8 km of Boston City Hall for paths and nodes within 4 km. Without
-        ``district_place``, the study area widened by ``district_margin``.
     district_margin
-        Without ``district_place``: metres added around the study area, so that the partition
-        does not stop at its edge (about the width of a district); the districts returned are
-        still cut to the study area. A distance
-        (``distance_from_point``, ``distance_from_address``) grows by it; a place or a polygon
-        is buffered by it. ``0`` partitions the study area only.
+        Metres added around the study area: the districts partition the drive network of this
+        wider area, so that the partition does not stop at the study area's edge (about the width
+        of a district), and are drawn over the study area (the hull of the nodes), which they
+        tile: each point is in the district of the nearest street centroid
+        (``district_polygons``). A distance (``distance_from_point``, ``distance_from_address``)
+        grows by it; a place or a polygon is buffered by it; ``0`` partitions the study area
+        only. For another area (the 2019 paper partitioned the drive network within 8 km of
+        Boston City Hall, for paths and nodes within 4 km), download its drive network
+        (``network_from_osm``) and give it as ``district_nodes`` and ``district_edges``. When
+        the barriers (downloaded or given) hold water, the water is not part of the study area
+        (the rivers, lakes and sea that no node lies in); when the barriers are downloaded, nor
+        are the surfaces of rivers and canals (``natural=water`` with ``water=river``,
+        ``riverbank`` or ``canal``), which are not barriers.
+    district_place, district_download_method, district_distance
+        Deprecated, removed in cityImage 4.0: the area whose drive network the districts
+        partition, as a query of ``network_from_osm``, instead of the study area and
+        ``district_margin``. Until then they work as before, with a ``FutureWarning``.
     district_resolution
         Resolution of the modularity partition (NetworkX's Louvain): below 1 fewer and larger
         districts, above 1 more and smaller. Modularity cannot tell apart communities below a
@@ -165,22 +157,21 @@ class CityImageConfig:
         ordinary main streets. Until 4.0, a tuple of ``highway`` values given here is left out
         instead, with a ``FutureWarning``.
     district_barriers
-        If True, the streets crossing a structuring barrier (bridges, level crossings: the
-        ``sep_barr`` of ``assign_structuring_barriers``) are left out of the network the
-        districts partition, so that the streets of a district are not held together across a
-        river, a railway or a major road through them (the polygons are not cut along the
-        barriers: near one, a district's area may still reach across it). It needs the barriers: they are downloaded (or given) even
-        when ``"edges"`` is not requested. When the districts partition a wider area than the
-        study area (the drive network, with ``district_place`` or ``district_margin``), the barriers are downloaded over that area, so that they bound
-        the districts everywhere; the ``edges`` element keeps only their stretch within the
-        study area. Barriers given as ``barriers`` are used as they are, so they should cover
-        the district area. Off by default, as in the 2019 paper.
+        If True, the streets crossing a structuring barrier (bridges, level crossings) are left
+        out of the network the districts partition, so that the streets of a district are not
+        held together across a river, a railway or a major road through them (the polygons are
+        not cut along the barriers: near one, a district's area may still reach across it). It
+        needs the barriers: they are downloaded (or given) even when ``"edges"`` is not
+        requested. The districts partition a wider area than the study area (the study area and
+        ``district_margin``, or the drive network given): the barriers are downloaded over that
+        area, so that they bound the districts everywhere; the ``edges`` element keeps only
+        their stretch within the study area. Barriers given as ``barriers`` are used as they
+        are, so they should cover the district area. Off by default, as in the 2019 paper.
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
     include_primary_barriers, include_secondary_barriers, parks_min_area
         Passed to ``barriers_from_osm``. Secondary roads, when included, are structuring
-        barriers like the major roads: they count for ``sep_barr`` and, with
-        ``district_barriers``, bound the districts.
+        barriers like the major roads: with ``district_barriers``, they bound the districts.
     buildings_min_area
         Buildings smaller than this (m²) are not downloaded (``buildings_from_osm``).
     landmark_scoring
@@ -197,7 +188,6 @@ class CityImageConfig:
     lynch_bins: tuple[float, ...] = LYNCH_BINS
     straightness: bool = False
     centrality_margin: float = 0.0
-    district_network: str | None = None  # deprecated
     district_weight: str | None = "rad"
     min_district_size: int = 10
     district_place: Any = None
@@ -219,23 +209,22 @@ class CityImageConfig:
         bins = list(self.lynch_bins)
         if not bins or bins != sorted(set(bins)) or not 0 < bins[0] <= bins[-1] <= 1:
             raise ValueError("lynch_bins must be increasing thresholds in (0, 1]")
-        if self.district_network not in {None, "drive", "same"}:
-            raise ValueError("district_network must be 'drive' or 'same'")
         if not self.district_margin >= 0:
             raise ValueError("district_margin must be 0 or more")
         if not self.centrality_margin >= 0:
             raise ValueError("centrality_margin must be 0 or more")
         if not self.district_resolution > 0:
             raise ValueError("district_resolution must be positive")
-        for name in ("district_network", "district_excluded_highways"):
-            if getattr(self, name) is not None:
+        if self.district_excluded_highways is not None:
+            warn_deprecated_argument("CityImageConfig", "district_excluded_highways")
+        deprecated = {
+            "district_place": self.district_place is not None,
+            "district_download_method": self.district_download_method != "OSMplace",
+            "district_distance": self.district_distance is not None,
+        }
+        for name, given in deprecated.items():
+            if given:
                 warn_deprecated_argument("CityImageConfig", name)
-
-    @property
-    def _districts_on_drive(self) -> bool:
-        """Whether the districts partition the drive network (all but the deprecated
-        ``district_network="same"``)."""
-        return self.district_network != "same"
 
 
 @dataclass
@@ -249,7 +238,7 @@ class CityImage:
     could not be computed, is ``None``.
 
     ``district_streets`` is not an element: the streets the districts partition (the drive
-    network, the paths network or the one given), each with its partition (``district``, missing
+    network, downloaded or given), each with its partition (``district``, missing
     for a street left out: crossing a barrier, or of a partition too small to keep). The
     polygons are a drawing; partitions are best compared on these streets. It is neither written
     by :meth:`to_file` nor read back.
@@ -376,9 +365,10 @@ def image_of_the_city(
     buildings, barriers
         Buildings and barriers in cityImage schema, instead of downloading them.
     district_nodes, district_edges
-        The street network the districts partition, in cityImage schema (e.g. the drive network
-        of the city, from ``network_from_osm`` or a file), instead of downloading it as
-        ``district_place`` or ``district_margin`` say. It is cleaned with
+        The drive network the districts partition, in cityImage schema (from
+        ``network_from_osm`` or a file), instead of downloading it over the study area and
+        ``district_margin``. The districts always partition a drive network: without a place or
+        these layers, they are not computed. It is cleaned with
         ``config.clean_kwargs`` and the motorways (``DISTRICT_EXCLUDED_HIGHWAYS``) are left out,
         as for a downloaded one. Barriers for the districts are then downloaded over its convex
         hull, when not given. Giving the layers once lets several runs (other seeds,
@@ -454,9 +444,8 @@ def image_of_the_city(
     crs = edges.crs
     metadata["crs"] = crs.to_string() if crs is not None else None
 
-    # Nodes: betweenness on the primal graph. Paths: angular betweenness on the dual graph, which
-    # the districts also partition when they are drawn on the paths network. Each is computed
-    # only when an element asks for it: they are the slowest steps.
+    # Nodes: betweenness on the primal graph. Paths: angular betweenness on the dual graph. Each
+    # is computed only when an element asks for it: they are the slowest steps.
     # With centrality_margin, the centralities are computed on the wider network and taken
     # over by the study area's nodes and paths (see CityImageConfig.centrality_margin).
     centrality_nodes, centrality_edges = nodes, edges
@@ -476,18 +465,11 @@ def image_of_the_city(
             sc = calculate_centrality(graph, "straightness", weight="length")
             nodes["Sc"] = _node_values(nodes, centrality_nodes, sc, wider_centrality)
         nodes = _rank(nodes, "Bc", config.lynch_bins)
-    source = district_source(place, given_districts, config) if "districts" in requested else None
-    dual_graph = None
-    if "paths" in requested or source == "paths":
-        nodes_dual, edges_dual = dual_gdf(nodes, edges, crs)
-        dual_graph = dual_graph_from_gdf(nodes_dual, edges_dual)
     edges = edges.copy()
     if "paths" in requested:
-        centrality_dual = dual_graph
-        if wider_centrality:
-            wider_dual_nodes, wider_dual_edges = dual_gdf(centrality_nodes, centrality_edges, crs)
-            centrality_dual = dual_graph_from_gdf(wider_dual_nodes, wider_dual_edges)
-        ab = calculate_centrality(centrality_dual, "betweenness", weight="rad")
+        dual_nodes, dual_edges = dual_gdf(centrality_nodes, centrality_edges, crs)
+        dual_graph = dual_graph_from_gdf(dual_nodes, dual_edges)
+        ab = calculate_centrality(dual_graph, "betweenness", weight="rad")
         edges["Ab"] = _edge_values(edges, centrality_edges, ab, wider_centrality)
         edges = _rank(edges, "Ab", config.lynch_bins)
 
@@ -495,19 +477,22 @@ def image_of_the_city(
     # over its area.
     study_query = (place, download_method, distance) if place is not None else None
     network = None
-    if source is not None:
-        network = district_network(
-            source,
-            study_query,
-            crs,
-            config,
-            nodes=nodes,
-            edges=edges,
-            dual_graph=dual_graph,
-            district_nodes=district_nodes,
-            district_edges=district_edges,
-        )
-        metadata["district_network"] = network.source
+    if "districts" in requested:
+        if given_districts or place is not None or config.district_place is not None:
+            network = district_network(
+                study_query,
+                crs,
+                config,
+                district_nodes=district_nodes,
+                district_edges=district_edges,
+            )
+            metadata["district_network"] = network.source
+        else:
+            _warn(
+                "districts",
+                "they partition a drive network: give a place to download it from, or "
+                "district_nodes and district_edges",
+            )
 
     result_edges = None
     river_surfaces = None  # downloaded with the barriers; only cut from the districts' drawing
@@ -543,12 +528,11 @@ def image_of_the_city(
             barriers = barriers.to_crs(crs)
             if "edges" in requested:
                 result_edges = _barriers_within(barriers, edges)
-                edges = assign_structuring_barriers(edges, result_edges)
 
     districts = district_streets = None
     if network is not None:
         water = None if barriers is None else barriers[barriers["barrier_type"] == "water"]
-        nodes, districts, district_streets = partition_districts(
+        districts, district_streets = partition_districts(
             nodes,
             edges,
             network.edges,
@@ -706,7 +690,7 @@ def _landmarks(
             stacklevel=3,
         )
     cultural_from_osm = "historic" in buildings.columns
-    scored = score_cityimage_buildings(
+    scored = _score_cityimage_buildings(
         buildings,
         config=config.landmark_scoring,
         compute_global=True,

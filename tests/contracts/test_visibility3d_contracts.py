@@ -155,8 +155,6 @@ def _run(nodes, buildings, min_distance=0.0, **kwargs):
         nodes,
         buildings,
         buildings,
-        None,
-        "contract",
         min_observer_target_distance=min_distance,
         observer_height=EYE,
         min_target_height=MIN_TARGET,
@@ -257,12 +255,13 @@ def _sorted(lines):
 
 
 @pytest.mark.parametrize("workers, chunk", [(1, 3), (2, 3), (2, 500000)])
-def test_compute_3d_sight_lines_does_not_depend_on_chunks_or_workers(workers, chunk, tmp_path):
+def test_compute_3d_sight_lines_does_not_depend_on_chunks_or_workers(
+    workers, chunk, tmp_path, monkeypatch
+):
     nodes, buildings = _fixed_scene()
     reference = _sorted(_run(nodes, buildings, tmp_dir=tmp_path))
-    got = _sorted(
-        _run(nodes, buildings, tmp_dir=tmp_path, num_workers=workers, sight_lines_chunk_size=chunk)
-    )
+    monkeypatch.setattr(ci.visibility3d, "_SIGHT_LINES_CHUNK_SIZE", chunk)
+    got = _sorted(_run(nodes, buildings, tmp_dir=tmp_path, num_workers=workers))
     assert list(got.columns) == list(reference.columns)
     assert got[["buildingID", "nodeID"]].equals(reference[["buildingID", "nodeID"]])
     assert np.allclose(got["length"], reference["length"])

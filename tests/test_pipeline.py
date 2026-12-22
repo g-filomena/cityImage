@@ -54,14 +54,27 @@ def york_image():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         return ci.image_of_the_city(
-            nodes=nodes, edges=edges, buildings=buildings, barriers=barriers, config=CONFIG
+            nodes=nodes,
+            edges=edges,
+            buildings=buildings,
+            barriers=barriers,
+            district_nodes=nodes,
+            district_edges=edges,
+            config=CONFIG,
         )
+
+
+def _node_districts(img):
+    """The district each node lies in, read from the polygons (the nodes carry none)."""
+    return ci.regions._districts_to_nodes_from_polygons(img.nodes, img.districts, "district")[
+        "district"
+    ]
 
 
 def test_all_five_elements_are_computed(york_image):
     assert set(york_image.layers()) == {"paths", "nodes", "edges", "districts", "landmarks"}
-    assert {"Ab", "Ab_sc", "lynch_class", "sep_barr"} <= set(york_image.paths.columns)
-    assert {"Bc", "Bc_sc", "lynch_class", "district"} <= set(york_image.nodes.columns)
+    assert {"Ab", "Ab_sc", "lynch_class"} <= set(york_image.paths.columns)
+    assert {"Bc", "Bc_sc", "lynch_class"} <= set(york_image.nodes.columns)
     assert {"gScore", "gScore_sc", "lynch_class"} <= set(york_image.landmarks.columns)
     assert "district" in york_image.districts.columns
     for layer in (york_image.paths, york_image.nodes, york_image.landmarks):
@@ -70,12 +83,7 @@ def test_all_five_elements_are_computed(york_image):
 
 
 def test_every_district_polygon_has_nodes(york_image):
-    assert set(york_image.districts["district"]) == set(york_image.nodes["district"])
-
-
-def test_streets_crossing_the_river_are_marked(york_image):
-    assert york_image.paths["sep_barr"].any()
-    assert not york_image.paths["sep_barr"].all()
+    assert set(york_image.districts["district"]) == set(_node_districts(york_image))
 
 
 def test_paths_are_angular_betweenness_of_the_dual_graph(york_image):
@@ -114,7 +122,7 @@ def test_metadata_records_how_the_result_was_made(york_image):
     meta = york_image.metadata
     assert meta["cityImage_version"] == ci.__version__
     assert meta["network"] == "given"
-    assert meta["district_network"] == "paths network"
+    assert meta["district_network"] == "given"
     assert meta["crs"] == "EPSG:2019"
     assert york_image.config is CONFIG
 
@@ -135,6 +143,9 @@ def test_element_without_data_warns_and_is_none():
         img = ci.image_of_the_city(nodes=nodes, edges=edges, elements=["paths", "edges"])
     assert img.edges is None
     assert img.paths is not None and img.nodes is None
+    with pytest.warns(UserWarning, match="districts not computed: they partition a drive"):
+        img = ci.image_of_the_city(nodes=nodes, edges=edges, elements=["districts"])
+    assert img.districts is None and img.district_streets is None
 
 
 def test_to_file_writes_one_layer_per_element(york_image, tmp_path):
@@ -183,17 +194,6 @@ def test_districts_leave_out_the_excluded_highways():
     assert set(dual.nodes) <= set(kept["edgeID"]) and not set(dual.nodes) & left_out
 
 
-def test_district_network_reuses_the_dual_graph_when_no_street_is_left_out():
-    nodes, edges = _clean_york()
-    dual = object()
-    with pytest.warns(FutureWarning, match="district_excluded_highways"):
-        config = ci.CityImageConfig(district_excluded_highways=("motorway",))
-
-    kept, reused = _district_network(nodes, edges, edges.crs, config, dual_graph=dual)
-
-    assert reused is dual and kept is edges
-
-
 def test_place_downloads_the_drive_network_for_districts(monkeypatch):
     nodes, edges, buildings, barriers = _layers()
     calls = []
@@ -235,7 +235,7 @@ def test_place_downloads_the_drive_network_for_districts(monkeypatch):
 @pytest.mark.parametrize("district_barriers", [False, True])
 def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, district_barriers):
     nodes, edges, _, barriers = _layers()
-    study, district = (43.77, -79.50), (43.70, -79.40)
+    study = (43.77, -79.50)
     downloaded = []
 
     def fake_network(place, **kwargs):
@@ -250,13 +250,7 @@ def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, di
 
     monkeypatch.setattr(osm, "network_from_osm", fake_network)
     monkeypatch.setattr(osm, "_barriers_and_river_surfaces_from_osm", fake_barriers)
-    config = ci.CityImageConfig(
-        min_district_size=3,
-        district_place=district,
-        district_download_method="distance_from_point",
-        district_distance=8000,
-        district_barriers=district_barriers,
-    )
+    config = ci.CityImageConfig(min_district_size=3, district_barriers=district_barriers)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         img = ci.image_of_the_city(
@@ -268,8 +262,8 @@ def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, di
         )
 
     if district_barriers:
-        # the districts partition 8 km around the district place: the barriers bound them there
-        assert downloaded == [(district, "distance_from_point", 8000)]
+        # the districts partition the study area and its margin: the barriers bound them there
+        assert downloaded == [(study, "distance_from_point", 1500 + config.district_margin)]
     else:
         assert downloaded == [(study, "distance_from_point", 1500)]
     # either way, the edges are the barriers' stretch within the study area only
@@ -303,7 +297,9 @@ def test_district_area_is_the_study_area_and_a_margin():
 
 
 def test_district_place_is_the_area_the_districts_partition():
-    config = ci.CityImageConfig(district_place="Greater London", district_margin=500)
+    # deprecated (removed in 4.0): until then the area the districts partition
+    with pytest.warns(FutureWarning, match="district_place"):
+        config = ci.CityImageConfig(district_place="Greater London", district_margin=500)
 
     assert _district_area("City of London", "OSMplace", None, config) == (
         "Greater London",
@@ -335,8 +331,6 @@ def test_config_rejects_bad_values():
         ci.CityImageConfig(lynch_bins=(0.5, 0.25))
     with pytest.raises(ValueError, match="lynch_bins"):
         ci.CityImageConfig(lynch_bins=(0.0, 0.5))
-    with pytest.raises(ValueError, match="district_network"):
-        ci.CityImageConfig(district_network="walk")
     with pytest.raises(ValueError, match="district_margin"):
         ci.CityImageConfig(district_margin=-1)
     with pytest.raises(ValueError, match="district_resolution"):
@@ -416,6 +410,8 @@ def test_district_barriers_keep_each_district_on_one_bank():
                 nodes=nodes,
                 edges=edges,
                 barriers=barriers,
+                district_nodes=nodes,
+                district_edges=edges,
                 elements=("nodes", "districts"),
                 config=config,
             )
@@ -424,9 +420,7 @@ def test_district_barriers_keep_each_district_on_one_bank():
             lambda p: (x1 - x0) * (p.y - y0) - (y1 - y0) * (p.x - x0) > 0
         )
         # nodes of each district on the other bank from most of the district
-        return bank.groupby(image.nodes["district"]).agg(
-            lambda side: min(side.sum(), (~side).sum())
-        )
+        return bank.groupby(_node_districts(image)).agg(lambda side: min(side.sum(), (~side).sum()))
 
     plain = minority_per_district(CONFIG)
     bounded = minority_per_district(ci.CityImageConfig(min_district_size=3, district_barriers=True))
@@ -455,6 +449,8 @@ def test_district_barriers_are_only_the_structuring_ones():
                 nodes=nodes,
                 edges=edges,
                 barriers=barrier_layer,
+                district_nodes=nodes,
+                district_edges=edges,
                 elements=("nodes", "districts"),
                 config=config,
             )
@@ -462,5 +458,5 @@ def test_district_barriers_are_only_the_structuring_ones():
     river = districts(barriers)
     with_park = districts(pd.concat([barriers, park], ignore_index=True))
     # A park across the city neither cuts the district polygons nor keeps nodes out of them.
-    assert with_park.nodes["district"].tolist() == river.nodes["district"].tolist()
+    assert _node_districts(with_park).tolist() == _node_districts(river).tolist()
     assert with_park.districts.geometry.geom_equals(river.districts.geometry).all()

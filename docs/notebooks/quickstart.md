@@ -30,10 +30,10 @@ img = ci.image_of_the_city(
 
 | Element | Layer | Method | Columns |
 |---|---|---|---|
-| Paths | `img.paths` (streets) | angular betweenness on the dual graph | `Ab`, `Ab_sc`, `lynch_class`, `sep_barr` |
-| Nodes | `img.nodes` (junctions) | betweenness weighted by length | `Bc`, `Bc_sc`, `lynch_class`, `district` |
+| Paths | `img.paths` (streets) | angular betweenness on the dual graph | `Ab`, `Ab_sc`, `lynch_class` |
+| Nodes | `img.nodes` (junctions) | betweenness weighted by length | `Bc`, `Bc_sc`, `lynch_class` |
 | Edges | `img.edges` (barriers) | rivers, railways, major roads, parks | `barrier_type`, `barrierID` |
-| Districts | `img.districts` (polygons) | modularity on the dual drive network of the study area and 1 km around it (or of `district_place`), without motorways, weighted by angle; the blocks of each partition | `district` |
+| Districts | `img.districts` (polygons) | modularity on the dual drive network of the study area and 1 km around it (or of the drive network given), without motorways, weighted by angle; drawn from the streets' centroids over the study area, which they tile | `district` |
 | Landmarks | `img.landmarks` (buildings) | global landmark score | `gScore`, `gScore_sc`, `lynch_class`, its components |
 
 A city of 2 km around its centre takes 10–30 minutes, most of it spent waiting for

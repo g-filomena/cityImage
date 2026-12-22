@@ -75,7 +75,13 @@ def _image(layout="id_index", buildings_order=None):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         return ci.image_of_the_city(
-            nodes=nodes, edges=edges, buildings=buildings, barriers=_barriers(), config=CONFIG
+            nodes=nodes,
+            edges=edges,
+            buildings=buildings,
+            barriers=_barriers(),
+            district_nodes=nodes,
+            district_edges=edges,
+            config=CONFIG,
         )
 
 
@@ -91,7 +97,13 @@ def test_inputs_are_left_as_they_were():
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         ci.image_of_the_city(
-            nodes=nodes, edges=edges, buildings=buildings, barriers=barriers, config=CONFIG
+            nodes=nodes,
+            edges=edges,
+            buildings=buildings,
+            barriers=barriers,
+            district_nodes=nodes,
+            district_edges=edges,
+            config=CONFIG,
         )
     inv.assert_unchanged([nodes, edges, buildings, barriers], copies)
 
@@ -115,18 +127,14 @@ def test_paths_and_nodes(image):
     assert (image.paths["Ab"] >= 0).all() and (image.nodes["Bc"] >= 0).all()
 
 
-def test_every_node_has_the_district_it_lies_in(image):
+def test_every_node_lies_in_a_district_and_carries_none(image):
+    """The districts are polygons: the nodes are not assigned (PedSimCity's), and each lies in
+    one of them, since they tile the study area."""
     nodes, districts = image.nodes, image.districts
-    assert nodes["district"].notna().all()
-    assert (nodes["district"] == nodes["district"].round()).all()
-    assert "gateway" not in nodes.columns
-    touching = gpd.sjoin(
-        nodes[["nodeID", "district", "geometry"]],
-        districts[["district", "geometry"]].rename(columns={"district": "polygon"}),
-        predicate="intersects",
-    )
-    own = touching.groupby("nodeID").apply(lambda rows: (rows["district"] == rows["polygon"]).any())
-    assert own.all() and len(own) == len(nodes)
+    assert "district" not in nodes.columns and "gateway" not in nodes.columns
+    assert "sep_barr" not in image.paths.columns
+    touching = gpd.sjoin(nodes[["nodeID", "geometry"]], districts, predicate="intersects")
+    assert set(touching["nodeID"]) == set(nodes["nodeID"])
 
 
 def test_district_polygons(image):
@@ -181,6 +189,8 @@ def test_the_districts_leave_out_the_water(image):
             nodes=nodes,
             edges=edges,
             barriers=barriers,
+            district_nodes=nodes,
+            district_edges=edges,
             elements=("nodes", "districts"),
             config=CONFIG,
         )
@@ -241,10 +251,17 @@ def test_the_districts_leave_out_a_rivers_surface(monkeypatch):
     on_land = ~img.nodes.geometry.intersects(river)
     assert on_land.any()
     by_point = {
-        (p.x, p.y): d for p, d in zip(plain.nodes.geometry, plain.nodes["district"], strict=True)
+        (p.x, p.y): d for p, d in zip(plain.nodes.geometry, _node_districts(plain), strict=True)
     }
     kept = [by_point[(p.x, p.y)] for p in img.nodes.geometry[on_land]]
-    assert _same_grouping(kept, list(img.nodes["district"][on_land]))
+    assert _same_grouping(kept, list(_node_districts(img)[on_land]))
+
+
+def _node_districts(img):
+    """The district each node lies in, read from the polygons (the nodes carry none)."""
+    return ci.regions._districts_to_nodes_from_polygons(img.nodes, img.districts, "district")[
+        "district"
+    ]
 
 
 def _same_grouping(a, b):
@@ -279,7 +296,7 @@ def test_every_building_comes_back(image):
 def _districts_by_points(img):
     """The districts as sets of node points, whatever their numbers."""
     groups: dict = {}
-    for p, d in zip(img.nodes.geometry, img.nodes["district"], strict=True):
+    for p, d in zip(img.nodes.geometry, _node_districts(img), strict=True):
         groups.setdefault(d, set()).add((p.x, p.y))
     return {frozenset(g) for g in groups.values()}
 
@@ -310,9 +327,9 @@ def test_the_result_does_not_depend_on_the_layout(image, layout):
         assert mine == theirs, f"{name} differ with {layout}"
 
 
-def test_a_given_district_network_is_partitioned_as_one_found_by_the_pipeline(image):
-    """The paths network given as the district network (in another layout) gives the districts
-    the pipeline draws on the paths network itself, and is left as it was."""
+def test_a_given_district_network_does_not_depend_on_its_layout(image):
+    """The district network given in another layout (shuffled rows, another index) gives the
+    same districts, and is left as it was."""
     nodes, edges = cat.network_in("city", "id_index")
     district_nodes, district_edges = cat.network_in("city", "shuffled")
     copies = inv.snapshot(district_nodes, district_edges)

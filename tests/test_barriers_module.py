@@ -73,7 +73,7 @@ def test_park_barrier_stays_on_the_park_edge():
         crs=CRS,
     )
 
-    edges = ci.along_within_parks(edges, barriers)
+    edges = ci.barriers._along_within_parks(edges, barriers)
 
     assert edges["w_parks"].tolist() == [[], [0]]
 
@@ -150,13 +150,13 @@ def test_existing_barrier_assignment_semantics_still_work():
         crs=CRS,
     )
 
-    assigned = ci.assign_structuring_barriers(edges, barriers)
+    assigned = ci.barriers._assign_structuring_barriers(edges, barriers)
 
     assert assigned["sep_barr"].tolist() == [True]
 
 
 def test_along_water_indexes_edges_by_edgeid_with_non_contiguous_ids():
-    # Regression: barriers_along looks edges up by edgeID via .loc, so on the real York network -
+    # Regression: _barriers_along_one looks edges up by edgeID via .loc, so on the real York network -
     # whose cleaned edgeIDs are non-contiguous while the index is a plain RangeIndex - it must not
     # raise KeyError.
     _, edges_gdf = york_network()
@@ -170,7 +170,7 @@ def test_along_water_indexes_edges_by_edgeid_with_non_contiguous_ids():
         crs=edges_gdf.crs,
     )
 
-    out = ci.along_water(edges_gdf.copy(), barriers)
+    out = ci.barriers._along_water(edges_gdf.copy(), barriers)
 
     assert "a_rivers" in out.columns
     assert len(out) == len(edges_gdf)

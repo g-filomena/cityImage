@@ -54,7 +54,7 @@ def landmark_weight_sensitivity(
     buildings
         Buildings with the indexes of the score (``area``, ``2dvis``, ``neigh``, ``road``,
         ``cult``, ``prag``, and ``height``, ``3dvis``, ``fac`` where there are heights), such as
-        ``CityImage.landmarks`` or the output of ``score_cityimage_buildings``.
+        ``CityImage.landmarks``, or buildings scored with ``score_buildings_global``.
     index_weights, component_weights
         The weights to start from; by default those of the paper (``DEFAULT_GLOBAL_*``).
     method

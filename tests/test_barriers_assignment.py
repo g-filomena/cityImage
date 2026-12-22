@@ -1,7 +1,7 @@
 """Offline tests for barrier assignment and OSM-feature builder options.
 
 Complements ``test_barriers_module.py`` by covering the park-assignment path,
-``barriers_along`` directly, and the less-common builder branches.
+``_barriers_along_one`` directly, and the less-common builder branches.
 """
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ def test_along_within_parks_flags_edges_inside_a_park():
         crs=CRS,
     )
 
-    out = ci.along_within_parks(edges.copy(), barriers)
+    out = ci.barriers._along_within_parks(edges.copy(), barriers)
 
     by_id = out.set_index("edgeID")["w_parks"]
     assert len(by_id[1]) > 0  # inside the park -> at least one park barrier
@@ -76,7 +76,7 @@ def test_along_within_parks_without_park_barriers_yields_empty_lists():
     )
     edges = gpd.GeoDataFrame({"edgeID": [1]}, geometry=[LineString([(0, 0), (5, 5)])], crs=CRS)
 
-    out = ci.along_within_parks(edges.copy(), barriers)
+    out = ci.barriers._along_within_parks(edges.copy(), barriers)
     assert out["w_parks"].tolist() == [[]]
 
 
@@ -93,7 +93,7 @@ def test_barriers_along_returns_unblocked_nearby_barrier():
     ).set_index("edgeID", drop=False)
     sindex = edges.sindex
 
-    assert ci.barriers_along(10, edges, barriers, sindex, offset=200) == [7]
+    assert ci.barriers._barriers_along_one(10, edges, barriers, sindex, offset=200) == [7]
 
 
 def test_barriers_along_empty_barriers_returns_empty():
@@ -101,7 +101,7 @@ def test_barriers_along_empty_barriers_returns_empty():
         {"edgeID": [10]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS
     ).set_index("edgeID", drop=False)
     empty = gpd.GeoDataFrame({"barrierID": [], "barrier_type": []}, geometry=[], crs=CRS)
-    assert ci.barriers_along(10, edges, empty, edges.sindex, offset=100) == []
+    assert ci.barriers._barriers_along_one(10, edges, empty, edges.sindex, offset=100) == []
 
 
 def test_road_barriers_include_secondary_and_drop_tunnels():
@@ -159,8 +159,10 @@ def _street_grid():
 
 def test_barriers_along_edges_is_barriers_along_for_every_edge():
     edges, barriers = _street_grid()
-    whole = ci.barriers_along_edges(edges, barriers, offset=120)
-    one_by_one = [ci.barriers_along(i, edges, barriers, offset=120) for i in edges.index]
+    whole = ci.barriers._barriers_along_edges(edges, barriers, offset=120)
+    one_by_one = [
+        ci.barriers._barriers_along_one(i, edges, barriers, offset=120) for i in edges.index
+    ]
     assert whole.tolist() == one_by_one
     assert whole.index.tolist() == edges.index.tolist()
     # street 1 sees the river only across street 2; street 4 crosses it, so it is not along
@@ -169,7 +171,7 @@ def test_barriers_along_edges_is_barriers_along_for_every_edge():
 
 def test_along_water_marks_bridges_and_streets_along_the_river():
     edges, barriers = _street_grid()
-    out = ci.along_water(edges, barriers)
+    out = ci.barriers._along_water(edges, barriers)
     assert out["bridge"].tolist() == [False, False, False, True]
     assert out["a_rivers"].tolist() == [[], [5], [5], []]
 
@@ -183,8 +185,8 @@ def test_a_barrier_only_touching_a_street_neither_crosses_it_nor_runs_along_it()
         geometry=[LineString([(0, 100), (100, 100)])],  # starts at the street's end
         crs=CRS,
     )
-    assert ci.assign_structuring_barriers(edges, barriers)["sep_barr"].tolist() == [False]
-    assert ci.barriers_along_edges(edges, barriers, offset=50).tolist() == [[]]
+    assert ci.barriers._assign_structuring_barriers(edges, barriers)["sep_barr"].tolist() == [False]
+    assert ci.barriers._barriers_along_edges(edges, barriers, offset=50).tolist() == [[]]
 
 
 def test_barrier_ids_are_python_ints_and_the_offset_reaches_round_the_ends():
@@ -202,6 +204,6 @@ def test_barrier_ids_are_python_ints_and_the_offset_reaches_round_the_ends():
         geometry=[LineString([(cx - tx, cy - ty), (cx + tx, cy + ty)])],
         crs=CRS,
     )
-    along = ci.barriers_along_edges(edges, barriers, offset=25).iloc[0]
+    along = ci.barriers._barriers_along_edges(edges, barriers, offset=25).iloc[0]
     assert along == [4]
     assert type(along[0]) is int  # written as "[4]" when the lists are exported as text

@@ -31,7 +31,7 @@ from typing import Any
 import geopandas as gpd
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.geometry import LineString, MultiPolygon, Polygon
 
 INK = "#111111"
 CLASSES = (1, 2, 3, 4)
@@ -191,7 +191,7 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
     edges = layers.get("edges")
 
     if districts is not None:
-        drawn = _sketched_districts(districts, nodes)
+        drawn = _sketched_districts(districts)
         drawn["fill"] = _alternating_fills(drawn.geometry, len(district_fills))
         group = layer("Context", "Districts")
         add(
@@ -283,7 +283,7 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
                 circles,
                 layer("Nodes", f"class {lynch_class}", show=lynch_class <= 2),
                 lambda f, style=style: style,
-                tooltip=["nodeID", "Bc", "Bc_sc", "lynch_class", "district"],
+                tooltip=["nodeID", "Bc", "Bc_sc", "lynch_class"],
             )
 
     if landmarks is not None and "lynch_class" in landmarks.columns:
@@ -398,49 +398,22 @@ def _edge_band(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame | None:
     return gpd.GeoDataFrame(geometry=[band], crs=edges.crs)
 
 
-def _sketched_districts(
-    districts: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame | None
-) -> gpd.GeoDataFrame:
-    """The district polygons as freehand areas: without overlaps, apart from each other, with
-    rounded corners and a wavering outline.
+def _sketched_districts(districts: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """The district polygons as freehand areas: apart from each other, with rounded corners and
+    a wavering outline.
 
-    Where two polygons overlap, the overlap goes to the district of the nearest node (by the
-    Voronoi cells of the nodes); each polygon is then shrunk by ``_DISTRICT_GAP``, its corners
+    An overlap between two polygons (they tile the study area, so only a given layer may have
+    one) is left out of both; each polygon is then shrunk by ``_DISTRICT_GAP``, its corners
     rounded by ``_DISTRICT_ROUNDING``, and its outline made to waver a little.
     """
     drawn = districts[["district", "geometry"]].reset_index(drop=True).copy()
-    territory = _node_territories(drawn, nodes)
     geometries = list(drawn.geometry)
     shapes = []
-    for i, (district, polygon) in enumerate(zip(drawn["district"], geometries, strict=True)):
+    for i, polygon in enumerate(geometries):
         others = shapely.union_all([g for j, g in enumerate(geometries) if j != i])
-        overlap = polygon.intersection(others)
-        if not overlap.is_empty:
-            own = territory.get(district)
-            kept = polygon.difference(others)
-            polygon = kept.union(overlap.intersection(own)) if own is not None else kept
-        shapes.append(_freehand(polygon, seed=i))
+        shapes.append(_freehand(polygon.difference(others), seed=i))
     drawn["geometry"] = shapes
     return drawn[~drawn.geometry.is_empty]
-
-
-def _node_territories(
-    districts: gpd.GeoDataFrame, nodes: gpd.GeoDataFrame | None
-) -> dict[Any, Any]:
-    """The area closer to the nodes of each district than to any other node: the union of the
-    Voronoi cells of its nodes."""
-    if nodes is None or "district" not in nodes.columns:
-        return {}
-    points = nodes[nodes["district"].isin(districts["district"])][["district", "geometry"]]
-    if len(points) < 2:
-        return {}
-    extent = box(*districts.total_bounds).buffer(1000.0)
-    cells = shapely.voronoi_polygons(
-        shapely.multipoints(points.geometry.to_numpy()), extend_to=extent
-    )
-    cells = gpd.GeoDataFrame(geometry=list(cells.geoms), crs=districts.crs)
-    joined = gpd.sjoin(cells, points, predicate="contains")
-    return joined.dissolve("district").geometry.to_dict()
 
 
 def _freehand(polygon: Any, seed: int) -> Any:

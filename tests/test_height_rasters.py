@@ -63,20 +63,20 @@ def _nodes():
 
 def test_buildings_height_from_dem_dtm(rasters):
     dtm, dsm = rasters
-    out = ci.buildings_height_from_dem_dtm(_buildings(), dsm, dtm).sort_values("buildingID")
+    out = ci.height._buildings_height_from_dem_dtm(_buildings(), dsm, dtm).sort_values("buildingID")
     assert out["base"].tolist() == pytest.approx([10.0, 10.0])
     assert out["height"].tolist() == pytest.approx([15.0, 15.0])  # 25 surface - 10 terrain
 
 
 def test_assign_height_from_dtm_samples_terrain(rasters):
     dtm, _ = rasters
-    out = ci.assign_height_from_dtm(_nodes(), dtm)
+    out = ci.height._assign_height_from_dtm(_nodes(), dtm)
     assert out["z"].tolist() == pytest.approx([10.0, 10.0])
 
 
 def test_buildings_base_from_dtm(rasters):
     dtm, _ = rasters
-    out = ci.buildings_base_from_dtm(_buildings(), dtm).sort_values("buildingID")
+    out = ci.height._buildings_base_from_dtm(_buildings(), dtm).sort_values("buildingID")
     assert out["base"].tolist() == pytest.approx([10.0, 10.0])
 
 
@@ -109,31 +109,31 @@ def test_invalid_raster_cells_are_left_out_of_bases_and_heights(tmp_path):
     dtm = _write_with_invalid_cells(tmp_path / "dtm.tif", 10.0)
     dsm = _write_with_invalid_cells(tmp_path / "dsm.tif", 25.0)
 
-    out = ci.buildings_height_from_dem_dtm(_buildings(), dsm, dtm).sort_values("buildingID")
+    out = ci.height._buildings_height_from_dem_dtm(_buildings(), dsm, dtm).sort_values("buildingID")
     assert out["base"].tolist() == pytest.approx([10.0, 10.0])
     assert out["height"].tolist() == pytest.approx([15.0, 15.0])
 
-    base = ci.buildings_base_from_dtm(_buildings(), dtm).sort_values("buildingID")
+    base = ci.height._buildings_base_from_dtm(_buildings(), dtm).sort_values("buildingID")
     assert base["base"].tolist() == pytest.approx([10.0, 10.0])
 
 
 def test_building_over_invalid_cells_only_has_no_base(tmp_path):
     dtm = _write_raster(tmp_path / "dtm.tif", -9999.0)
-    base = ci.buildings_base_from_dtm(_buildings(), dtm)
+    base = ci.height._buildings_base_from_dtm(_buildings(), dtm)
     assert base["base"].isna().all()
 
 
 def test_assign_height_from_dtm_rejects_non_point_geometries(rasters):
     dtm, _ = rasters
     with pytest.raises(ValueError, match="must be Points"):
-        ci.assign_height_from_dtm(_buildings(), dtm)
+        ci.height._assign_height_from_dtm(_buildings(), dtm)
 
 
 def test_buildings_height_requires_matching_raster_crs(rasters, tmp_path):
     dtm, _ = rasters
     dsm_4326 = _write_raster(tmp_path / "dsm_4326.tif", 25.0, crs="EPSG:4326")
     with pytest.raises(ValueError, match="different CRS"):
-        ci.buildings_height_from_dem_dtm(_buildings(), dsm_4326, dtm)
+        ci.height._buildings_height_from_dem_dtm(_buildings(), dsm_4326, dtm)
 
 
 def test_buildings_height_requires_intersection_and_crs(rasters):
@@ -144,20 +144,20 @@ def test_buildings_height_requires_intersection_and_crs(rasters):
         crs=CRS,
     )
     with pytest.raises(ValueError, match="intersect"):
-        ci.buildings_height_from_dem_dtm(far, dsm, dtm)
+        ci.height._buildings_height_from_dem_dtm(far, dsm, dtm)
 
     no_crs = _buildings(crs=None)
     with pytest.raises(ValueError, match="no CRS"):
-        ci.buildings_height_from_dem_dtm(no_crs, dsm, dtm)
+        ci.height._buildings_height_from_dem_dtm(no_crs, dsm, dtm)
 
 
 def test_assign_height_from_dtm_requires_raster_crs(tmp_path):
     dtm_no_crs = _write_raster(tmp_path / "nocrs.tif", 10.0, crs=None)
     with pytest.raises(ValueError, match="no CRS"):
-        ci.assign_height_from_dtm(_nodes(), dtm_no_crs)
+        ci.height._assign_height_from_dtm(_nodes(), dtm_no_crs)
 
 
 def test_buildings_base_from_dtm_requires_buildings_crs(rasters):
     dtm, _ = rasters
     with pytest.raises(ValueError, match="no CRS"):
-        ci.buildings_base_from_dtm(_buildings(crs=None), dtm)
+        ci.height._buildings_base_from_dtm(_buildings(crs=None), dtm)

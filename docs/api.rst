@@ -141,27 +141,20 @@ the Lynchian ``edge`` semantics used by cityImage.
    :toctree: api/
 
    barriers_from_osm_features
-   along_water
-   along_within_parks
-   barriers_along
-   barriers_along_edges
    structuring_barriers
-   assign_structuring_barriers
 
 Regions and districts
 ---------------------
 
+The districts are polygons over the study area (``district_polygons``);
+assigning nodes and streets to districts or barriers is PedSimCity's.
+
 .. autosummary::
    :toctree: api/
 
-   identify_regions
+   identify_regions_dual
    identify_regions_primal
-   regions_from_dual_partition
-   regions_from_primal_partition
    district_polygons
-   districts_to_nodes_from_edges
-   districts_to_edges_from_nodes
-   districts_to_nodes_from_polygons
 
 Land use
 --------
@@ -198,10 +191,8 @@ score composition.
    visibility_score
    cultural_score
    pragmatic_score
-   score_building_components
    score_buildings_global
    score_buildings_local
-   score_cityimage_buildings
 
 Building height and terrain elevation
 -------------------------------------
@@ -217,10 +208,7 @@ heights, ``assign_elevations_from_rasters`` does all of this in one call.
    :toctree: api/
 
    assign_elevations_from_rasters
-   buildings_base_from_dtm
-   buildings_height_from_dem_dtm
    assign_building_heights_from_other_gdf
-   assign_height_from_dtm
 
 Visibility
 ----------

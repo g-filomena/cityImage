@@ -147,7 +147,7 @@ img = ci.image_of_the_city(
 )
 
 img.paths       # streets, with angular betweenness (Ab) and lynch_class
-img.nodes       # street nodes, with betweenness (Bc), lynch_class, district
+img.nodes       # street nodes, with betweenness (Bc) and lynch_class
 img.edges       # barriers: rivers, railways, major roads, parks
 img.districts   # district polygons
 img.landmarks   # buildings, with their global landmark score (gScore) and lynch_class
@@ -184,7 +184,8 @@ OSM `height` tags cover only some buildings, so `buildings_from_osm` leaves them
 out unless `keep_osm_heights=True`. `buildings_from_file` reads heights from
 `height_field` and drops buildings lower than `min_height`; a building without a
 height (missing, unreadable or not above zero) is kept with a NaN height. Heights
-are yours to supply: in the scores a building without one has no visual score
+are yours to supply, from a layer or from a terrain and a surface model
+(`assign_elevations_from_rasters`): in the scores a building without one has no visual score
 (it adds nothing to the landmark score), and it is neither a target nor an
 obstruction in the 3D sight lines.
 

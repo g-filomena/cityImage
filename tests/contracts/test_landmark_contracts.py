@@ -373,7 +373,7 @@ CULTURE = {
 
 
 def _components(buildings, culture):
-    return ci.score_building_components(
+    return ci.scoring._score_building_components(
         buildings,
         edges_gdf=_streets(),
         sight_lines=_sight_lines(_buildings()),
@@ -388,7 +388,7 @@ SCORERS = {
     "score_buildings_local": lambda b, c: ci.score_buildings_local(
         _components(b, c), rescaling_radius=120
     ),
-    "score_cityimage_buildings": lambda b, c: ci.score_cityimage_buildings(
+    "score_cityimage_buildings": lambda b, c: ci.scoring._score_cityimage_buildings(
         b,
         compute_local=True,
         edges_gdf=_streets(),

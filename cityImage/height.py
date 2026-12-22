@@ -9,13 +9,14 @@ The rasters, as in common GIS usage:
   nodes their ``z`` and the buildings their ``base``.
 - the DSM (Digital Surface Model) is the surface with roofs and trees on it. A building's
   height is the DSM over its footprint minus its ``base``.
-- DEM (Digital Elevation Model) is, strictly, the name for both. The ``dem_path`` of
-  :func:`buildings_height_from_dem_dtm` is the DSM; the name is kept for compatibility.
+- DEM (Digital Elevation Model) is, strictly, the name for both; a DSM is often distributed
+  as "DEM".
 
-With a DTM alone there are ``z`` and ``base`` but no heights; with a DSM too, heights as well.
-A detailed building layer can give heights (and ``base``, if it has one) without rasters.
-For a city without building heights, :func:`assign_elevations_from_rasters` does all the
-raster steps in one call.
+:func:`assign_elevations_from_rasters` does all the raster steps in one call: with a DTM alone
+there are ``z`` and ``base`` but no heights; with a DSM too, heights as well. A DTM that leaves
+out the buildings (no value under them) still gives each building a ``base``, from the ground
+around it. :func:`assign_building_heights_from_other_gdf` takes heights (and ``base``, if it
+has one) from a detailed building layer instead.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import pandas as pd
 import shapely
 from shapely.geometry import box
 
+from ._deprecation import module_getattr
 from .geometry import multipolygons_to_polygons
 
 
@@ -53,6 +55,40 @@ def _valid_band(src, min_valid_elev):
     data = src.read(1, masked=True)
     data = data.astype(np.result_type(data.dtype, np.float32))
     return np.ma.masked_less(data, min_valid_elev).filled(np.nan)
+
+
+def _terrain_under(footprints, dtm_data, transform, base_stat, all_touched):
+    """The ``base_stat`` of the terrain under each footprint (a NumPy array, NaN where none).
+
+    A footprint with no valid terrain cell under it, as where a DTM leaves out the buildings
+    (AHN's does), takes the terrain of a ring around it, as wide as five metres or two cells,
+    whichever is wider: the ground at the building's foot.
+    """
+    _, zonal_stats = _require_raster_deps()
+
+    def stat(geometries, touched):
+        records = zonal_stats(
+            geometries,
+            dtm_data,
+            affine=transform,
+            stats=[base_stat],
+            all_touched=touched,
+            geojson_out=False,
+            nodata=np.nan,
+        )
+        values = pd.to_numeric(
+            pd.Series([record[base_stat] for record in records]), errors="coerce"
+        )
+        return np.array(values, dtype=float)  # a writable copy
+
+    base = stat(footprints, all_touched)
+    missing = np.isnan(base)
+    if missing.any():
+        width = max(5.0, 2 * max(abs(transform.a), abs(transform.e)))
+        around = footprints[missing]
+        rings = around.buffer(width).difference(around)
+        base[missing] = stat(rings, True)
+    return base
 
 
 def assign_building_heights_from_other_gdf(
@@ -203,7 +239,7 @@ def _best_match_per_source(matches):
     return matches.iloc[best_positions]
 
 
-def buildings_height_from_dem_dtm(
+def _buildings_height_from_dem_dtm(
     buildings_gdf,
     dem_path,
     dtm_path,
@@ -219,8 +255,10 @@ def buildings_height_from_dem_dtm(
     the footprint and ``height`` the ``top_stat`` of the surface minus that base: a height
     above the ground, not an elevation.
 
-    A cell with nodata or a value below ``min_valid_elev`` is left out, and a footprint without
-    valid cells (or too small to hold a cell centre, unless ``all_touched``) gets NaN. The rows
+    A cell with nodata or a value below ``min_valid_elev`` is left out. A footprint without
+    valid terrain under it takes the terrain of a ring around it (5 m, or two cells, wide); one
+    without valid surface cells (or too small to hold a cell centre, unless ``all_touched``)
+    gets a NaN height. The rows
     returned are the caller's, geometry and CRS included, indexed by ``buildingID`` when there
     is one.
 
@@ -275,21 +313,8 @@ def buildings_height_from_dem_dtm(
     dem_col = f"dem_{top_stat}"
     dem_df.columns = [dem_col]
 
-    dtm_stats = zonal_stats(
-        footprints,
-        dtm_data,
-        affine=dtm_transform,
-        stats=[base_stat],
-        all_touched=all_touched,
-        geojson_out=False,
-        nodata=np.nan,
-    )
-    dtm_df = pd.DataFrame(dtm_stats)
-    dtm_col = f"dtm_{base_stat}"
-    dtm_df.columns = [dtm_col]
-
     buildings_with_data = buildings_gdf[reached].copy()
-    base = pd.to_numeric(dtm_df[dtm_col], errors="coerce").to_numpy(dtype=float)
+    base = _terrain_under(footprints, dtm_data, dtm_transform, base_stat, all_touched)
     top = pd.to_numeric(dem_df[dem_col], errors="coerce").to_numpy(dtype=float)
     buildings_with_data["base"] = base
     buildings_with_data["height"] = top - base
@@ -301,7 +326,7 @@ def buildings_height_from_dem_dtm(
     return buildings_with_data
 
 
-def assign_height_from_dtm(
+def _assign_height_from_dtm(
     nodes_gdf: gpd.GeoDataFrame,
     dtm_path: str,
     z_col: str = "z",
@@ -353,7 +378,7 @@ def assign_height_from_dtm(
     return nodes_gdf_with_data
 
 
-def buildings_base_from_dtm(
+def _buildings_base_from_dtm(
     buildings_gdf,
     dtm_path,
     base_stat="mean",
@@ -362,8 +387,9 @@ def buildings_base_from_dtm(
 ):
     """Assign per-building ground elevation (``base``) from a bare-earth DTM.
 
-    The DTM-only counterpart of :func:`buildings_height_from_dem_dtm`: it gives every
-    footprint the ``base_stat`` of the terrain under it, without touching ``height``.
+    The DTM-only counterpart of :func:`_buildings_height_from_dem_dtm`: it gives every
+    footprint the ``base_stat`` of the terrain under it (or, where the DTM has no value under
+    it, of a ring around it), without touching ``height``.
     Use it when a city has building heights from another source (detailed layer, OSM
     tags) but the terrain relief should still feed the 3D sight lines.
 
@@ -371,7 +397,7 @@ def buildings_base_from_dtm(
 
     Requires the optional ``height`` extra: ``rasterio`` and ``rasterstats``.
     """
-    rasterio, zonal_stats = _require_raster_deps()
+    rasterio, _ = _require_raster_deps()
 
     buildings_gdf = buildings_gdf.copy()
     original_crs = buildings_gdf.crs
@@ -391,17 +417,10 @@ def buildings_base_from_dtm(
         dtm_data = _valid_band(dtm_src, min_valid_elev)
         dtm_transform = dtm_src.transform
 
-    stats = zonal_stats(
-        inside.geometry.buffer(0),
-        dtm_data,
-        affine=dtm_transform,
-        stats=[base_stat],
-        all_touched=all_touched,
-        geojson_out=False,
-        nodata=np.nan,
-    )
     base_values = pd.Series(
-        [record[base_stat] for record in stats], index=inside.index, dtype=float
+        _terrain_under(inside.geometry.buffer(0), dtm_data, dtm_transform, base_stat, all_touched),
+        index=inside.index,
+        dtype=float,
     )
 
     buildings_gdf["base"] = base_values.reindex(buildings_gdf.index)
@@ -444,14 +463,14 @@ def assign_elevations_from_rasters(
     """
     nodes_out = nodes_gdf
     if nodes_gdf is not None:
-        nodes_out = assign_height_from_dtm(
+        nodes_out = _assign_height_from_dtm(
             nodes_gdf, dtm_path, z_col=z_col, min_valid_elev=min_valid_elev
         )
 
     buildings_out = buildings_gdf
     if buildings_gdf is not None:
         if surface_path is not None:
-            scored = buildings_height_from_dem_dtm(
+            scored = _buildings_height_from_dem_dtm(
                 buildings_gdf,
                 surface_path,
                 dtm_path,
@@ -460,7 +479,7 @@ def assign_elevations_from_rasters(
                 all_touched=all_touched,
                 min_valid_elev=min_valid_elev,
             )
-            # Merge back onto the full frame: buildings_height_from_dem_dtm drops
+            # Merge back onto the full frame: _buildings_height_from_dem_dtm drops
             # footprints outside the raster extent and re-keys its output by
             # buildingID, so the merge must go through buildingID, not the index.
             if "buildingID" in buildings_gdf.columns and "buildingID" in scored.columns:
@@ -472,7 +491,7 @@ def assign_elevations_from_rasters(
                 # No stable key to merge back on: return the (filtered) scored frame.
                 buildings_out = scored
         else:
-            buildings_out = buildings_base_from_dtm(
+            buildings_out = _buildings_base_from_dtm(
                 buildings_gdf,
                 dtm_path,
                 base_stat=base_stat,
@@ -481,3 +500,6 @@ def assign_elevations_from_rasters(
             )
 
     return nodes_out, buildings_out
+
+
+__getattr__ = module_getattr(__name__)

@@ -55,18 +55,22 @@ Square share one, as do the Financial District, the Shopping District and the Wa
 the Common and Chinatown.
 
 ```python
-config = ci.CityImageConfig(
-    district_place=(42.3603, -71.0580),  # Boston City Hall
-    district_download_method="distance_from_point",
-    district_distance=8000,
-    district_resolution=3,
+# the drive network within 8 km of City Hall, which the districts partition
+drive_nodes, drive_edges = ci.network_from_osm(
+    (42.3603, -71.0580),
+    download_method="distance_from_point",
+    distance=8000,
+    network_type="drive",
+    crs="EPSG:32619",
 )
 img = ci.image_of_the_city(
     (42.357, -71.064),
     download_method="distance_from_point",
     distance=1500,
     crs="EPSG:32619",
-    config=config,
+    district_nodes=drive_nodes,
+    district_edges=drive_edges,
+    config=ci.CityImageConfig(district_resolution=3),
 )
 img.explore()
 ```

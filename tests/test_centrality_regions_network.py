@@ -109,7 +109,7 @@ def test_district_to_nodes_from_polygons_assigns_nearest_polygon():
         crs=CRS,
     )
 
-    out = ci.districts_to_nodes_from_polygons(nodes, partitions, "p_topo")
+    out = ci.regions._districts_to_nodes_from_polygons(nodes, partitions, "p_topo")
 
     by_id = out.set_index("nodeID")["p_topo"]
     assert by_id[1] == 100 and by_id[3] == 100  # inside / nearest to district 100

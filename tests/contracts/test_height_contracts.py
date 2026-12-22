@@ -2,13 +2,14 @@
 
 Rasters (synthetic GeoTIFFs, against numpy/shapely oracles):
 
-- ``buildings_height_from_dem_dtm``: ``base`` is the ``base_stat`` of the valid DTM cells of a
-  footprint (centre inside it, or every cell it touches with ``all_touched``), ``height`` the
-  ``top_stat`` of the valid DSM cells minus ``base``; a cell with nodata or below
-  ``min_valid_elev`` is left out, and a footprint without valid cells gets NaN. Buildings that do
-  not reach the raster are left out of the result.
-- ``buildings_base_from_dtm``: the same ``base``, on every row; NaN outside the raster.
-- ``assign_height_from_dtm``: ``z`` is the cell under the node, NaN where it is not valid or the
+- ``_buildings_height_from_dem_dtm``: ``base`` is the ``base_stat`` of the valid DTM cells of a
+  footprint (centre inside it, or every cell it touches with ``all_touched``), or, when it has
+  none (a DTM leaving out the buildings), of every valid cell touching a ring around it, 5 m or
+  two cells wide, whichever is wider; NaN without any. ``height`` is the ``top_stat`` of the
+  valid DSM cells minus ``base``; a cell with nodata or below ``min_valid_elev`` is left out.
+  Buildings that do not reach the raster are left out of the result.
+- ``_buildings_base_from_dtm``: the same ``base``, on every row; NaN outside the raster.
+- ``_assign_height_from_dtm``: ``z`` is the cell under the node, NaN where it is not valid or the
   node is off the raster.
 - ``assign_elevations_from_rasters``: these together, every row kept.
 
@@ -119,6 +120,15 @@ def _zonal(grid, footprint, stat, all_touched):
     return float(np.mean(values) if stat == "mean" else np.max(values))
 
 
+def _terrain(grid, footprint, stat, all_touched):
+    """The terrain under a footprint, or else in the ring around it."""
+    under = _zonal(grid, footprint, stat, all_touched)
+    if not np.isnan(under):
+        return under
+    ring = footprint.buffer(max(5.0, 2 * grid["cell"])).difference(footprint)
+    return _zonal(grid, ring, stat, True)
+
+
 def _extent(grid):
     rows, cols = grid["values"].shape
     return box(
@@ -193,7 +203,7 @@ def test_building_bases_and_heights_from_rasters(
     extent = _extent(dtm)
 
     expected_base = {
-        b: _zonal(dtm, g, base_stat, all_touched)
+        b: _terrain(dtm, g, base_stat, all_touched)
         for b, g in zip(buildings["buildingID"], buildings.geometry, strict=True)
     }
     expected_top = {
@@ -208,7 +218,7 @@ def test_building_bases_and_heights_from_rasters(
 
     # base only, every row
     based = (
-        ci.buildings_base_from_dtm(buildings, dtm_path, base_stat, all_touched, MIN_VALID)
+        ci.height._buildings_base_from_dtm(buildings, dtm_path, base_stat, all_touched, MIN_VALID)
         if reached
         else None
     )
@@ -221,10 +231,10 @@ def test_building_bases_and_heights_from_rasters(
     # base and height, rows reaching the raster
     if not reached:
         with pytest.raises(ValueError):
-            ci.buildings_height_from_dem_dtm(buildings, dsm_path, dtm_path)
+            ci.height._buildings_height_from_dem_dtm(buildings, dsm_path, dtm_path)
         inv.assert_unchanged([buildings], copies)
         return
-    out = ci.buildings_height_from_dem_dtm(
+    out = ci.height._buildings_height_from_dem_dtm(
         buildings, dsm_path, dtm_path, base_stat, top_stat, all_touched, MIN_VALID
     )
     assert sorted(out["buildingID"]) == sorted(reached)
@@ -278,7 +288,7 @@ def test_node_elevations_from_a_dtm(dtm, points, tmp_path_factory):
         crs=cat.CRS,
     )
     copies = inv.snapshot(nodes)
-    out = ci.assign_height_from_dtm(nodes, path, min_valid_elev=MIN_VALID)
+    out = ci.height._assign_height_from_dtm(nodes, path, min_valid_elev=MIN_VALID)
     inv.assert_unchanged([nodes], copies)
     assert out.index.equals(nodes.index)
     assert out.geometry.geom_equals_exact(nodes.geometry, 0).all()
@@ -309,25 +319,25 @@ def test_rasters_give_the_same_values_whatever_the_input_crs(tmp_path):
         ],
         crs=cat.CRS,
     )
-    reference = ci.buildings_height_from_dem_dtm(buildings, dsm_path, dtm_path)
+    reference = ci.height._buildings_height_from_dem_dtm(buildings, dsm_path, dtm_path)
     lonlat = buildings.to_crs(4326)
     copies = inv.snapshot(lonlat)
-    other = ci.buildings_height_from_dem_dtm(lonlat, dsm_path, dtm_path)
+    other = ci.height._buildings_height_from_dem_dtm(lonlat, dsm_path, dtm_path)
     inv.assert_unchanged([lonlat], copies)
     assert other.crs == lonlat.crs
     assert other.geometry.geom_equals_exact(lonlat.set_index("buildingID").geometry, 0).all()
     assert other["base"].to_numpy() == pytest.approx(reference["base"].to_numpy(), abs=0.5)
-    based = ci.buildings_base_from_dtm(lonlat, dtm_path)
+    based = ci.height._buildings_base_from_dtm(lonlat, dtm_path)
     assert based.crs == lonlat.crs
     nodes = gpd.GeoDataFrame(
         {"nodeID": [1, 2, 3]},
         geometry=[Point(1011.1, 1931.1), Point(1050.3, 1970.3), Point(900.0, 1950.0)],
         crs=cat.CRS,
     )
-    reference_z = ci.assign_height_from_dtm(nodes, dtm_path)["z"].to_numpy()
+    reference_z = ci.height._assign_height_from_dtm(nodes, dtm_path)["z"].to_numpy()
     nodes_lonlat = nodes.to_crs(4326)
     copies = inv.snapshot(nodes_lonlat)
-    other_nodes = ci.assign_height_from_dtm(nodes_lonlat, dtm_path)
+    other_nodes = ci.height._assign_height_from_dtm(nodes_lonlat, dtm_path)
     inv.assert_unchanged([nodes_lonlat], copies)
     assert other_nodes.geometry.geom_equals_exact(nodes_lonlat.geometry, 0).all()
     assert np.isnan(reference_z[2]) and np.isnan(other_nodes["z"].iloc[2])

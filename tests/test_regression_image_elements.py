@@ -79,7 +79,7 @@ def test_dual_graph_semantics_preserve_edge_ids_and_deflection_angles():
 
 def test_structuring_barrier_assignment_preserves_boolean_crossing_semantics():
     _, edges_gdf = minimal_network()
-    assigned = ci.assign_structuring_barriers(edges_gdf.copy(), structuring_barriers())
+    assigned = ci.barriers._assign_structuring_barriers(edges_gdf.copy(), structuring_barriers())
 
     assert "sep_barr" in assigned.columns
     assert assigned.sort_values("edgeID")["sep_barr"].tolist() == [True, True, True, True]
@@ -90,7 +90,7 @@ def test_district_and_gateway_semantics_are_preserved():
     edges_with_districts = edges_gdf.copy()
     edges_with_districts["district"] = [1, 1, 2, 2]
 
-    nodes_with_districts = ci.districts_to_nodes_from_edges(
+    nodes_with_districts = ci.regions._districts_to_nodes_from_edges(
         nodes_gdf.copy(),
         edges_with_districts.copy(),
         "district",
@@ -99,7 +99,7 @@ def test_district_and_gateway_semantics_are_preserved():
 
     nodes_indexed = nodes_with_districts.copy().set_index("nodeID", drop=False)
     edges_indexed = edges_gdf.copy().set_index("edgeID", drop=False)
-    edges_from_nodes = ci.districts_to_edges_from_nodes(
+    edges_from_nodes = ci.regions._districts_to_edges_from_nodes(
         nodes_indexed.copy(),
         edges_indexed.copy(),
         "district",

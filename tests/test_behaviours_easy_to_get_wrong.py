@@ -133,7 +133,7 @@ def test_district_to_nodes_from_edges_looks_beyond_100_m():
         crs=CRS,
     )
 
-    assert regions.districts_to_nodes_from_edges(nodes, edges, "p")["p"].tolist() == [3]
+    assert regions._districts_to_nodes_from_edges(nodes, edges, "p")["p"].tolist() == [3]
 
 
 def test_districts_to_edges_from_nodes_looks_nodes_up_by_node_id():
@@ -147,7 +147,7 @@ def test_districts_to_edges_from_nodes_looks_nodes_up_by_node_id():
         {"edgeID": [0], "u": [0], "v": [2]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS
     )
 
-    out = regions.districts_to_edges_from_nodes(nodes, edges, "d")
+    out = regions._districts_to_edges_from_nodes(nodes, edges, "d")
 
     assert (out["d_u"].iloc[0], out["d_v"].iloc[0], out["d_uv"].iloc[0]) == (1, 1, 1)
 
@@ -171,9 +171,7 @@ def test_compute_3d_sight_lines_leaves_the_caller_frame_and_no_files(tmp_path):
     cwd = os.getcwd()
     os.chdir(tmp_path)
     try:
-        sight_lines = ci.compute_3d_sight_lines(
-            nodes, buildings, buildings, None, "t", num_workers=1
-        )
+        sight_lines = ci.compute_3d_sight_lines(nodes, buildings, buildings, num_workers=1)
     finally:
         os.chdir(cwd)
 
@@ -183,7 +181,7 @@ def test_compute_3d_sight_lines_leaves_the_caller_frame_and_no_files(tmp_path):
 
     chunks = tmp_path / "chunks"
     chunks.mkdir()
-    ci.compute_3d_sight_lines(nodes, buildings, buildings, None, "t", num_workers=1, tmp_dir=chunks)
+    ci.compute_3d_sight_lines(nodes, buildings, buildings, num_workers=1, tmp_dir=chunks)
     assert list(chunks.iterdir()) == []
 
 
@@ -507,7 +505,7 @@ def test_along_within_parks_leaves_the_caller_frame():
         crs=CRS,
     )
 
-    out = barriers.along_within_parks(edges, parks)
+    out = barriers._along_within_parks(edges, parks)
 
     assert "w_parks" in out.columns
     assert "w_parks" not in edges.columns

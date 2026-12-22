@@ -240,24 +240,79 @@ def _deprecated_argument_calls():
             lambda: ci.pragmatic_score(filled),
         ),
         "score_building_components pragmatic_default_land_use": (
-            lambda: ci.score_building_components(
+            lambda: ci.scoring._score_building_components(
                 buildings, pragmatic_default_land_use="residential", **components
             ),
-            lambda: ci.score_building_components(filled, **components),
+            lambda: ci.scoring._score_building_components(filled, **components),
         ),
         "LandmarkScoringConfig pragmatic_default_land_use": (
             lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
             lambda: ci.LandmarkScoringConfig(pragmatic_default_land_use="residential"),
         ),
-        "CityImageConfig district_network": (
-            lambda: ci.CityImageConfig(district_network="same"),
-            lambda: ci.CityImageConfig(district_network="same"),
-        ),
         "CityImageConfig district_excluded_highways": (
             lambda: ci.CityImageConfig(district_excluded_highways=("motorway",)),
             lambda: ci.CityImageConfig(district_excluded_highways=("motorway",)),
         ),
+        "CityImageConfig district_place": (
+            lambda: ci.CityImageConfig(district_place="Boston"),
+            lambda: ci.CityImageConfig(district_place="Boston"),
+        ),
+        "CityImageConfig district_download_method": (
+            lambda: ci.CityImageConfig(district_download_method="polygon"),
+            lambda: ci.CityImageConfig(district_download_method="polygon"),
+        ),
+        "CityImageConfig district_distance": (
+            lambda: ci.CityImageConfig(district_distance=8000),
+            lambda: ci.CityImageConfig(district_distance=8000),
+        ),
+        **{
+            f"compute_3d_sight_lines {name}": (
+                lambda name=name, value=value: _sight_lines(**{name: value}),
+                _sight_lines,
+            )
+            for name, value in (
+                ("edges_gdf", _sight_line_scene()[2]),
+                ("city_name", "old"),
+                ("sight_lines_chunk_size", 500000),
+                ("consolidate", False),
+                ("consolidate_tolerance", 0.0),
+            )
+        },
     }
+
+
+def _sight_line_scene():
+    """Two buildings and four observers with elevations, and the streets between them."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, Point, box
+
+    crs = "EPSG:32632"
+    buildings = gpd.GeoDataFrame(
+        {"buildingID": [1, 2], "height": [20.0, 30.0], "base": [0.0, 1.0]},
+        geometry=[box(0, 0, 20, 20), box(400, 0, 420, 30)],
+        crs=crs,
+    )
+    points = [Point(-300, 10), Point(200, -50), Point(700, 10), Point(200, 300)]
+    nodes = gpd.GeoDataFrame(
+        {"nodeID": range(4), "x": [p.x for p in points], "y": [p.y for p in points], "z": 0.5},
+        geometry=points,
+        crs=crs,
+    )
+    edges = gpd.GeoDataFrame(
+        {"edgeID": [0], "u": [0], "v": [2]},
+        geometry=[LineString([(-300, 10), (700, 10)])],
+        crs=crs,
+    )
+    return nodes, buildings, edges
+
+
+def _sight_lines(**kwargs):
+    pytest.importorskip("dask")
+    nodes, buildings, _ = _sight_line_scene()
+    lines = ci.compute_3d_sight_lines(
+        nodes, buildings, buildings, num_workers=1, min_observer_target_distance=100, **kwargs
+    )
+    return lines.sort_values(["buildingID", "nodeID"]).reset_index(drop=True)
 
 
 @pytest.mark.parametrize("entry", sorted(_deprecation.DEPRECATED_ARGUMENTS))
@@ -274,14 +329,17 @@ def test_a_deprecated_argument_warns_at_the_callers_line_and_still_works(entry):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             expected = same()
-        assert out["prag"].tolist() == expected["prag"].tolist()
+        if "prag" in out.columns:
+            assert out["prag"].tolist() == expected["prag"].tolist()
+        else:
+            _same_answer(out, expected)
 
 
 def _moved_out_calls():
     """For each ``MOVED_OUT`` and ``DEPRECATED_FUNCTIONS`` function: a call of it and the same
     call of its private body."""
     import geopandas as gpd
-    from shapely.geometry import box
+    from shapely.geometry import LineString, box
 
     from tests.contracts import catalogue as cat
 
@@ -293,12 +351,64 @@ def _moved_out_calls():
         geometry=[box(x0 - 1, y0 - 1, middle, y1 + 1), box(middle, y0 - 1, x1 + 1, y1 + 1)],
         crs=nodes.crs,
     )
-    regions = ci.regions
-    assigned = ci.districts_to_nodes_from_polygons(nodes, polygons, "district")
-    partitioned = ci.identify_regions(
-        ci.dual_graph_from_gdf(*ci.dual_gdf(nodes, edges, nodes.crs)), edges
+    regions, barriers_module = ci.regions, ci.barriers
+    assigned = regions._districts_to_nodes_from_polygons(nodes, polygons, "district")
+    dual = ci.dual_graph_from_gdf(*ci.dual_gdf(nodes, edges, nodes.crs))
+    partitioned = ci.identify_regions_dual(dual, edges)
+    edge_districts = partitioned.rename(columns={"p_topo": "district"})
+    partition = {n: d % 3 for n, d in zip(dual.nodes, range(len(dual)), strict=True)}
+    node_partition = {n: n % 3 for n in nodes["nodeID"]}
+    barriers = gpd.GeoDataFrame(
+        {"barrierID": [0, 1, 2], "barrier_type": ["water", "road", "park"]},
+        geometry=[
+            LineString([(middle + 1.0, y0 - 5), (middle + 1.0, y1 + 5)]),
+            LineString([(x0 - 5, y0 + 1.0), (x1 + 5, y0 + 1.0)]),
+            box(x0 + 1.0, y0 + 1.0, middle - 1.0, y1 - 1.0).exterior,
+        ],
+        crs=nodes.crs,
     )
+    first = edges.index[0]
     return {
+        "along_water": (
+            lambda: ci.along_water(edges, barriers),
+            lambda: barriers_module._along_water(edges, barriers),
+        ),
+        "along_within_parks": (
+            lambda: ci.along_within_parks(edges, barriers),
+            lambda: barriers_module._along_within_parks(edges, barriers),
+        ),
+        "barriers_along": (
+            lambda: ci.barriers_along(first, edges, barriers),
+            lambda: barriers_module._barriers_along_one(first, edges, barriers),
+        ),
+        "barriers_along_edges": (
+            lambda: ci.barriers_along_edges(edges, barriers),
+            lambda: barriers_module._barriers_along_edges(edges, barriers),
+        ),
+        "assign_structuring_barriers": (
+            lambda: ci.assign_structuring_barriers(edges, barriers),
+            lambda: barriers_module._assign_structuring_barriers(edges, barriers),
+        ),
+        "districts_to_nodes_from_polygons": (
+            lambda: ci.districts_to_nodes_from_polygons(nodes, polygons, "district"),
+            lambda: regions._districts_to_nodes_from_polygons(nodes, polygons, "district"),
+        ),
+        "districts_to_edges_from_nodes": (
+            lambda: ci.districts_to_edges_from_nodes(assigned, edges, "district"),
+            lambda: regions._districts_to_edges_from_nodes(assigned, edges, "district"),
+        ),
+        "districts_to_nodes_from_edges": (
+            lambda: ci.districts_to_nodes_from_edges(nodes, edge_districts, "district"),
+            lambda: regions._districts_to_nodes_from_edges(nodes, edge_districts, "district"),
+        ),
+        "regions_from_dual_partition": (
+            lambda: ci.regions_from_dual_partition(partition, dual, edges),
+            lambda: regions._regions_from_dual_partition(partition, dual, edges),
+        ),
+        "regions_from_primal_partition": (
+            lambda: ci.regions_from_primal_partition(node_partition, nodes),
+            lambda: regions._regions_from_primal_partition(node_partition, nodes),
+        ),
         "polygonise_partitions": (
             lambda: ci.polygonise_partitions(partitioned, "p_topo", blocks=True),
             lambda: regions._polygonise_partitions(partitioned, "p_topo", blocks=True),
@@ -324,7 +434,6 @@ def test_every_moved_out_or_deprecated_function_has_a_call():
     "name", sorted(_deprecation.MOVED_OUT) + sorted(_deprecation.DEPRECATED_FUNCTIONS)
 )
 def test_a_function_that_moved_out_or_goes_warns_and_answers_as_before(name):
-    import pandas as pd
 
     call, private = _moved_out_calls()[name]
     with warnings.catch_warnings(record=True) as caught:
@@ -335,7 +444,18 @@ def test_a_function_that_moved_out_or_goes_warns_and_answers_as_before(name):
     assert f"cityImage.{name}" in str(future[0].message)
     if name in _deprecation.MOVED_OUT:
         assert "PedSimCity" in str(future[0].message)
-    pd.testing.assert_frame_equal(out, private())
+    _same_answer(out, private())
+
+
+def _same_answer(out, expected):
+    import pandas as pd
+
+    if isinstance(out, pd.DataFrame):
+        pd.testing.assert_frame_equal(out, expected)
+    elif isinstance(out, pd.Series):
+        pd.testing.assert_series_equal(out, expected)
+    else:
+        assert out == expected
 
 
 def test_a_deprecated_name_is_in_one_table_only():

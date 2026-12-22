@@ -18,8 +18,7 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
   partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
   motorways left out as a downloaded one, so several runs can share it.
 - `structuring_barriers(barriers_gdf)`: the barriers that separate the parts of a city (all but
-  the parks), the ones `sep_barr` and the districts use and so the ones to draw with the
-  districts.
+  the parks), the ones the districts use and so the ones to draw with them.
 - `CityImage.district_streets`: the streets the districts partition, each with its partition
   (missing for a street left out). Not a layer: neither written nor read back.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
@@ -29,9 +28,15 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 ### Changed
 
 - **⚠ behaviour** `image_of_the_city` draws the districts with `district_polygons` over the study
-  area, which they tile; a partition too small to keep gives its area to its neighbours. Each
-  node takes the district it lies in: nodes are not amended and have no `gateway` column. The
+  area, which they tile; a partition too small to keep gives its area to its neighbours. The
   districts are MultiPolygons. They were drawn from the blocks, and left gaps.
+- **⚠ behaviour** `image_of_the_city` assigns nothing to the streets and nodes: the nodes have no
+  `district` (nor `gateway`) column and the paths no `sep_barr`. Assigning streets and nodes to
+  barriers and districts is PedSimCity's; the district a node lies in is a spatial join with
+  `img.districts`.
+- **⚠ behaviour** A building with no valid terrain cell under its footprint, as where a DTM
+  leaves out the buildings (the Dutch AHN's does), takes as `base` the terrain of a ring around
+  it, 5 m or two cells wide (`assign_elevations_from_rasters`); its base and height were NaN.
 - **⚠ behaviour** `image_of_the_city`'s districts leave out the water: the study area is split
   along the water barriers (rivers, lakes, the coastline), and the pieces where no node lies (not counting
   nodes on bridges) go, such as lakes, ponds and the sea. A river mapped by its axis alone has
@@ -61,13 +66,30 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 Each works until 4.0, with a `FutureWarning`.
 
 - `amend_nodes_membership`, `find_gateways` and `plot_city_image(gateways=...)`: amending the
-  districts of a network's nodes and finding gateways are PedSimCity's; the nodes keep the
-  district they lie in (`districts_to_nodes_from_polygons`).
+  districts of a network's nodes and finding gateways are PedSimCity's.
+- `along_water`, `along_within_parks`, `barriers_along`, `barriers_along_edges`,
+  `assign_structuring_barriers`, `districts_to_edges_from_nodes`, `districts_to_nodes_from_edges`
+  and `districts_to_nodes_from_polygons`: assigning streets and nodes to barriers and districts is
+  PedSimCity's.
 - `polygonise_partitions`: use `district_polygons`.
+- `regions_from_dual_partition` and `regions_from_primal_partition`: `identify_regions_dual` and
+  `identify_regions_primal` give the partitioned streets or nodes.
+- `identify_regions` is renamed `identify_regions_dual`, beside `identify_regions_primal`.
+- `assign_height_from_dtm`, `buildings_base_from_dtm` and `buildings_height_from_dem_dtm` are
+  internal: `assign_elevations_from_rasters` does every raster step.
+- `score_building_components` and `score_cityimage_buildings` are internal: compute the
+  components and combine them with `score_buildings_global` or `score_buildings_local`, or use
+  `image_of_the_city`.
+- `CityImageConfig(district_place=..., district_download_method=..., district_distance=...)`:
+  the districts partition the drive network of the study area and `district_margin`; for
+  another area, download its drive network and give it as `district_nodes` and
+  `district_edges`.
+- `compute_3d_sight_lines(edges_gdf=..., city_name=..., sight_lines_chunk_size=...,
+  consolidate=..., consolidate_tolerance=...)`: consolidate the nodes beforehand
+  (`consolidate_nodes`) for fewer observers; the rest is cityImage's. `edges_gdf` and
+  `city_name` are no longer required.
 - `Plot` and `MultiPlot` (internal to `plot_gdf` and the grid plots), and
   `plotting.lighten_color`, `plotting.normalize`, `plotting.random_colors_list` (unused).
-- `CityImageConfig(district_network=...)`: the districts partition the drive network (the paths
-  network when there is no place to download from); `"same"` still partitions the paths network.
 - `CityImageConfig(district_excluded_highways=...)`: the districts' network leaves out
   `pipeline.DISTRICT_EXCLUDED_HIGHWAYS` (`motorway`, `motorway_link`); the values given are
   still left out instead.
@@ -76,6 +98,10 @@ Each works until 4.0, with a `FutureWarning`.
 
 - `CityImageConfig(open_space_districts=...)` (3.2.0, on GitHub only): the parks have no part in
   the districts.
+- **⚠ behaviour** `CityImageConfig(district_network=...)`: the districts always partition a drive
+  network, downloaded (over the place and `district_margin`) or given (`district_nodes`,
+  `district_edges`). With neither, they are not computed, with a warning; they partitioned the
+  paths network, as `district_network="same"` did.
 
 ### Fixed
 

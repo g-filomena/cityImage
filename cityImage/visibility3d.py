@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
-from ._deprecation import module_getattr
+from ._deprecation import module_getattr, warn_deprecated_argument
 from .buildings import known_bases, known_heights
 from .network_topology import consolidate_nodes
 
@@ -156,19 +156,23 @@ class _ProgressLogger:
         LOGGER.info("compute_3d_sight_lines total wall time: %s", elapsed)
 
 
+# The most candidate sight lines in a chunk: each chunk is one task of a worker.
+_SIGHT_LINES_CHUNK_SIZE = 500000
+
+
 def compute_3d_sight_lines(
     nodes_gdf: gpd.GeoDataFrame,
     target_buildings_gdf: gpd.GeoDataFrame,
     obstructions_buildings_gdf: gpd.GeoDataFrame,
-    edges_gdf: gpd.GeoDataFrame,
-    city_name: str,
+    edges_gdf: gpd.GeoDataFrame | None = None,
+    city_name: str | None = None,
     distance_along: float = 10,
     min_observer_target_distance: float = 300,
     max_observer_target_distance: float | None = None,
     observer_height: float = 1.6,
-    sight_lines_chunk_size: int = 500000,
-    consolidate: bool = False,
-    consolidate_tolerance: float = 0.0,
+    sight_lines_chunk_size: int | None = None,
+    consolidate: bool | None = None,
+    consolidate_tolerance: float | None = None,
     num_workers: int = 20,
     verbose: bool = False,
     tmp_dir: str | Path | None = None,
@@ -211,10 +215,11 @@ def compute_3d_sight_lines(
     obstructions_buildings_gdf : geopandas.GeoDataFrame
         Buildings to use as possible obstructions. Required columns are
         ``buildingID``, ``geometry``, ``height``, and optionally ``base``.
-    edges_gdf : geopandas.GeoDataFrame
-        Network edges used only when ``consolidate=True``.
-    city_name : str
-        Prefix used for temporary chunk files.
+    edges_gdf, city_name, sight_lines_chunk_size, consolidate, consolidate_tolerance
+        Deprecated, removed in cityImage 4.0; until then they work as before, with a
+        ``FutureWarning``. ``consolidate`` merged the observers within
+        ``consolidate_tolerance`` (with the ``edges_gdf``), ``city_name`` prefixed the temporary
+        files, ``sight_lines_chunk_size`` capped the candidate lines of a chunk (500000).
     distance_along : float, default 10
         Sampling distance along target-building roof edges: a roof vertex becomes a target point
         each time the outline has run this far since the last one (at least one point per
@@ -234,12 +239,6 @@ def compute_3d_sight_lines(
     observer_height : float, default 1.6
         Eye height of the observer above the ground, in metres. The sight line starts
         at node ``z`` plus this height.
-    sight_lines_chunk_size : int, default 500000
-        Maximum number of candidate sight lines processed per chunk.
-    consolidate : bool, default False
-        Whether to consolidate observer nodes before sight-line generation.
-    consolidate_tolerance : float, default 0.0
-        Spatial tolerance used for node consolidation.
     num_workers : int, default 20
         Number of processes computing chunks in parallel, each single-threaded; the result is the
         same whatever their number. With 1, or a single chunk, the chunks run in this process and
@@ -268,6 +267,19 @@ def compute_3d_sight_lines(
         ``base``, ``length`` and the line from the observer's eye to the roof point. With no
         visible line, an empty frame with the same columns, in the obstructions' CRS.
     """
+    for name, value in (
+        ("edges_gdf", edges_gdf),
+        ("city_name", city_name),
+        ("sight_lines_chunk_size", sight_lines_chunk_size),
+        ("consolidate", consolidate),
+        ("consolidate_tolerance", consolidate_tolerance),
+    ):
+        if value is not None:
+            warn_deprecated_argument("compute_3d_sight_lines", name)
+    city_name = city_name or "cityImage"
+    sight_lines_chunk_size = sight_lines_chunk_size or _SIGHT_LINES_CHUNK_SIZE
+    consolidate = bool(consolidate)
+    consolidate_tolerance = consolidate_tolerance or 0.0
 
     # The 3D visibility test is closed-form (see _analytic_obstructions_3d); only the
     # 2D batching stack (dask + psutil) is required.

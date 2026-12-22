@@ -31,11 +31,12 @@ import osmnx as ox
 
 import cityImage as ci
 
-BOSTON_CONFIG = {
-    "district_place": (42.3603, -71.0580),  # Boston City Hall
-    "district_download_method": "distance_from_point",
-    "district_distance": 8000,
-    "district_resolution": 3,
+BOSTON_CONFIG = {"district_resolution": 3}
+# As in the 2019 paper, Boston's districts partition the drive network within 8 km of City Hall.
+BOSTON_DISTRICT_NETWORK = {
+    "place": (42.3603, -71.0580),  # Boston City Hall
+    "download_method": "distance_from_point",
+    "distance": 8000,
 }
 CITIES = {
     "freiburg": {
@@ -56,6 +57,7 @@ CITIES = {
         "distance": 1500,
         "crs": "EPSG:32619",
         "config": BOSTON_CONFIG,
+        "district_network": BOSTON_DISTRICT_NETWORK,
     },
 }
 HIDE_CONTROLS = (
@@ -107,6 +109,13 @@ def main(out: Path, names: list[str]) -> None:
         arguments = dict(CITIES[name])
         config = ci.CityImageConfig(**arguments.pop("config", {}))
         start = time.time()
+        district_network = arguments.pop("district_network", None)
+        if district_network is not None:
+            query = dict(district_network)
+            drive = ci.network_from_osm(
+                query.pop("place"), network_type="drive", crs=arguments["crs"], **query
+            )
+            arguments["district_nodes"], arguments["district_edges"] = drive
         img = ci.image_of_the_city(arguments.pop("place"), config=config, **arguments)
         minutes = (time.time() - start) / 60
 

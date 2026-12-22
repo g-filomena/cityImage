@@ -17,7 +17,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from ._deprecation import warn_deprecated_argument
+from ._deprecation import module_getattr, warn_deprecated_argument
 from .schema import (
     LAND_USES,
     LAND_USES_OVERLAP,
@@ -131,7 +131,7 @@ def _validate_buildings_for_scoring(
         raise ValueError(f"buildings_gdf does not match cityImage schema: {missing}")
 
 
-def score_building_components(
+def _score_building_components(
     buildings_gdf: gpd.GeoDataFrame,
     *,
     edges_gdf: gpd.GeoDataFrame | None = None,
@@ -226,7 +226,7 @@ def score_buildings_global(
     component_weights: Mapping[str, float] | None = None,
 ) -> gpd.GeoDataFrame:
     """Global landmark scores, ``gScore`` and ``gScore_sc``, from the component columns
-    (``score_building_components``).
+    (``structural_score``, ``visibility_score``, ``cultural_score``, ``pragmatic_score``).
 
     Indexes and components are rescaled over the whole city; ``gScore`` is the sum of the
     rescaled components, each by its weight, and ``gScore_sc`` its rescaled value. A building
@@ -334,7 +334,7 @@ def score_buildings_local(
     )
 
 
-def score_cityimage_buildings(
+def _score_cityimage_buildings(
     buildings_gdf: gpd.GeoDataFrame,
     *,
     config: LandmarkScoringConfig | None = None,
@@ -350,7 +350,7 @@ def score_cityimage_buildings(
         warnings.filterwarnings(
             "ignore", message=".*pragmatic_default_land_use", category=FutureWarning
         )
-        buildings = score_building_components(
+        buildings = _score_building_components(
             buildings_gdf,
             visibility_method=config.visibility_method,
             pragmatic_search_radius=config.pragmatic_search_radius,
@@ -374,3 +374,6 @@ def score_cityimage_buildings(
         )
 
     return buildings
+
+
+__getattr__ = module_getattr(__name__)

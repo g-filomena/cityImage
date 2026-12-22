@@ -145,7 +145,7 @@ def test_score_building_components_requires_edges_for_structural():
     buildings = _grid_buildings()
     buildings["area"] = buildings.geometry.area
     with pytest.raises(ValueError, match="requires edges_gdf"):
-        ci.score_building_components(buildings, compute_structural=True, edges_gdf=None)
+        ci.scoring._score_building_components(buildings, compute_structural=True, edges_gdf=None)
 
 
 # --------------------------------------------------------------------------- schema

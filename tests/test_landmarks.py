@@ -88,7 +88,7 @@ def test_pragmatic_score_accepts_normalised_land_uses_without_overlap_column():
 
 
 def test_component_scoring_preserves_visibility_cultural_and_pragmatic_outputs():
-    scored = ci.score_building_components(
+    scored = ci.scoring._score_building_components(
         minimal_buildings_with_land_use(),
         sight_lines=sight_lines(),
         historic_elements_gdf=historic_elements(),
@@ -110,7 +110,7 @@ def test_component_scoring_preserves_visibility_cultural_and_pragmatic_outputs()
 
 
 def test_global_scoring_preserves_landmarkness_composition():
-    components = ci.score_building_components(
+    components = ci.scoring._score_building_components(
         minimal_buildings_with_land_use(),
         sight_lines=sight_lines(),
         historic_elements_gdf=historic_elements(),

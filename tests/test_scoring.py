@@ -98,7 +98,7 @@ def test_score_building_components_uses_component_sequence(monkeypatch):
     fake = _FakeLandmarkModule()
     monkeypatch.setattr(scoring, "_landmark_module", lambda: fake)
 
-    scored = ci.score_building_components(
+    scored = ci.scoring._score_building_components(
         _buildings_gdf(),
         visibility_method="combined",
         pragmatic_search_radius=250,
@@ -113,7 +113,7 @@ def test_score_cityimage_buildings_can_run_pipeline_facade(monkeypatch):
     monkeypatch.setattr(scoring, "_landmark_module", lambda: fake)
 
     config = ci.LandmarkScoringConfig(local_rescaling_radius=300)
-    scored = ci.score_cityimage_buildings(
+    scored = ci.scoring._score_cityimage_buildings(
         _buildings_gdf(),
         config=config,
         compute_global=True,

@@ -37,6 +37,7 @@ REMOVED_IN = "4.0"
 
 # old name -> (module, new name); the module is the one that defines the object
 RENAMED: dict[str, tuple[str, str]] = {
+    "identify_regions": ("regions", "identify_regions_dual"),
     "graph_fromGDF": ("graph", "graph_from_gdf"),
     "dual_graph_fromGDF": ("graph", "dual_graph_from_gdf"),
     "from_nx_to_gdf": ("graph", "gdfs_from_graph"),
@@ -69,17 +70,30 @@ _UNKNOWN_LAND_USE = (
     "a building without a known land use has no pragmatic score (NaN); give the buildings their "
     "land uses instead"
 )
+_DISTRICT_AREA = (
+    "the districts partition the drive network of the study area widened by district_margin; "
+    "for another area, download its drive network (network_from_osm) and give it as "
+    "district_nodes and district_edges"
+)
 DEPRECATED_ARGUMENTS: dict[str, str] = {
     "pragmatic_score default_land_use": _UNKNOWN_LAND_USE,
     "score_building_components pragmatic_default_land_use": _UNKNOWN_LAND_USE,
     "LandmarkScoringConfig pragmatic_default_land_use": _UNKNOWN_LAND_USE,
-    "CityImageConfig district_network": (
-        "the districts always partition the drive network (the paths network without a place "
-        "to download from)"
-    ),
     "plot_city_image gateways": (
         "image_of_the_city gives its nodes no gateways (PedSimCity's pipeline/districts.py does)"
     ),
+    "compute_3d_sight_lines edges_gdf": "it served consolidate only",
+    "compute_3d_sight_lines city_name": "the temporary files are named by cityImage",
+    "compute_3d_sight_lines sight_lines_chunk_size": "cityImage sizes the chunks",
+    "compute_3d_sight_lines consolidate": (
+        "consolidate the nodes beforehand (consolidate_nodes) if fewer observers are wanted"
+    ),
+    "compute_3d_sight_lines consolidate_tolerance": (
+        "consolidate the nodes beforehand (consolidate_nodes) if fewer observers are wanted"
+    ),
+    "CityImageConfig district_place": _DISTRICT_AREA,
+    "CityImageConfig district_download_method": _DISTRICT_AREA,
+    "CityImageConfig district_distance": _DISTRICT_AREA,
     "CityImageConfig district_excluded_highways": (
         "the districts' network always leaves out the motorways "
         "(pipeline.DISTRICT_EXCLUDED_HIGHWAYS)"
@@ -92,7 +106,18 @@ _PLOTS = "it is internal to cityImage's plots: use plot_gdf, plot_grid_gdfs_colu
 _NOT_USED = "nothing in cityImage uses it"
 
 # old name -> (module, private name, why it goes)
+_RASTERS = "use assign_elevations_from_rasters, which does every raster step"
+_ONE_CALL = (
+    "compute the components (structural_score, visibility_score, cultural_score, "
+    "pragmatic_score) and combine them (score_buildings_global, score_buildings_local), or use "
+    "image_of_the_city"
+)
 PRIVATE: dict[str, tuple[str, str, str]] = {
+    "assign_height_from_dtm": ("height", "_assign_height_from_dtm", _RASTERS),
+    "buildings_base_from_dtm": ("height", "_buildings_base_from_dtm", _RASTERS),
+    "buildings_height_from_dem_dtm": ("height", "_buildings_height_from_dem_dtm", _RASTERS),
+    "score_building_components": ("scoring", "_score_building_components", _ONE_CALL),
+    "score_cityimage_buildings": ("scoring", "_score_cityimage_buildings", _ONE_CALL),
     "Settings": ("angles", "_Settings", _INTERNAL),
     "get_coord_angle": ("angles", "_get_coord_angle", _INTERNAL),
     "assert_all_polygons": ("landmarks", "_assert_all_polygons", _INTERNAL),
@@ -111,8 +136,12 @@ PRIVATE: dict[str, tuple[str, str, str]] = {
 
 _PEDSIMCITY = (
     "amending the districts of a network's nodes and finding their gateways are PedSimCity's "
-    "(pipeline/districts.py); image_of_the_city gives each node the district it lies in "
-    "(districts_to_nodes_from_polygons)"
+    "(pipeline/districts.py)"
+)
+_PEDSIMCITY_ASSIGNS = (
+    "assigning streets and nodes to barriers and districts is PedSimCity's; cityImage gives the "
+    "barriers (barriers_from_osm, structuring_barriers) and the district polygons "
+    "(district_polygons)"
 )
 
 # function -> why it goes: it left cityImage, warns when called (warn_moved_out) and works as
@@ -120,15 +149,29 @@ _PEDSIMCITY = (
 MOVED_OUT: dict[str, str] = {
     "amend_nodes_membership": _PEDSIMCITY,
     "find_gateways": _PEDSIMCITY,
+    "along_water": _PEDSIMCITY_ASSIGNS,
+    "along_within_parks": _PEDSIMCITY_ASSIGNS,
+    "barriers_along": _PEDSIMCITY_ASSIGNS,
+    "barriers_along_edges": _PEDSIMCITY_ASSIGNS,
+    "assign_structuring_barriers": _PEDSIMCITY_ASSIGNS,
+    "districts_to_edges_from_nodes": _PEDSIMCITY_ASSIGNS,
+    "districts_to_nodes_from_edges": _PEDSIMCITY_ASSIGNS,
+    "districts_to_nodes_from_polygons": _PEDSIMCITY_ASSIGNS,
 }
 
 # function -> why it goes: it warns when called (warn_deprecated_function) and works as before
 # until 4.0
+_OWN_PARTITION = (
+    "identify_regions_dual and identify_regions_primal give the partitioned streets or nodes; "
+    "a partition computed elsewhere is a mapping to put on them with pandas"
+)
 DEPRECATED_FUNCTIONS: dict[str, str] = {
     "polygonise_partitions": (
         "image_of_the_city draws the districts from the streets' centroids; use "
         "cityImage.district_polygons"
     ),
+    "regions_from_dual_partition": _OWN_PARTITION,
+    "regions_from_primal_partition": _OWN_PARTITION,
 }
 
 # old function -> (its module, the public function that replaces it)

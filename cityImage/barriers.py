@@ -1,7 +1,8 @@
-"""Lynchian barrier extraction and assignment.
+"""Lynch's edges: the barriers of a city, from OpenStreetMap features.
 
-This module preserves cityImage's barrier semantics while delegating raw OSM
-feature retrieval to external libraries such as OSMnx.
+This module keeps cityImage's barrier semantics (types, which are structuring) while
+delegating raw OSM feature retrieval to OSMnx. Assigning barriers to streets is PedSimCity's;
+the deprecated public functions that did it stay until cityImage 4.0.
 
 Preferred workflow:
 
@@ -36,6 +37,7 @@ from shapely.geometry import (
 )
 from shapely.ops import unary_union
 
+from ._deprecation import warn_moved_out
 from .geometry import _working_crs
 
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
@@ -317,7 +319,7 @@ def park_barriers_from_osm_features(
 
     # A closing of each park on its own: its gaps and holes narrower than 20 m fill, and the
     # outline stays on its edge. A wider hole (an enclave, a pond) stays, a ring of its outline
-    # and a hole of the park in along_within_parks.
+    # and a hole of the park in _along_within_parks.
     closed = parks.geometry.buffer(10).buffer(-10)
     return _features_gdf(list(closed[~closed.is_empty].boundary), crs=crs, barrier_type="park")
 
@@ -386,11 +388,11 @@ def barriers_from_osm_features(
     return barriers
 
 
-def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+def _along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """Assign the water barriers (rivers, canals, lakes, the coastline) along each street segment.
 
     ``a_rivers`` lists the water barriers within 200 m along a street (see
-    :func:`barriers_along_edges`), which leaves out the water the street crosses; ``bridge`` is
+    ``_barriers_along_edges``), which leaves out the water the street crosses; ``bridge`` is
     true for a street crossing water.
     """
     edges_gdf = edges_gdf.set_index("edgeID", drop=False)
@@ -402,7 +404,7 @@ def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> 
     return edges_gdf
 
 
-def along_within_parks(
+def _along_within_parks(
     edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
     """Add ``w_parks``: the IDs of the parks whose area each street segment enters (not those it
@@ -438,7 +440,7 @@ def _park_areas(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     )
 
 
-def barriers_along(
+def _barriers_along_one(
     ix_line: int,
     edges_gdf: gpd.GeoDataFrame,
     barriers_gdf: gpd.GeoDataFrame,
@@ -447,7 +449,7 @@ def barriers_along(
 ) -> list[int]:
     """Return the IDs of the barriers along one edge, ``edges_gdf.loc[ix_line]``.
 
-    The rule is that of :func:`barriers_along_edges`, which does every edge at once and is the
+    The rule is that of ``_barriers_along_edges``, which does every edge at once and is the
     one to use for a whole network. ``edges_gdf_sindex`` is not used (the edges' own spatial
     index is); it stays for the calls that pass it.
     """
@@ -455,7 +457,7 @@ def barriers_along(
     return _barriers_along(edges_gdf, barriers_gdf, offset, positions=[position])[0]
 
 
-def barriers_along_edges(
+def _barriers_along_edges(
     edges_gdf: gpd.GeoDataFrame,
     barriers_gdf: gpd.GeoDataFrame,
     offset: float = 100,
@@ -558,13 +560,13 @@ def structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     secondary roads were included), without parks, which bound places without dividing the
     city.
 
-    The barriers that :func:`assign_structuring_barriers` and ``image_of_the_city``'s
-    ``district_barriers`` use, so the ones to draw with the districts.
+    The barriers that ``image_of_the_city``'s ``district_barriers`` use, so the ones to draw
+    with the districts.
     """
     return barriers_gdf[barriers_gdf["barrier_type"] != "park"]
 
 
-def assign_structuring_barriers(
+def _assign_structuring_barriers(
     edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
 ) -> gpd.GeoDataFrame:
     """Add boolean ``sep_barr``: whether a street crosses a structuring barrier
@@ -629,3 +631,63 @@ def _simplify_barrier(geometries: Any) -> list[Any]:
         return features
 
     return []
+
+
+# Moved to PedSimCity: public until cityImage 4.0, with a FutureWarning.
+
+
+def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (along_water moves to PedSimCity). Assign the water
+    barriers (rivers, canals, lakes, the coastline) along each street segment.
+    """
+    warn_moved_out("along_water")
+    return _along_water(edges_gdf, barriers_gdf)
+
+
+def along_within_parks(
+    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (along_within_parks moves to PedSimCity). Add
+    ``w_parks``: the IDs of the parks whose area each street segment enters (not those it only
+    touches).
+    """
+    warn_moved_out("along_within_parks")
+    return _along_within_parks(edges_gdf, barriers_gdf)
+
+
+def barriers_along(
+    ix_line: int,
+    edges_gdf: gpd.GeoDataFrame,
+    barriers_gdf: gpd.GeoDataFrame,
+    edges_gdf_sindex: Any = None,
+    offset: float = 100,
+) -> list[int]:
+    """Deprecated, removed in cityImage 4.0 (barriers_along moves to PedSimCity). Return the IDs of
+    the barriers along one edge, ``edges_gdf.loc[ix_line]``.
+    """
+    warn_moved_out("barriers_along")
+    return _barriers_along_one(ix_line, edges_gdf, barriers_gdf, edges_gdf_sindex, offset)
+
+
+def barriers_along_edges(
+    edges_gdf: gpd.GeoDataFrame,
+    barriers_gdf: gpd.GeoDataFrame,
+    offset: float = 100,
+) -> pd.Series:
+    """Deprecated, removed in cityImage 4.0 (barriers_along_edges moves to PedSimCity). The IDs of
+    the barriers along each street segment, as a Series indexed like ``edges_gdf``.
+    """
+    warn_moved_out("barriers_along_edges")
+    return _barriers_along_edges(edges_gdf, barriers_gdf, offset)
+
+
+def assign_structuring_barriers(
+    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (assign_structuring_barriers moves to PedSimCity). Add
+    boolean ``sep_barr``: whether a street crosses a structuring barrier
+    (:func:`structuring_barriers`: water, railway, major road, secondary road when included; not a
+    park).
+    """
+    warn_moved_out("assign_structuring_barriers")
+    return _assign_structuring_barriers(edges_gdf, barriers_gdf)
