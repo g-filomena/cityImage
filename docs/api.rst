@@ -134,7 +134,7 @@ centrality algorithms to graph libraries.
 Barriers
 --------
 
-Barrier helpers convert roads, waterways, coastlines, railways, and parks into
+Barrier helpers convert roads, waterways, coastlines, and railways into
 the Lynchian ``edge`` semantics used by cityImage.
 
 .. autosummary::
@@ -344,7 +344,6 @@ Barriers by kind: ``cityImage.barriers``
    :toctree: api/
 
    barrier_osm_feature_tags
-   park_barriers_from_osm_features
    railway_barriers_from_osm_features
    road_barriers_from_osm_features
    water_barriers_from_osm_features

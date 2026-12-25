@@ -6,7 +6,7 @@ The package originated from research on the computational formulation of Kevin L
 
 ## Purpose
 
-`cityImage` derives the elements of Lynch's *Image of the City* from geospatial data: paths and nodes from the street network and its centrality, edges from barriers such as water, railways, parks and major roads, districts from partitions of the network, and landmarks from the structural, visual, cultural and pragmatic salience of buildings.
+`cityImage` derives the elements of Lynch's *Image of the City* from geospatial data: paths and nodes from the street network and its centrality, edges from barriers such as water, railways and major roads, districts from partitions of the network, and landmarks from the structural, visual, cultural and pragmatic salience of buildings.
 
 It builds on GeoPandas, Shapely, OSMnx, NetworkX, igraph and rasterio rather than replacing them. Data acquisition, spatial operations, graph algorithms and raster processing are theirs; the schemas, the network topology, the scores and the Lynch classes are cityImage's.
 

@@ -75,6 +75,7 @@ _DISTRICT_AREA = (
     "for another area, download its drive network (network_from_osm) and give it as "
     "district_nodes and district_edges"
 )
+_NO_PARKS = "parks are not Lynch's edges: park barriers are PedSimCity's (w_parks)"
 DEPRECATED_ARGUMENTS: dict[str, str] = {
     "pragmatic_score default_land_use": _UNKNOWN_LAND_USE,
     "score_building_components pragmatic_default_land_use": _UNKNOWN_LAND_USE,
@@ -98,6 +99,10 @@ DEPRECATED_ARGUMENTS: dict[str, str] = {
         "the districts' network always leaves out the motorways "
         "(pipeline.DISTRICT_EXCLUDED_HIGHWAYS)"
     ),
+    "barriers_from_osm parks_min_area": _NO_PARKS,
+    "barriers_from_osm_features parks_gdf": _NO_PARKS,
+    "barriers_from_osm_features parks_min_area": _NO_PARKS,
+    "CityImageConfig parks_min_area": _NO_PARKS,
 }
 
 _INTERNAL = "it is internal to cityImage"
@@ -157,6 +162,7 @@ MOVED_OUT: dict[str, str] = {
     "districts_to_edges_from_nodes": _PEDSIMCITY_ASSIGNS,
     "districts_to_nodes_from_edges": _PEDSIMCITY_ASSIGNS,
     "districts_to_nodes_from_polygons": _PEDSIMCITY_ASSIGNS,
+    "park_barriers_from_osm_features": _NO_PARKS,
 }
 
 # function -> why it goes: it warns when called (warn_deprecated_function) and works as before
@@ -238,7 +244,6 @@ _MOVED_BY_MODULE: dict[str, tuple[str, ...]] = {
     ),
     "barriers": (
         "barrier_osm_feature_tags",
-        "park_barriers_from_osm_features",
         "railway_barriers_from_osm_features",
         "road_barriers_from_osm_features",
         "water_barriers_from_osm_features",

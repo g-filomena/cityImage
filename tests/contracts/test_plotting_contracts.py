@@ -7,14 +7,22 @@ missing value; frames with a repeated index label or a non-default index; in eve
 categories, a classification scheme, user bins, a colour bar, a legend, sizes from a column).
 The cases are not every combination of these options but every pair of them: each kind of layer
 meets each set of values, each index and each mode at least once (``_pairs``).
+
+The interactive map (``explore_city_image``) leaves its layers as they were and defines every
+fill pattern in the page before a layer's style names it. Both maps draw the edges as the
+structuring barriers alone would be drawn: parks are no edges of Lynch's. They draw them along the
+same lines, without a stretch of road or railway reaching less than ``_EDGE_REACH`` with those it
+joins in the band; water is drawn whatever its length.
 """
 
 from __future__ import annotations
 
 import itertools
+import re
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, box
 
@@ -154,6 +162,20 @@ def test_plot_grids(kind, values, mode, kwargs):
     inv.assert_unchanged(gdfs, copies)
 
 
+def _with_a_park(barriers, kinds):
+    """``barriers`` of ``kinds`` and a park far from them, which the maps leave out."""
+    barriers = barriers.assign(barrier_type=kinds)
+    park = gpd.GeoDataFrame(
+        {"barrier_type": ["park"]}, geometry=[box(300, 300, 400, 380)], crs=barriers.crs
+    )
+    return pd.concat([barriers, park], ignore_index=True)
+
+
+def _drawn(fig):
+    """The vertices of everything drawn on the figure's map."""
+    return [p.vertices.tolist() for c in fig.axes[0].collections for p in c.get_paths()]
+
+
 @pytest.mark.parametrize("lynch", ["ranked", "unranked", "absent"])
 @pytest.mark.parametrize("gateways", [None, True])
 def test_plot_city_image(lynch, gateways):
@@ -164,7 +186,7 @@ def test_plot_city_image(lynch, gateways):
     districts = gpd.GeoDataFrame(
         {"district": [0, 1]}, geometry=[box(0, 0, 50, 100), box(50, 0, 100, 100)], crs=cat.CRS
     )
-    barriers = _frame("multilines", "numeric", n=3)
+    barriers = _with_a_park(_frame("multilines", "numeric", n=3), ["water", "railway", None])
     for layer in (nodes, paths, landmarks):
         if lynch == "ranked":
             layer["lynch_class"] = [k % 5 for k in range(len(layer))]
@@ -182,8 +204,45 @@ def test_plot_city_image(lynch, gateways):
             fig = ci.plot_city_image(image, gateways=gateways)
     inv.assert_unchanged(layers, copies)
     assert isinstance(fig, plt.Figure)
+    if gateways is None:
+        structuring = [
+            ci.structuring_barriers(layer) if layer is barriers else layer for layer in layers
+        ]
+        as_structuring = ci.plot_city_image(
+            CityImage(*structuring, config=CityImageConfig(), metadata={})
+        )
+        assert _drawn(fig) == _drawn(as_structuring)
     empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})
     assert isinstance(ci.plot_city_image(empty), plt.Figure)
+
+
+@pytest.mark.parametrize("share", [0.5, 0.9, 1.1, 2.0])
+def test_the_maps_draw_a_road_or_railway_only_where_it_reaches_far_enough(share):
+    """A stretch of road or railway is drawn where it reaches ``_EDGE_REACH`` with the stretches
+    it joins in the band, not where it reaches less: a road alone ``share`` of it long is drawn
+    only from ``share`` 1, a railway as short joining a long road always; water is drawn whatever
+    its length. The static map's dashed lines are the lines explore's band is drawn along."""
+    from cityImage.interactive import _EDGE_REACH, _edge_lines
+    from cityImage.pipeline import CityImage, CityImageConfig
+
+    length = share * _EDGE_REACH
+    long_road = LineString([(0, 0), (3 * _EDGE_REACH, 0)])
+    alone = LineString([(0, 2000), (length, 2000)])
+    joining = LineString([(_EDGE_REACH, 10), (_EDGE_REACH, 10 + length)])
+    water = LineString([(0, 4000), (length / 3, 4000)])
+    edges = gpd.GeoDataFrame(
+        {"barrier_type": ["road", "road", "railway", "water"]},
+        geometry=[long_road, alone, joining, water],
+        crs=cat.CRS,
+    )
+    lines = MultiLineString(list(_edge_lines(edges)))
+    for kept in (long_road, joining, water):
+        assert lines.distance(kept.interpolate(0.9, normalized=True)) < 1e-6
+    assert (lines.distance(alone) < 1e-6) == (share >= 1)
+    image = CityImage(None, None, edges, None, None, config=CityImageConfig(), metadata={})
+    dashed = [c for c in ci.plot_city_image(image).axes[0].collections if c.get_paths()]
+    drawn = MultiLineString([p.vertices for c in dashed for p in c.get_paths()])
+    assert drawn.symmetric_difference(lines).length < 1e-6
 
 
 # --- interactive map ------------------------------------------------------------------------
@@ -206,8 +265,10 @@ def _city_image(lynch, scores, geometry, index):
         ],
         crs=cat.CRS,
     )
-    barriers = _frame("multilines" if geometry == "multi" else "lines", "numeric", n=3)
-    barriers["barrier_type"] = ["water", "railway", None]
+    barriers = _with_a_park(
+        _frame("multilines" if geometry == "multi" else "lines", "numeric", n=3),
+        ["water", "railway", None],
+    )
     nodes["district"] = [k % 3 for k in range(len(nodes))]
     for layer, score in ((nodes, "Bc"), (paths, "Ab"), (landmarks, "gScore")):
         n = len(layer)
@@ -231,12 +292,19 @@ def _city_image(lynch, scores, geometry, index):
 @pytest.mark.parametrize("index", ["ids", "repeated"])
 def test_explore_city_image(lynch, scores, geometry, index):
     pytest.importorskip("folium")
+    from cityImage.interactive import _edge_band
+
     image, layers = _city_image(lynch, scores, geometry, index)
     copies = inv.snapshot(*layers)
     m = ci.explore_city_image(image)
     html = m.get_root().render()
     inv.assert_unchanged(layers, copies)
     assert "leaflet" in html.lower()
+    band = _edge_band(image.edges).union_all()
+    assert band.equals(_edge_band(ci.structuring_barriers(image.edges)).union_all())
+    # a pattern is defined in the page before a layer's style names it (else a plain fill)
+    for used in re.finditer(r'"fillPattern": (\w+)', html):
+        assert 0 <= html.find(f"var {used.group(1)} =") < used.start(), used.group(1)
 
 
 @pytest.mark.parametrize("present", ["paths", "nodes", "edges", "districts", "landmarks"])

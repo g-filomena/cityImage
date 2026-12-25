@@ -158,3 +158,5 @@ scripts/district_voronoi.py
 scripts/profile_tests.py
 scripts/profile_notebook_cell.py
 scripts/profile_districts_3d.py
+scripts/prototype_water_area.py
+scripts/barrier_ids_map.py

@@ -171,7 +171,7 @@ def districts(
     config: CityImageConfig,
     barriers: gpd.GeoDataFrame | None = None,
     water: gpd.GeoDataFrame | None = None,
-    river_surfaces: gpd.GeoSeries | None = None,
+    water_area: gpd.GeoSeries | None = None,
 ) -> tuple[gpd.GeoDataFrame | None, gpd.GeoDataFrame]:
     """Partition ``district_edges`` and draw the partitions over the study area: the district
     polygons (None when no partition is kept) and the partitioned streets.
@@ -186,9 +186,10 @@ def districts(
     clipped to the study area, so that they also bound the districts in the wider network.
 
     With ``water`` (the ``"water"`` barriers), the rivers, lakes and sea are
-    left out of the study area (``_without_water``), so no district covers them; so are
-    ``river_surfaces`` (the polygons of rivers and canals, downloaded with the barriers), which
-    play no part in the partition.
+    left out of the study area (``_without_water``), so no district covers them; so is
+    ``water_area``, the water the barriers downloaded with them bound (rivers, lakes, docks and
+    the sea, see ``barriers.water_barriers_from_osm_features``), where nodes lie in it too (a
+    pier).
     """
     weight = config.district_weight
     column = f"p_{weight or 'topo'}"
@@ -227,10 +228,10 @@ def districts(
     study_area = nodes.geometry.union_all().convex_hull
     if water is not None and not water.empty:
         study_area = _without_water(study_area, water, nodes, edges)
-    if river_surfaces is not None and not river_surfaces.empty:
-        rivers = shapely.union_all(river_surfaces.to_crs(nodes.crs).geometry.to_numpy())
-        if not shapely.covers(rivers, study_area):
-            study_area = shapely.difference(study_area, rivers)
+    if water_area is not None and not water_area.empty:
+        wet = shapely.union_all(water_area.to_crs(nodes.crs).geometry.to_numpy())
+        if not shapely.covers(wet, study_area):
+            study_area = shapely.difference(study_area, wet)
     polygons = district_polygons(kept, column, study_area)
     polygons[column] = polygons[column].astype(int)
     polygons = polygons.rename(columns={column: "district"})

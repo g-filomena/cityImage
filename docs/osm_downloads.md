@@ -13,7 +13,7 @@ OpenStreetMap community. This page sets out what a run asks of them and how to k
 |---|---|---|---|
 | Street network, `walk` (the default) | `network_from_osm` | 2 (one per walk filter) | every element |
 | Street network, another type | `network_from_osm` | 1 | every element |
-| Barriers: roads, water, coastline, railways, parks | `barriers_from_osm` | 1 | edges; districts with `district_barriers=True` (then over the district area) |
+| Barriers: roads, water, coastline, railways | `barriers_from_osm` | 1 | edges; districts with `district_barriers=True` (then over the district area) |
 | Buildings | `buildings_from_osm` | 1 | landmarks |
 | Drive network of the district area | `network_from_osm` | 1 | districts (always the drive network) |
 

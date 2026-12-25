@@ -21,9 +21,15 @@ from pyproj import CRS
 from shapely.geometry import LineString
 
 import cityImage
-from cityImage._deprecation import MOVED
+from cityImage._deprecation import MOVED, MOVED_OUT
 
-PUBLIC = {**cityImage._PUBLIC_SYMBOLS, **MOVED}
+# A function that leaves cityImage (MOVED_OUT, park_barriers_from_osm_features) warns before its
+# CRS is checked: it goes in 4.0, and its body is checked through barriers_from_osm_features.
+PUBLIC = {
+    name: module
+    for name, module in {**cityImage._PUBLIC_SYMBOLS, **MOVED}.items()
+    if name not in MOVED_OUT
+}
 
 WORKING = {
     "features_from_osm",
@@ -34,7 +40,6 @@ WORKING = {
     "road_barriers_from_osm_features",
     "water_barriers_from_osm_features",
     "railway_barriers_from_osm_features",
-    "park_barriers_from_osm_features",
     "network_from_file",
     "buildings_from_file",
     "network_from_lines",

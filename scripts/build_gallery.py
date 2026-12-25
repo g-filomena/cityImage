@@ -31,7 +31,10 @@ import osmnx as ox
 
 import cityImage as ci
 
-BOSTON_CONFIG = {"district_resolution": 3}
+# OpenStreetMap tags many of Boston's central streets as primary roads: as barriers they would
+# crowd the edges, which Lynch's interviewees drew along the water, the railways and the
+# expressways.
+BOSTON_CONFIG = {"district_resolution": 3, "include_primary_barriers": False}
 # As in the 2019 paper, Boston's districts partition the drive network within 8 km of City Hall.
 BOSTON_DISTRICT_NETWORK = {
     "place": (42.3603, -71.0580),  # Boston City Hall

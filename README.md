@@ -32,8 +32,8 @@ From a street network, buildings and barriers, cityImage derives Lynch's five el
 
 - **paths**: the streets, scored by angular betweenness on the dual graph;
 - **nodes**: the junctions, scored by betweenness centrality;
-- **edges**: the barriers that structure movement, such as water, railways, large parks and
-  major roads;
+- **edges**: the barriers that structure the city: the shores of rivers, lakes and the sea,
+  railways and major roads;
 - **districts**: partitions of the street network, drawn as the areas nearest their streets;
 - **landmarks**: the buildings, scored on their structural, visual, cultural and pragmatic
   salience.
@@ -114,7 +114,7 @@ Submodules marked *(extra: X)* need the corresponding optional install (see
   iGraph is a core dependency). `append_edges_metrics` takes edge measures
   computed on a `Graph` (`graph_from_gdf`) or a `MultiGraph` (`graph_from_gdf(..., multi=True)`).
 - `cityImage.barriers`: natural and artificial barriers such as rivers,
-  railways, parks, and major roads.
+  railways, and major roads.
 - `cityImage.regions`: districts from network partitions
   (Louvain modularity partitions, with NetworkX).
 - `cityImage.landuse`: land-use derivation, classification, sparse
@@ -148,7 +148,7 @@ img = ci.image_of_the_city(
 
 img.paths       # streets, with angular betweenness (Ab) and lynch_class
 img.nodes       # street nodes, with betweenness (Bc) and lynch_class
-img.edges       # barriers: rivers, railways, major roads, parks
+img.edges       # barriers: shores, railways, major roads
 img.districts   # district polygons
 img.landmarks   # buildings, with their global landmark score (gScore) and lynch_class
 

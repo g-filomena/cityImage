@@ -33,6 +33,7 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "barriers_along": "barriers",
     "barriers_along_edges": "barriers",
     "barriers_from_osm_features": "barriers",
+    "park_barriers_from_osm_features": "barriers",
     "calculate_centrality": "centrality",
     "center_line": "geometry",
     "classify_land_use": "landuse",

@@ -216,7 +216,7 @@ def test_place_downloads_the_drive_network_for_districts(monkeypatch):
         return buildings.copy()
 
     monkeypatch.setattr(osm, "network_from_osm", fake_network)
-    monkeypatch.setattr(osm, "_barriers_and_river_surfaces_from_osm", fake_barriers)
+    monkeypatch.setattr(osm, "_barriers_and_water_from_osm", fake_barriers)
     monkeypatch.setattr(osm, "buildings_from_osm", fake_buildings)
     monkeypatch.setattr(ox, "geocode_to_gdf", fake_geocode)
     with warnings.catch_warnings():
@@ -249,7 +249,7 @@ def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, di
         return pd.concat([barriers, far], ignore_index=True), gpd.GeoSeries([], crs=barriers.crs)
 
     monkeypatch.setattr(osm, "network_from_osm", fake_network)
-    monkeypatch.setattr(osm, "_barriers_and_river_surfaces_from_osm", fake_barriers)
+    monkeypatch.setattr(osm, "_barriers_and_water_from_osm", fake_barriers)
     config = ci.CityImageConfig(min_district_size=3, district_barriers=district_barriers)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)

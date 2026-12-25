@@ -18,9 +18,18 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
   partition (e.g. a city's drive network), given instead of downloaded; it is cleaned and its
   motorways left out as a downloaded one, so several runs can share it.
 - `structuring_barriers(barriers_gdf)`: the barriers that separate the parts of a city (all but
-  the parks), the ones the districts use and so the ones to draw with them.
+  the parks of a layer that holds them), the ones the districts use and so the ones to draw
+  with them.
 - `CityImage.district_streets`: the streets the districts partition, each with its partition
   (missing for a street left out). Not a layer: neither written nor read back.
+- `barriers_from_osm_features(area=...)` and `water_barriers_from_osm_features(area=...)`: the
+  area the features were downloaded over, which tells where the sea is (on the coastline's
+  right, as OSM draws it). The barriers stop at its edge, which is no shore: OSM gives whole a
+  way or a surface reaching beyond it (a motorway, a railway, a river's surface or axis), and
+  these are cut to the area (the park barriers of the deprecated arguments are left whole).
+  `barriers_from_osm` downloads over the polygon OSMnx builds from the query (the place's, the
+  square around a point or an address) and passes it on. Without it the coastline is the shore
+  where it meets land.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
   and the `standardize_*` functions) warn when a frame with rows is in a CRS that does not
   measure in metres.
@@ -40,10 +49,42 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 - **⚠ behaviour** `image_of_the_city`'s districts leave out the water: the study area is split
   along the water barriers (rivers, lakes, the coastline), and the pieces where no node lies (not counting
   nodes on bridges) go, such as lakes, ponds and the sea. A river mapped by its axis alone has
-  nodes on both banks and stays. When the barriers are downloaded, the surfaces of rivers and
-  canals (`natural=water` with `water=river`, `riverbank` or `canal`) are left out too; they are
-  not barriers. Railways and roads act on the partition only
+  nodes on both banks and stays. When the barriers are downloaded, the water area their water
+  barriers bound (rivers, canals, lakes, docks and the sea, see below) is left out too, even
+  where the nodes of a pier or a floating dock lie in it. Railways and roads act on the partition only
   (`district_barriers`), not on the district polygons.
+- **⚠ behaviour** Water barriers are edges between water and land, as in Lynch: the shore of
+  one water area (`water_barriers_from_osm_features`, and so `barriers_from_osm_features`,
+  `barriers_from_osm` and `image_of_the_city`). The area joins the surfaces of rivers and canals
+  (`natural=water` with `water=river`, `riverbank` or `canal`), the lakes over `lakes_area`, the
+  docks (`waterway=dock`, now downloaded with the waterways), the locks (`lock=yes`, as wide as
+  their `width`) and, with `area`, the sea. Islands under 1 ha are water, and so is a gap under
+  50 m between waters (a dam, a lock's gates, surfaces mapped apart at a bridge, a narrower
+  pier). A river whose surface is mapped is a barrier along its banks; its axis (`waterway`),
+  which was the barrier, in the middle of the water, is one only on land, and not as a stub
+  under 100 m off the water or a stretch of 200 m at most joining two waters. The coastline
+  drawn across a river's mouth is no barrier.
+- **⚠ behaviour** `lakes_area` defaults to 50 000 m² (5 ha), was 1000 m²: ponds and lagoons are
+  not edges (`water_barriers_from_osm_features`, `barriers_from_osm_features`).
+- **⚠ behaviour** Parks are no barriers, as they are no edges of Lynch's: `barriers_from_osm`
+  downloads none, `barrier_osm_feature_tags` asks for none, so `barriers_from_osm_features` and
+  `image_of_the_city`'s `edges` hold none. Park barriers are PedSimCity's (`w_parks`); see
+  Deprecated. `explore()` and `plot_city_image` draw the structuring barriers only
+  (`structuring_barriers`), so the parks of a layer of one's own are not drawn.
+- **⚠ behaviour** In the combined layer (`barriers_from_osm`, `barriers_from_osm_features`) a
+  road or a railway is a barrier on land only: its stretch over the water area, on a bridge
+  across a river, is not one (the edge there is the shore); a bridge over land, a viaduct, still
+  is. `road_barriers_from_osm_features` and `railway_barriers_from_osm_features`, which see no
+  water, keep it.
+- `explore()`: where barriers of different kinds run along each other, the band follows the
+  first of water, railway, road, secondary road (a road along the coast, or within 60 m of the
+  water, is the water's edge), and a stretch under 100 m left beside a higher one is not drawn,
+  nor a stretch of road or railway reaching less than 300 m with those it joins in the band (a
+  fragment between two tunnels, a stub at the study area's edge). `plot_city_image` draws its
+  dashed edges along the same lines. The districts are pale
+  tints, deepening towards their core, a different one for neighbours, instead of dots and
+  hatching, which mixed with the hatching of the edges; where two given district polygons
+  overlap, the overlap is left out of both (it went to the district of the nearest node).
 - **⚠ behaviour** `3dvis` divides each sight-line measure by its largest value over the buildings
   reached, instead of rescaling it min-max: only a building no sight line reaches scores 0.
 - The landmark notebooks use the package's default weights.
@@ -53,7 +94,7 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
 - Secondary roads, when included (`include_secondary=True`,
   `CityImageConfig(include_secondary_barriers=True)`), are structuring barriers, as in 3.1.0
   (not in 3.2.0); they keep `barrier_type="secondary_road"`.
-- **⚠ behaviour** `park_barriers_from_osm_features`, and so `barriers_from_osm`, give each park
+- **⚠ behaviour** `park_barriers_from_osm_features` (deprecated, see below) gives each park
   a barrier of its own (one row: its outline, its holes wider than 20 m included); parks less
   than 20 m apart merged into one, and a street between them was within it (`w_parks`).
   `along_within_parks` takes each park's area from its own outline: a park within another is in
@@ -71,6 +112,11 @@ Each works until 4.0, with a `FutureWarning`.
   `assign_structuring_barriers`, `districts_to_edges_from_nodes`, `districts_to_nodes_from_edges`
   and `districts_to_nodes_from_polygons`: assigning streets and nodes to barriers and districts is
   PedSimCity's.
+- `park_barriers_from_osm_features`, `barriers_from_osm(parks_min_area=...)`,
+  `barriers_from_osm_features(parks_gdf=..., parks_min_area=...)` and
+  `CityImageConfig(parks_min_area=...)`: parks are no edges of Lynch's; park barriers are
+  PedSimCity's. A `parks_min_area` given to `barriers_from_osm` or `CityImageConfig` still
+  downloads the parks with the barriers.
 - `polygonise_partitions`: use `district_polygons`.
 - `regions_from_dual_partition` and `regions_from_primal_partition`: `identify_regions_dual` and
   `identify_regions_primal` give the partitioned streets or nodes.
@@ -105,6 +151,8 @@ Each works until 4.0, with a `FutureWarning`.
 
 ### Fixed
 
+- `explore()` writes every fill pattern in the page before the layers that use it: the edges'
+  band was drawn without its hatching.
 - `features_from_osm` and `network_from_osm`, and so every download of `barriers_from_osm`,
   `buildings_from_osm` and `image_of_the_city`, raise a `RuntimeError` when the server answers
   without data (a busy Overpass sends a page that is not JSON); they returned an empty layer, so

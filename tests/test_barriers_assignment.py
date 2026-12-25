@@ -1,6 +1,7 @@
 """Offline tests for barrier assignment and OSM-feature builder options.
 
-Complements ``test_barriers_module.py`` by covering the park-assignment path,
+Complements ``test_barriers_module.py`` by covering the park-assignment path (PedSimCity's,
+deprecated in cityImage: the private bodies),
 ``_barriers_along_one`` directly, and the less-common builder branches.
 """
 
@@ -47,7 +48,8 @@ def _park_barriers():
         geometry=[Polygon([(0, 0), (400, 0), (400, 400), (0, 400)])],
         crs=CRS,
     )
-    return ci.barriers_from_osm_features(parks_gdf=parks, crs=CRS)  # adds barrierID
+    barriers = ci.barriers._park_barriers_from_osm_features(parks, crs=CRS)
+    return barriers.assign(barrierID=range(len(barriers)))
 
 
 def test_along_within_parks_flags_edges_inside_a_park():

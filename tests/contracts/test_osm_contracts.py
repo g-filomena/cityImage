@@ -13,6 +13,8 @@
   MultiPolygons, the same id on a node and a way, heights as text, no feature at all) the
   polygonal buildings at least ``min_area`` large, valid for ``validate_buildings_gdf``, IDs
   0..n-1, heights only with ``keep_osm_heights``.
+- ``barriers_from_osm``: one query, split by kind, gives the barriers of the separate queries
+  over the download area, none a park, none beyond the area's edge.
 - ``features_from_osm`` and ``network_from_osm``: an area with nothing to download is an empty
   layer; a server answering without data (a busy page, not JSON) is an error, never an empty
   layer.
@@ -310,7 +312,14 @@ ROW_CHOICES = (
 def test_barriers_from_osm_is_the_separate_queries(rows, primary, secondary, monkeypatch):
     features = _osm_response(rows)
     copies = inv.snapshot(features)
-    monkeypatch.setattr(osm.ox, "features_from_place", lambda *a, **k: features.copy())
+    from tests.contracts import test_barrier_contracts as bc
+
+    # it cuts the roads and railways (x 0..2000) at x = 1000; the coastline (y = 9000) lies beyond
+    place = bc._polygon(1000, -1000, 16000, 8000)
+    monkeypatch.setattr(
+        osm.ox, "geocode_to_gdf", lambda *a, **k: gpd.GeoDataFrame(geometry=[place], crs=4326)
+    )
+    monkeypatch.setattr(osm.ox, "features_from_polygon", lambda *a, **k: features.copy())
     crs = "EPSG:32632"
     got = ci.barriers_from_osm(
         "Torino", crs=crs, include_primary=primary, include_secondary=secondary
@@ -324,10 +333,13 @@ def test_barriers_from_osm_is_the_separate_queries(rows, primary, secondary, mon
         name: _as_osmnx_returns(features, query).to_crs(crs) for name, query in tags.items()
     }
     expected = ci.barriers_from_osm_features(
-        **separate, crs=crs, include_primary=primary, include_secondary=secondary
+        **separate, crs=crs, include_primary=primary, include_secondary=secondary, area=place
     )
     assert got.crs == expected.crs
     assert len(got) == len(expected)
+    assert "park" not in set(got["barrier_type"]), "the parks among the features are no barriers"
+    within = gpd.GeoSeries([place], crs=4326).to_crs(crs).iloc[0].buffer(1.0)
+    assert got.geometry.within(within).all(), "a barrier reaches beyond the download area"
     assert got["barrierID"].is_unique
     pd.testing.assert_frame_equal(
         pd.DataFrame(got.drop(columns="geometry")).reset_index(drop=True),

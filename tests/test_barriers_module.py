@@ -65,7 +65,7 @@ def test_park_barrier_stays_on_the_park_edge():
     # A street running 5 m outside a park is along it, not within it.
     park = Polygon([(0, 0), (500, 0), (500, 500), (0, 500)])
     parks = gpd.GeoDataFrame({"leisure": ["park"]}, geometry=[park], crs=CRS)
-    barriers = ci.barriers.park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
+    barriers = ci.barriers._park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
     barriers["barrierID"] = range(len(barriers))
     edges = gpd.GeoDataFrame(
         {"edgeID": [1, 2]},
@@ -120,22 +120,10 @@ def test_barriers_from_osm_features_assigns_barrier_ids_and_types():
         geometry=[LineString([(0, 1), (1, 1)])],
         crs=CRS,
     )
-    parks = gpd.GeoDataFrame(
-        {"leisure": ["park"]},
-        geometry=[Polygon([(0, 0), (100, 0), (100, 100), (0, 100)])],
-        crs=CRS,
-    )
-
-    barriers = ci.barriers_from_osm_features(
-        roads_gdf=roads,
-        railways_gdf=railways,
-        parks_gdf=parks,
-        crs=CRS,
-        parks_min_area=100,
-    )
+    barriers = ci.barriers_from_osm_features(roads_gdf=roads, railways_gdf=railways, crs=CRS)
 
     assert barriers["barrierID"].tolist() == list(range(len(barriers)))
-    assert {"road", "railway", "park"}.issubset(set(barriers["barrier_type"]))
+    assert set(barriers["barrier_type"]) == {"road", "railway"}
 
 
 def test_existing_barrier_assignment_semantics_still_work():
@@ -181,8 +169,8 @@ def test_barrier_osm_feature_tags_request_only_the_values_the_extractors_keep():
     assert all(value is not True for query in tags.values() for value in query.values())
     assert set(tags["roads_gdf"]["highway"]) == {"motorway", "trunk", "primary"}
     assert set(tags["railways_gdf"]["railway"]) == {"rail"}
-    assert set(tags["parks_gdf"]["leisure"]) == {"park"}
-    assert set(tags["waterways_gdf"]["waterway"]) == {"river", "canal"}
+    assert "parks_gdf" not in tags, "parks are no barriers"
+    assert set(tags["waterways_gdf"]["waterway"]) == {"river", "canal", "dock"}
 
     wider = ci.barriers.barrier_osm_feature_tags(
         include_primary=False, include_secondary=True, keep_light_rail=True

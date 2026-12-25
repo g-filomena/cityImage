@@ -137,8 +137,8 @@ class CityImageConfig:
         (``network_from_osm``) and give it as ``district_nodes`` and ``district_edges``. When
         the barriers (downloaded or given) hold water, the water is not part of the study area
         (the rivers, lakes and sea that no node lies in); when the barriers are downloaded, nor
-        are the surfaces of rivers and canals (``natural=water`` with ``water=river``,
-        ``riverbank`` or ``canal``), which are not barriers.
+        is the water area their water barriers bound (rivers, lakes, docks and the sea, see
+        ``barriers.water_barriers_from_osm_features``), even where a pier's nodes lie in it.
     district_place, district_download_method, district_distance
         Deprecated, removed in cityImage 4.0: the area whose drive network the districts
         partition, as a query of ``network_from_osm``, instead of the study area and
@@ -169,9 +169,14 @@ class CityImageConfig:
         are, so they should cover the district area. Off by default, as in the 2019 paper.
     random_state
         Seed of the modularity partition; ``None`` draws a different partition on each call.
-    include_primary_barriers, include_secondary_barriers, parks_min_area
+    include_primary_barriers, include_secondary_barriers
         Passed to ``barriers_from_osm``. Secondary roads, when included, are structuring
         barriers like the major roads: with ``district_barriers``, they bound the districts.
+    parks_min_area
+        Deprecated, removed in cityImage 4.0: parks are not Lynch's edges, and ``edges`` holds
+        none. Until then, given, the parks of at least this area (m²) are downloaded with the
+        barriers, as barriers of type ``park`` (neither drawn nor bounding the districts), with
+        a ``FutureWarning``.
     buildings_min_area
         Buildings smaller than this (m²) are not downloaded (``buildings_from_osm``).
     landmark_scoring
@@ -200,7 +205,7 @@ class CityImageConfig:
     random_state: int | None = 0
     include_primary_barriers: bool = True
     include_secondary_barriers: bool = False
-    parks_min_area: float = 100000
+    parks_min_area: float | None = None  # deprecated
     buildings_min_area: float | None = 200
     landmark_scoring: LandmarkScoringConfig = field(default_factory=LandmarkScoringConfig)
     structural_kwargs: Mapping[str, Any] = field(default_factory=_default_structural_kwargs)
@@ -221,6 +226,7 @@ class CityImageConfig:
             "district_place": self.district_place is not None,
             "district_download_method": self.district_download_method != "OSMplace",
             "district_distance": self.district_distance is not None,
+            "parks_min_area": self.parks_min_area is not None,
         }
         for name, given in deprecated.items():
             if given:
@@ -495,16 +501,18 @@ def image_of_the_city(
             )
 
     result_edges = None
-    river_surfaces = None  # downloaded with the barriers; only cut from the districts' drawing
+    # Downloaded with the barriers: the water area their water barriers bound, cut from the
+    # districts' drawing.
+    water_area = None
     barriers_for_districts = network is not None and config.district_barriers
     if "edges" in requested or barriers_for_districts:
         query = network.barriers_area if barriers_for_districts and network else study_query
         if barriers is None and query is not None:
-            from .osm import _barriers_and_river_surfaces_from_osm
+            from .osm import _barriers_and_water_from_osm
 
             # Over the district area, the barriers bound the districts there too; the edges
             # keep only their stretch within the study area.
-            barriers, river_surfaces = _barriers_and_river_surfaces_from_osm(
+            barriers, water_area = _barriers_and_water_from_osm(
                 query[0],
                 download_method=query[1],
                 crs=crs,
@@ -540,7 +548,7 @@ def image_of_the_city(
             config,
             barriers=barriers if config.district_barriers else None,
             water=water,
-            river_surfaces=river_surfaces,
+            water_area=water_area,
         )
 
     landmarks = None

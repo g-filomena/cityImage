@@ -8,7 +8,9 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
 - every node has the integer district of the polygon it lies in, and no gateway; the district
   polygons are valid and tile the study area (the hull of the nodes): they cover it and do not
   overlap; with a coastline among the barriers, they tile it without the sea; downloaded with
-  the barriers, a river's surface is left out of them too, and is no barrier;
+  the barriers, a river's surface is left out of them too (its banks are a water barrier), and
+  so is the sea side of the coastline (its right, as OSM draws it), a pier's node there
+  notwithstanding;
 - every building comes back, with its ID, and its scores are NaN only where the schema's rules
   allow (``schema._SCORE_NAN_RULES``);
 - the result does not depend on the order of the rows or on the IDs of nodes and streets;
@@ -202,20 +204,22 @@ def test_the_districts_leave_out_the_water(image):
     assert _districts_by_points(img) == _districts_by_points(image)
 
 
-def _with_river_surface(monkeypatch, surface):
-    """``image_of_the_city`` on a place whose network is the catalogue's city and whose barrier
-    download holds only ``surface``, mapped as a river's (``natural=water``, ``water=river``);
-    no surface: the download holds nothing."""
+def _with_download(monkeypatch, features_downloaded=()):
+    """``image_of_the_city`` around the catalogue's city, whose network it is, with a barrier
+    download holding only ``features_downloaded``, pairs of OSM tags and a geometry; the
+    download area is the square OSMnx builds around the city's centre."""
     nodes, edges = cat.network_in("city", "id_index")
+    hull = edges.geometry.union_all().convex_hull
+    centre = gpd.GeoSeries([hull.centroid], crs=cat.CRS).to_crs(4326).iloc[0]
+    reach = max(hull.centroid.distance(Point(xy)) for xy in hull.exterior.coords) + 1000
 
     def network(query, **kwargs):
         return nodes.copy(), edges.copy()
 
     def features(query, tags, **kwargs):
-        rows = [] if surface is None else [surface]
         return gpd.GeoDataFrame(
-            {"natural": ["water"] * len(rows), "water": ["river"] * len(rows)},
-            geometry=gpd.GeoSeries(rows, crs=cat.CRS),
+            pd.DataFrame([t for t, _ in features_downloaded], columns=["natural", "water"]),
+            geometry=gpd.GeoSeries([g for _, g in features_downloaded], crs=cat.CRS),
             crs=cat.CRS,
         )
 
@@ -224,9 +228,9 @@ def _with_river_surface(monkeypatch, surface):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         return ci.image_of_the_city(
-            (0.0, 0.0),
+            (centre.y, centre.x),
             download_method="distance_from_point",
-            distance=500,
+            distance=reach,
             crs=cat.CRS,
             elements=("nodes", "edges", "districts"),
             config=CONFIG,
@@ -234,17 +238,18 @@ def _with_river_surface(monkeypatch, surface):
 
 
 def test_the_districts_leave_out_a_rivers_surface(monkeypatch):
-    """A river's surface, downloaded with the barriers, is cut from the districts' drawing only:
-    it is no barrier, and the nodes on land keep their districts."""
-    plain = _with_river_surface(monkeypatch, None)
+    """A river's surface, downloaded with the barriers, is cut from the districts' drawing; its
+    banks are the water barrier, and the nodes on land keep their districts."""
+    plain = _with_download(monkeypatch)
     hull = plain.nodes.geometry.union_all().convex_hull
     xmin, ymin, xmax, ymax = hull.bounds
     middle, half = (ymin + ymax) / 2, (ymax - ymin) / 20
     river = box(xmin - 10, middle - half, xmax + 10, middle + half)
-    img = _with_river_surface(monkeypatch, river)
+    img = _with_download(monkeypatch, [({"natural": "water", "water": "river"}, river)])
     water, land = hull.intersection(river), hull.difference(river)
     districts = img.districts.geometry.union_all()
-    assert img.edges is None  # no barrier
+    assert set(img.edges["barrier_type"]) == {"water"}
+    assert img.edges.geometry.within(river.boundary.buffer(1e-6)).all()  # its banks
     assert water.area > 0 and districts.intersection(water).area < 1e-6 * water.area
     assert land.difference(districts).area < 1e-6 * land.area
     assert abs(img.districts.geometry.area.sum() - land.area) < 1e-6 * land.area
@@ -255,6 +260,41 @@ def test_the_districts_leave_out_a_rivers_surface(monkeypatch):
     }
     kept = [by_point[(p.x, p.y)] for p in img.nodes.geometry[on_land]]
     assert _same_grouping(kept, list(_node_districts(img)[on_land]))
+
+
+def _pier(nodes):
+    """A coastline cutting off a corner of the study area (the hull of ``nodes``) where a node
+    lies, as at the end of a pier, drawn as OSM draws it, with the sea (the corner) on its right,
+    and running on across the download area; and the corner."""
+    hull = nodes.geometry.union_all().convex_hull
+    coords = np.array(hull.exterior.coords)[:-1]
+    for i in range(len(coords)):
+        tip, a, b = coords[i], coords[i - 1], coords[(i + 1) % len(coords)]
+        for f in (0.3, 0.2, 0.1, 0.05):
+            p, q = tip + (a - tip) * f, tip + (b - tip) * f
+            corner = Polygon([tip, p, q])
+            if nodes.geometry.intersects(corner).sum() == 1:  # the tip's node alone
+                along = (q - p) / np.hypot(*(q - p))
+                coast = np.array([p - along * 1e5, q + along * 1e5])
+                along = coast[1] - coast[0]
+                if np.dot(tip - p, [along[1], -along[0]]) < 0:  # the corner on the left
+                    coast = coast[::-1]
+                return LineString(coast), corner
+    raise AssertionError("no corner of the study area holds a node alone")
+
+
+def test_the_districts_leave_out_the_sea_side_of_a_downloaded_coastline(monkeypatch):
+    """A coastline downloaded with the barriers tells the sea by its side, as OSM draws it: a
+    corner of the study area on its right is left out of the districts even though a node lies
+    there (a pier); the rest is tiled."""
+    plain = _with_download(monkeypatch)
+    coast, sea = _pier(plain.nodes)
+    img = _with_download(monkeypatch, [({"natural": "coastline"}, coast)])
+    land = plain.nodes.geometry.union_all().convex_hull.difference(sea)
+    districts = img.districts.geometry
+    assert sea.area > 0 and districts.union_all().intersection(sea).area < 1e-6 * sea.area
+    assert land.difference(districts.union_all()).area < 1e-6 * land.area
+    assert abs(districts.area.sum() - land.area) < 1e-6 * land.area
 
 
 def _node_districts(img):

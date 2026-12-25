@@ -166,9 +166,7 @@ def _barriers_from_osmnx_features():
         water_gdf=_osm_features_from_place({"natural": "water"}),
         coastline_gdf=_osm_features_from_place({"natural": "coastline"}),
         railways_gdf=_osm_features_from_place({"railway": True}),
-        parks_gdf=_osm_features_from_place({"leisure": True}),
         crs=crs_susa,
-        parks_min_area=200,
     )
 
 

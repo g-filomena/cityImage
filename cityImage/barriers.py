@@ -22,6 +22,7 @@ The old live OSM-loading functions were intentionally removed from the core API.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import geopandas as gpd
@@ -37,13 +38,16 @@ from shapely.geometry import (
 )
 from shapely.ops import unary_union
 
-from ._deprecation import warn_moved_out
+from ._deprecation import warn_deprecated_argument, warn_moved_out
 from .geometry import _working_crs
+from .network import _tagged
 
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
 PRIMARY_ROAD_BARRIER_HIGHWAYS = {"primary"}
 SECONDARY_ROAD_BARRIER_HIGHWAYS = {"secondary"}
 WATERWAY_BARRIER_VALUES = {"river", "canal"}
+# Waterways mapped as areas that are part of the water area: docks and basins.
+WATERWAY_AREA_VALUES = {"dock"}
 EXCLUDED_WATER_VALUES = {
     "river",
     "stream",
@@ -53,12 +57,14 @@ EXCLUDED_WATER_VALUES = {
     "reservoir",
     "bay",
 }
-# The ``water`` values of the surfaces of rivers and canals (``natural=water``): not barriers (the
-# river is its axis), only left out of the districts' drawing.
+# The ``water`` values of the surfaces of rivers and canals (``natural=water``), part of the
+# water area whatever their size.
 RIVER_SURFACE_VALUES = {"river", "riverbank", "canal"}
 RAILWAY_BARRIER_VALUES = {"rail"}
 LIGHT_RAILWAY_BARRIER_VALUES = {"light_rail", "tram"}
 PARK_LEISURE_VALUES = {"park"}
+# m²: the parks kept by the deprecated park barriers (``park_barriers_from_osm_features``).
+_PARKS_MIN_AREA = 100000
 
 
 def barrier_osm_feature_tags(
@@ -70,8 +76,8 @@ def barrier_osm_feature_tags(
     """Return the OSM tag queries for the features the barrier extractors keep.
 
     Each query names only the values its extractor retains, so a download fetches
-    motorways rather than every highway feature, parks rather than every leisure
-    feature. Pass the same flags as to :func:`barriers_from_osm_features`.
+    motorways rather than every highway feature. Pass the same flags as to
+    :func:`barriers_from_osm_features`. Parks are no barriers: no query fetches them.
     """
     highways = set(ROAD_BARRIER_HIGHWAYS)
     if include_primary:
@@ -83,11 +89,10 @@ def barrier_osm_feature_tags(
         railways |= LIGHT_RAILWAY_BARRIER_VALUES
     return {
         "roads_gdf": {"highway": sorted(highways)},
-        "waterways_gdf": {"waterway": sorted(WATERWAY_BARRIER_VALUES)},
+        "waterways_gdf": {"waterway": sorted(WATERWAY_BARRIER_VALUES | WATERWAY_AREA_VALUES)},
         "water_gdf": {"natural": "water"},
         "coastline_gdf": {"natural": "coastline"},
         "railways_gdf": {"railway": sorted(railways)},
-        "parks_gdf": {"leisure": sorted(PARK_LEISURE_VALUES)},
     }
 
 
@@ -210,55 +215,296 @@ def water_barriers_from_osm_features(
     water_gdf: gpd.GeoDataFrame | None = None,
     coastline_gdf: gpd.GeoDataFrame | None = None,
     crs: Any = None,
-    lakes_area: float = 1000,
+    lakes_area: float = 50000,
     min_lake_boundary_length: float = 500,
+    area: Any = None,
 ) -> gpd.GeoDataFrame:
     """Build water barrier features from already-downloaded OSM water features.
 
-    Rivers, canals, lakes and the coastline are all ``"water"`` barriers.
+    A water barrier is an edge between water and land, as in Lynch: the shore of the water area.
+    The water area joins the surfaces of rivers and canals (``natural=water`` with a ``water`` in
+    ``RIVER_SURFACE_VALUES``), the lakes of more than ``lakes_area`` m² (the other
+    ``natural=water``, not in ``EXCLUDED_WATER_VALUES``, with an outline of at least
+    ``min_lake_boundary_length`` m), the docks (``waterway=dock``), the locks (a ``waterway``
+    with ``lock=yes``, as wide as its ``width``) and the sea. Islands under 1 ha are water, and so
+    is a gap under 50 m between waters (a dam, a lock's gates, surfaces mapped apart at a bridge,
+    a narrower pier). The axis of a river or a canal (``waterway``) is a barrier only on land,
+    where no surface is mapped, and not as a stub under 100 m off the water or a stretch of
+    200 m at most joining two waters.
+
+    ``area`` is the area the features were downloaded over: a polygon in longitude/latitude, as
+    the ``polygon`` downloads take it, or a GeoSeries or GeoDataFrame. The sea is the part of it
+    on the right of the coastline (OSM draws the coastline with the land on its left), and the
+    water area and the axes stop at its edge, which is no shore: a river's surface or axis
+    reaching beyond it comes whole from OSM, the water around it does not. Without ``area`` the
+    sea is not known: the coastline is the shore where it meets land, not where it runs across
+    a river's mouth.
     """
+    barriers, _ = _water(
+        waterways_gdf,
+        water_gdf,
+        coastline_gdf,
+        crs,
+        lakes_area=lakes_area,
+        min_lake_boundary_length=min_lake_boundary_length,
+        area=area,
+    )
+    return barriers
+
+
+# Square metres: an island smaller than this is part of the water around it.
+_ISLAND_MIN_AREA = 10000.0
+# Metres: the water area is closed by this distance (grown by it, then shrunk), so that a gap
+# narrower than twice it is water.
+_WATER_CLOSING = 25.0
+# Metres: the width of a lock whose ``width`` gives none.
+_LOCK_WIDTH = 10.0
+# Metres: an axis this near the water area runs on it, and an axis' end this near the water
+# ends on it.
+_AXIS_ON_WATER = 5.0
+_END_ON_WATER = 15.0
+# Metres: a piece of axis shorter than this with an end on the water is a stub; one of this
+# length at most with both ends on it joins two waters.
+_STUB = 100.0
+_GAP_MAX = 200.0
+# Metres: the width of the strips along either side of the coastline that tell the sea's side,
+# and how near the download area's edge the water area's outline lies on it.
+_SIDE_STRIP = 1.0
+_ON_EDGE = 1.0
+
+
+def _water(
+    waterways_gdf: gpd.GeoDataFrame | None,
+    water_gdf: gpd.GeoDataFrame | None,
+    coastline_gdf: gpd.GeoDataFrame | None,
+    crs: Any,
+    *,
+    lakes_area: float,
+    min_lake_boundary_length: float,
+    area: Any,
+) -> tuple[gpd.GeoDataFrame, Any]:
+    """The water barriers (``water_barriers_from_osm_features``) and the water area they bound,
+    a geometry in their CRS, None without water."""
     crs = _working_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
-    parts: list[gpd.GeoDataFrame] = []
-
     waterways = _as_projected(waterways_gdf, crs)
-    if not waterways.empty:
-        waterways = _ensure_column(waterways, "waterway")
-        waterways = waterways[waterways["waterway"].isin(WATERWAY_BARRIER_VALUES)].copy()
-        parts.append(_geometries_to_lines(waterways, barrier_type="water", crs=crs))
+    for column in ("waterway", "lock", "width"):
+        waterways = _ensure_column(waterways, column)
+    water = _ensure_column(_as_projected(water_gdf, crs), "water")
+    coastline = _coastline_lines(coastline_gdf, crs)
+    frames_crs = next(
+        (frame.crs for frame in (waterways, water, coastline) if frame.crs is not None), None
+    )
+    download_area = _download_area(area, crs if crs is not None else frames_crs)
+    # the coastline's ways joined into lines, each still drawn with the sea on its right
+    coast = shapely.get_parts(
+        shapely.line_merge(
+            shapely.multilinestrings(shapely.get_parts(coastline.to_numpy())), directed=True
+        )
+    )
+    water_area = _water_area(
+        waterways, water, coast, download_area, lakes_area, min_lake_boundary_length
+    )
+    # the axes against all the water, beyond the download area too, where an axis still runs in
+    # its river
+    axes = _axes_on_land(waterways, water_area, coast)
+    if water_area is not None and download_area is not None:
+        # a polygon reaching beyond the download area comes whole, the water around it does not:
+        # the water area stops at the area's edge
+        clipped = shapely.get_parts(shapely.intersection(water_area, download_area))
+        clipped = clipped[np.isin(shapely.get_type_id(clipped), (3, 6))]  # Polygon, MultiPolygon
+        water_area = shapely.union_all(clipped) if len(clipped) else None
+    if axes is not None and download_area is not None:
+        axes = _lines_within(axes, download_area)
 
-    water = _as_projected(water_gdf, crs)
-    if not water.empty:
-        if "water" in water.columns:
-            water = water[~water["water"].isin(EXCLUDED_WATER_VALUES)].copy()
-        water["area"] = water.geometry.area
-        water = water[water["area"] > lakes_area].copy()
-        lakes = _geometries_to_lines(water, barrier_type="water", crs=crs)
-        if not lakes.empty:
-            lakes["length"] = lakes.geometry.length
-            lakes = lakes[lakes["length"] >= min_lake_boundary_length].drop(columns=["length"])
-        parts.append(lakes)
+    lines: list[Any] = []
+    if water_area is not None:
+        shore = water_area.boundary
+        if download_area is not None:
+            shore = shapely.difference(shore, shapely.buffer(download_area.boundary, _ON_EDGE))
+        lines.append(shore)
+    if download_area is None and len(coast):
+        # Without the sea, the coastline is the shore; where it runs along the water area (across
+        # a river's mouth) the two have water on both sides.
+        coast_line = shapely.union_all(coast)
+        if water_area is not None:
+            lines = [shapely.difference(lines[0], shapely.buffer(coast_line, _ON_EDGE))]
+            coast_line = shapely.difference(coast_line, shapely.buffer(water_area, _ON_EDGE))
+        lines.append(coast_line)
+    if axes is not None:
+        lines.append(axes)
 
-    coastline = _as_projected(coastline_gdf, crs)
-    if not coastline.empty:
-        parts.append(_geometries_to_lines(coastline, barrier_type="water", crs=crs))
+    lines = [line for line in lines if not line.is_empty]
+    if not lines:
+        return _empty_barriers(crs=crs, barrier_type="water"), water_area
+    merged = shapely.line_merge(shapely.union_all(lines))
+    return _features_gdf(_simplify_barrier(merged), crs=crs, barrier_type="water"), water_area
 
-    parts = [part for part in parts if not part.empty]
+
+def _download_area(area: Any, crs: Any) -> Any:
+    """``area`` (see ``water_barriers_from_osm_features``) as one geometry in ``crs``; None
+    without it."""
+    if area is None:
+        return None
+    if isinstance(area, gpd.GeoDataFrame):
+        area = area.geometry
+    if isinstance(area, gpd.GeoSeries):
+        series = area if area.crs is not None else area.set_crs("EPSG:4326")
+    else:
+        series = gpd.GeoSeries([area], crs="EPSG:4326")
+    if crs is not None:
+        series = series.to_crs(crs)
+    geometry = series.union_all()
+    return None if geometry is None or geometry.is_empty else geometry
+
+
+def _lines_within(geometry: Any, download_area: Any, water_area: Any = None) -> Any:
+    """The lines of ``geometry`` within ``download_area`` and off ``water_area`` (either may be
+    None), None when no line is."""
+    if download_area is not None:
+        geometry = shapely.intersection(geometry, download_area)
+    if water_area is not None:
+        geometry = shapely.difference(geometry, water_area)
+    parts = shapely.get_parts(shapely.get_parts(geometry))
+    # a LineString, not a point it only touches, nor the empty line left of one all outside
+    lines = parts[(shapely.get_type_id(parts) == 1) & ~shapely.is_empty(parts)]
+    if not len(lines):
+        return None
+    return lines[0] if len(lines) == 1 else shapely.line_merge(shapely.multilinestrings(lines))
+
+
+def _on_land_within(
+    barriers: gpd.GeoDataFrame, download_area: Any, water_area: Any
+) -> gpd.GeoDataFrame:
+    """``barriers`` cut to ``download_area`` (OSM gives whole a way that reaches beyond it) and
+    off ``water_area``: over the water, on a bridge, the edge is the water's."""
+    if (download_area is None and water_area is None) or barriers.empty:
+        return barriers
+    cut = [_lines_within(geometry, download_area, water_area) for geometry in barriers.geometry]
+    barriers = barriers.copy()
+    barriers[barriers.geometry.name] = gpd.GeoSeries(cut, index=barriers.index, crs=barriers.crs)
+    return barriers[barriers.geometry.notna()]
+
+
+def _water_area(
+    waterways: gpd.GeoDataFrame,
+    water: gpd.GeoDataFrame,
+    coast: np.ndarray,
+    download_area: Any,
+    lakes_area: float,
+    min_lake_boundary_length: float,
+) -> Any:
+    """The water area (see ``water_barriers_from_osm_features``): the surfaces of rivers and
+    canals, the lakes, the docks, the locks and the sea (``_sea``) joined, with their islands
+    under ``_ISLAND_MIN_AREA`` and their gaps under twice ``_WATER_CLOSING`` filled. None
+    without water."""
+    surfaces = water[water.geom_type.isin(["Polygon", "MultiPolygon"])]
+    rivers = surfaces.geometry[surfaces["water"].isin(RIVER_SURFACE_VALUES)]
+    lakes = surfaces.geometry[~surfaces["water"].isin(EXCLUDED_WATER_VALUES)]
+    lakes = lakes[(lakes.area > lakes_area) & (lakes.boundary.length >= min_lake_boundary_length)]
+    polygonal = waterways.geom_type.isin(["Polygon", "MultiPolygon"])
+    docks = waterways.geometry[polygonal & waterways["waterway"].isin(WATERWAY_AREA_VALUES)]
+    locks = waterways[~polygonal & waterways["lock"].map(_tagged)]
+    lock_areas = [
+        shapely.buffer(geometry, _lock_width(width) / 2, cap_style="flat")
+        for geometry, width in zip(locks.geometry, locks["width"], strict=True)
+    ]
+    sea = _sea(coast, download_area)
+    parts = [*rivers, *lakes, *docks, *lock_areas, *([sea] if sea is not None else [])]
     if not parts:
-        return _empty_barriers(crs=crs, barrier_type="water")
+        return None
+    area = _without_islets(shapely.union_all(parts))
+    closed = shapely.buffer(
+        shapely.buffer(area, _WATER_CLOSING, quad_segs=4), -_WATER_CLOSING, quad_segs=4
+    )
+    # the closing only adds: joined with the area, which keeps its outline where no gap closes
+    # (the buffers' arcs, drawn as chords, would cut its corners)
+    area = _without_islets(shapely.union(area, closed))
+    return None if area.is_empty else area
 
-    water_all = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
-    return _geometries_to_lines(water_all, barrier_type="water", crs=crs)
+
+def _without_islets(area: Any) -> Any:
+    """``area`` with its holes under ``_ISLAND_MIN_AREA`` filled."""
+    return shapely.union_all(
+        [
+            Polygon(
+                polygon.exterior,
+                [ring for ring in polygon.interiors if Polygon(ring).area >= _ISLAND_MIN_AREA],
+            )
+            for polygon in shapely.get_parts(area)
+            if isinstance(polygon, Polygon)
+        ]
+    )
 
 
-def _river_surfaces(water_gdf: gpd.GeoDataFrame | None, crs: Any = None) -> gpd.GeoSeries:
-    """The surfaces of rivers and canals among ``water_gdf`` (``natural=water`` with a ``water``
-    in ``RIVER_SURFACE_VALUES``), as polygons in ``crs``."""
-    water = _as_projected(water_gdf, crs)
-    if water.empty or "water" not in water.columns:
-        return gpd.GeoSeries([], crs=water.crs if water.crs is not None else crs)
-    surfaces = water.geometry[water["water"].isin(RIVER_SURFACE_VALUES)]
-    surfaces = surfaces[surfaces.geom_type.isin(["Polygon", "MultiPolygon"])]
-    return surfaces.reset_index(drop=True)
+def _lock_width(value: Any) -> float:
+    """A lock's ``width`` in metres, its first number; ``_LOCK_WIDTH`` when it gives none."""
+    if isinstance(value, str):
+        match = re.match(r"\s*(\d+(?:\.\d+)?)", value)
+        if match and float(match.group(1)) > 0:
+            return float(match.group(1))
+    elif isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+        return float(value)
+    return _LOCK_WIDTH
+
+
+def _sea(coast: np.ndarray, download_area: Any) -> Any:
+    """The sea within ``download_area``: the faces the coastline cuts it into that lie more on
+    the coastline's right, where OSM draws the sea, than on its left. None without either."""
+    if download_area is None or len(coast) == 0:
+        return None
+    # the coastline up to just beyond the area's edge, so that it crosses the edge and the
+    # noding cuts the area there (a piece ending on the edge misses it by a rounding error)
+    inside = shapely.intersection(coast, shapely.buffer(download_area, _ON_EDGE))
+    inside = inside[~shapely.is_empty(inside)]
+    if len(inside) == 0:
+        return None
+    noded = shapely.node(shapely.union_all([download_area.boundary, *inside]))
+    faces = shapely.get_parts(shapely.polygonize(shapely.get_parts(noded)))
+    faces = faces[shapely.within(shapely.point_on_surface(faces), download_area)]
+    right = shapely.union_all(shapely.buffer(coast, -_SIDE_STRIP, single_sided=True))
+    left = shapely.union_all(shapely.buffer(coast, _SIDE_STRIP, single_sided=True))
+    on_right = shapely.area(shapely.intersection(faces, right))
+    on_left = shapely.area(shapely.intersection(faces, left))
+    sea = faces[on_right > on_left]
+    return shapely.union_all(sea) if len(sea) else None
+
+
+def _axes_on_land(waterways: gpd.GeoDataFrame, water_area: Any, coast: np.ndarray) -> Any:
+    """The axes of the rivers and canals of ``waterways`` (not their locks) on land: off the
+    water area, without the stubs ending on the water (the area or the coastline) and the pieces
+    joining two waters (``_STUB``, ``_GAP_MAX``). None without any."""
+    axes = waterways.geometry[
+        waterways["waterway"].isin(WATERWAY_BARRIER_VALUES)
+        & ~waterways["lock"].map(_tagged)
+        & waterways.geom_type.isin(["LineString", "MultiLineString"])
+    ]
+    if axes.empty:
+        return None
+    lines = shapely.union_all(axes.to_numpy())
+    if water_area is not None:
+        lines = shapely.difference(lines, shapely.buffer(water_area, _AXIS_ON_WATER))
+    pieces = shapely.get_parts(shapely.line_merge(lines))
+    pieces = pieces[shapely.length(pieces) > 0]
+    shores = [geometry for geometry in (water_area, *coast) if geometry is not None]
+    if shores and len(pieces):
+        reach = shapely.union_all(shores)
+        starts_on = shapely.dwithin(reach, shapely.get_point(pieces, 0), _END_ON_WATER)
+        ends_on = shapely.dwithin(reach, shapely.get_point(pieces, -1), _END_ON_WATER)
+        length = shapely.length(pieces)
+        stub = (starts_on | ends_on) & (length < _STUB)
+        gap = starts_on & ends_on & (length <= _GAP_MAX)
+        pieces = pieces[~stub & ~gap]
+    return shapely.union_all(pieces) if len(pieces) else None
+
+
+def _coastline_lines(coastline_gdf: gpd.GeoDataFrame | None, crs: Any = None) -> gpd.GeoSeries:
+    """The lines of ``coastline_gdf`` (``natural=coastline``) in ``crs``, each in the direction
+    OSM draws it: the land on its left, the sea on its right."""
+    coastline = _as_projected(coastline_gdf, crs)
+    if coastline.empty:
+        return gpd.GeoSeries([], crs=coastline.crs if coastline.crs is not None else crs)
+    lines = coastline.geometry[coastline.geom_type.isin(["LineString", "MultiLineString"])]
+    return lines.reset_index(drop=True)
 
 
 def railway_barriers_from_osm_features(
@@ -293,17 +539,14 @@ def railway_barriers_from_osm_features(
     return _features_gdf(_simplify_barrier(outline), crs=crs, barrier_type="railway")
 
 
-def park_barriers_from_osm_features(
+def _park_barriers_from_osm_features(
     parks_gdf: gpd.GeoDataFrame | None,
     crs: Any = None,
     *,
-    min_area: float = 100000,
+    min_area: float = _PARKS_MIN_AREA,
 ) -> gpd.GeoDataFrame:
-    """Build park barrier features from already-downloaded OSM leisure features.
-
-    Each park of at least ``min_area`` is one ``"park"`` barrier, its outline; parks are never
-    merged, however near.
-    """
+    """``park_barriers_from_osm_features``: each park of at least ``min_area`` is one ``"park"``
+    barrier, its outline; parks are never merged, however near."""
     crs = _working_crs(crs, parks_gdf)
     parks = _as_projected(parks_gdf, crs)
     if parks.empty:
@@ -335,57 +578,123 @@ def barriers_from_osm_features(
     crs: Any = None,
     include_primary: bool = True,
     include_secondary: bool = False,
-    lakes_area: float = 1000,
-    parks_min_area: float = 100000,
+    lakes_area: float = 50000,
+    parks_min_area: float | None = None,
     keep_light_rail: bool = False,
+    area: Any = None,
 ) -> gpd.GeoDataFrame:
-    """Build a combined cityImage barrier layer from already-downloaded OSM features.
+    """Build a combined cityImage barrier layer from already-downloaded OSM features: roads,
+    water and railways (``barrier_type`` ``road``, ``secondary_road``, ``water``, ``railway``).
 
     The barrier rules measure areas, lengths and buffers in metres: a ``crs`` must be projected in
     metres, and with ``crs=None`` input in another CRS (longitude/latitude, feet, Mercator) is
     projected to the UTM zone of the joint extent, one CRS for every barrier type.
+
+    ``area`` is the area the features were downloaded over, which tells where the sea is (see
+    :func:`water_barriers_from_osm_features`). The barriers stop at its edge: OSM gives whole a
+    way or a surface that reaches beyond it. Roads and railways are barriers on land only: over
+    the water area, on a bridge, the edge is the shore; on land a bridge or a viaduct is still one.
+
+    ``parks_gdf`` and ``parks_min_area`` are deprecated, removed in cityImage 4.0: parks are not
+    Lynch's edges. Until then, parks given as ``parks_gdf`` are barriers of type ``park`` (those
+    of at least ``parks_min_area`` m², 100 000 by default), with a ``FutureWarning``.
     """
+    if parks_gdf is not None:
+        warn_deprecated_argument("barriers_from_osm_features", "parks_gdf")
+    if parks_min_area is not None:
+        warn_deprecated_argument("barriers_from_osm_features", "parks_min_area")
+    barriers, _ = _barriers_and_water(
+        roads_gdf=roads_gdf,
+        waterways_gdf=waterways_gdf,
+        water_gdf=water_gdf,
+        coastline_gdf=coastline_gdf,
+        railways_gdf=railways_gdf,
+        parks_gdf=parks_gdf,
+        crs=crs,
+        include_primary=include_primary,
+        include_secondary=include_secondary,
+        lakes_area=lakes_area,
+        parks_min_area=parks_min_area,
+        keep_light_rail=keep_light_rail,
+        area=area,
+    )
+    return barriers
+
+
+def _barriers_and_water(
+    *,
+    roads_gdf: gpd.GeoDataFrame | None,
+    waterways_gdf: gpd.GeoDataFrame | None,
+    water_gdf: gpd.GeoDataFrame | None,
+    coastline_gdf: gpd.GeoDataFrame | None,
+    railways_gdf: gpd.GeoDataFrame | None,
+    crs: Any,
+    include_primary: bool,
+    include_secondary: bool,
+    lakes_area: float,
+    keep_light_rail: bool,
+    area: Any,
+    parks_gdf: gpd.GeoDataFrame | None = None,
+    parks_min_area: float | None = None,
+) -> tuple[gpd.GeoDataFrame, Any]:
+    """``barriers_from_osm_features``, and the water area its water barriers bound (a geometry
+    in its CRS, None without water). ``parks_gdf`` and ``parks_min_area`` are the deprecated
+    arguments' (park barriers, until 4.0)."""
     crs = _working_crs(
         crs, roads_gdf, waterways_gdf, water_gdf, coastline_gdf, railways_gdf, parks_gdf
     )
+    water, water_area = _water(
+        waterways_gdf,
+        water_gdf,
+        coastline_gdf,
+        crs,
+        lakes_area=lakes_area,
+        min_lake_boundary_length=500,
+        area=area,
+    )
+    download_area = _download_area(area, crs)
     parts = [
-        road_barriers_from_osm_features(
-            roads_gdf,
-            crs=crs,
-            include_primary=include_primary,
-            include_secondary=include_secondary,
+        _on_land_within(
+            road_barriers_from_osm_features(
+                roads_gdf,
+                crs=crs,
+                include_primary=include_primary,
+                include_secondary=include_secondary,
+            ),
+            download_area,
+            water_area,
         ),
-        water_barriers_from_osm_features(
-            waterways_gdf=waterways_gdf,
-            water_gdf=water_gdf,
-            coastline_gdf=coastline_gdf,
-            crs=crs,
-            lakes_area=lakes_area,
+        water,
+        _on_land_within(
+            railway_barriers_from_osm_features(
+                railways_gdf,
+                crs=crs,
+                keep_light_rail=keep_light_rail,
+            ),
+            download_area,
+            water_area,
         ),
-        railway_barriers_from_osm_features(
-            railways_gdf,
-            crs=crs,
-            keep_light_rail=keep_light_rail,
-        ),
-        park_barriers_from_osm_features(
+        # whole: a park's area is built from its outline (_park_areas), and a cut ring bounds none
+        _park_barriers_from_osm_features(
             parks_gdf,
             crs=crs,
-            min_area=parks_min_area,
+            min_area=_PARKS_MIN_AREA if parks_min_area is None else parks_min_area,
         ),
     ]
     parts = [part for part in parts if not part.empty]
 
     if not parts:
-        return gpd.GeoDataFrame(
+        empty = gpd.GeoDataFrame(
             {"barrierID": pd.Series(dtype="int64"), "barrier_type": pd.Series(dtype="object")},
             geometry=gpd.GeoSeries([], crs=crs),
             crs=crs,
         )
+        return empty, water_area
 
     barriers = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=crs)
     barriers = barriers.reset_index(drop=True)
     barriers["barrierID"] = barriers.index.astype(int)
-    return barriers
+    return barriers, water_area
 
 
 def _along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -558,7 +867,7 @@ def structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """The structuring barriers of ``barriers_gdf``: those that separate the parts of a city and
     bound its districts (``water``, ``railway``, ``road``, and ``secondary_road`` when the
     secondary roads were included), without parks, which bound places without dividing the
-    city.
+    city (cityImage builds none; a layer of one's own, as PedSimCity's, may hold them).
 
     The barriers that ``image_of_the_city``'s ``district_barriers`` use, so the ones to draw
     with the districts.
@@ -642,6 +951,21 @@ def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> 
     """
     warn_moved_out("along_water")
     return _along_water(edges_gdf, barriers_gdf)
+
+
+def park_barriers_from_osm_features(
+    parks_gdf: gpd.GeoDataFrame | None,
+    crs: Any = None,
+    *,
+    min_area: float = _PARKS_MIN_AREA,
+) -> gpd.GeoDataFrame:
+    """Deprecated, removed in cityImage 4.0 (parks are not Lynch's edges; they are PedSimCity's).
+    Build park barrier features from already-downloaded OSM leisure features: each park of at
+    least ``min_area`` is one ``"park"`` barrier, its outline; parks are never merged, however
+    near.
+    """
+    warn_moved_out("park_barriers_from_osm_features")
+    return _park_barriers_from_osm_features(parks_gdf, crs, min_area=min_area)
 
 
 def along_within_parks(

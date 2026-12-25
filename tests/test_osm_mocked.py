@@ -12,8 +12,9 @@ import types
 import geopandas as gpd
 import pandas as pd
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
+import cityImage as ci
 import cityImage.osm as osm
 from cityImage.osm import (
     _distance_arg,
@@ -76,8 +77,13 @@ def _empty_features(tags=None, **_):
     return gpd.GeoDataFrame({c: [] for c in cols}, geometry=[], crs="EPSG:4326")
 
 
+# The polygon the fake geocoder answers for any place: the features' surroundings.
+PLACE = gpd.GeoSeries([box(-1000, -1000, 3000, 4000)], crs=UTM).to_crs(4326)
+
+
 def _fake_ox(feature_fn):
     return types.SimpleNamespace(
+        geocode_to_gdf=lambda q: gpd.GeoDataFrame(geometry=PLACE),
         features_from_place=lambda q, tags=None: feature_fn(tags),
         features_from_address=lambda q, tags=None, dist=None: feature_fn(tags),
         features_from_point=lambda q, tags=None, dist=None: feature_fn(tags),
@@ -158,7 +164,8 @@ def _osm_barrier_features():
         ({"highway": "footway"}, LineString([(0, 80), (2000, 80)])),
         ({"waterway": "river"}, LineString([(0, 500), (2000, 500)])),
         ({"natural": "water", "water": "lake"}, square(100, 1000, 300)),
-        ({"natural": "coastline"}, LineString([(0, 3000), (2000, 3000)])),
+        # drawn westward across the place, as OSM draws it with the land on its left
+        ({"natural": "coastline"}, LineString([(4000, 3000), (-2000, 3000)])),
         ({"railway": "rail"}, LineString([(1000, -500), (1000, 2500)])),
         ({"leisure": "park", "natural": "water"}, square(1200, 1000, 500)),
     ]
@@ -186,20 +193,20 @@ def test_combined_tags_ask_for_every_feature_of_each_query():
     tags = osm.barrier_osm_feature_tags(include_primary=True)
     assert osm._combined_tags(tags) == {
         "highway": ["motorway", "primary", "trunk"],
-        "waterway": ["canal", "river"],
+        "waterway": ["canal", "dock", "river"],
         "natural": ["coastline", "water"],
         "railway": ["rail"],
-        "leisure": ["park"],
     }
     assert osm._combined_tags({"a": {"k": "x"}, "b": {"k": True}}) == {"k": True}
 
 
 def test_features_by_tags_split_as_separate_queries_would_return():
     features = _osm_barrier_features()
-    tags_by_name = {**osm.barrier_osm_feature_tags(), "none_gdf": {"amenity": "bench"}}
-    split = osm._features_by_tags(features, tags_by_name)
+    # the parks as the deprecated parks_min_area downloads them
+    queries = {**osm.barrier_osm_feature_tags(), "parks_gdf": {"leisure": ["park"]}}
+    split = osm._features_by_tags(features, {**queries, "none_gdf": {"amenity": "bench"}})
 
-    for name, tags in osm.barrier_osm_feature_tags().items():
+    for name, tags in queries.items():
         expected = _as_osmnx_returns(features, tags)
         assert list(split[name].index) == list(expected.index), name
         assert list(split[name].columns) == list(expected.columns), name
@@ -218,20 +225,20 @@ def test_barriers_from_osm_downloads_every_barrier_in_one_query(monkeypatch):
         return _as_osmnx_returns(features, tags)
 
     monkeypatch.setattr(osm, "ox", _fake_ox(fake_features))
-    barriers = barriers_from_osm("Place", crs=UTM, parks_min_area=1000)
+    barriers = barriers_from_osm("Place", crs=UTM)
 
-    assert len(queries) == 1
-    separately = osm.barriers_from_osm_features(
+    assert len(queries) == 1 and "leisure" not in queries[0], "parks are no barriers"
+    separately = ci.barriers.barriers_from_osm_features(
         **{
             name: _as_osmnx_returns(features, tags)
             for name, tags in osm.barrier_osm_feature_tags().items()
         },
         crs=UTM,
-        parks_min_area=1000,
+        area=PLACE,
     )
     assert barriers["barrier_type"].tolist() == separately["barrier_type"].tolist()
     assert barriers.geometry.geom_equals(separately.geometry).all()
-    assert set(barriers["barrier_type"]) == {"road", "water", "railway", "park"}
+    assert set(barriers["barrier_type"]) == {"road", "water", "railway"}
 
 
 def test_network_from_osm_returns_empty_on_insufficient_response(monkeypatch):

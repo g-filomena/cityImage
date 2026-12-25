@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+import geopandas as gpd
 import matplotlib.cm as cm
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
@@ -11,6 +12,7 @@ from matplotlib.lines import Line2D
 
 from .._deprecation import module_getattr, warn_deprecated_argument
 from ..data_utils import rescale
+from ..interactive import _edge_lines
 from .colors import kindlmann, rand_cmap
 
 _SERIF_FAMILIES = ("Times New Roman", "Liberation Serif", "DejaVu Serif")
@@ -1281,7 +1283,11 @@ def plot_city_image(
 
     Districts are filled polygons; the street network is a light base, and the streets, nodes and
     buildings ranked in Lynch's ranges (``lynch_class`` 1-4, 1 the strongest) are drawn on it:
-    paths wider, nodes larger, landmarks darker for a stronger class. Edges (barriers) are dashed lines.
+    paths wider, nodes larger, landmarks darker for a stronger class. Edges are dashed lines along
+    the barriers as ``explore_city_image`` draws them: the structuring barriers
+    (``barriers.structuring_barriers``, since parks are no edges of Lynch's), the higher kind
+    where two run along each other (water, railway, road), and no stretch of road or railway
+    reaching less than 300 m.
     Returns the figure. ``gateways`` is deprecated (removed in 4.0): with ``gateways=True`` the nodes
     with ``gateway`` 1, where there is that column, are hollow points.
     """
@@ -1319,8 +1325,14 @@ def plot_city_image(
             if (paths["lynch_class"] >= 1).any():
                 handles.append(Line2D([], [], color="#d95f02", linewidth=2.2, label="Paths"))
 
-    if city_image.edges is not None and not city_image.edges.empty:
-        city_image.edges.plot(ax=ax, color="#1b9e77", linewidth=2.0, linestyle="--", zorder=2)
+    edges = city_image.edges
+    lines = None
+    if edges is not None and not edges.empty:
+        lines = _edge_lines(edges)
+    if lines is not None:
+        gpd.GeoSeries(lines, crs=edges.crs).plot(
+            ax=ax, color="#1b9e77", linewidth=2.0, linestyle="--", zorder=2
+        )
         handles.append(
             Line2D([], [], color="#1b9e77", linewidth=2.0, linestyle="--", label="Edges")
         )

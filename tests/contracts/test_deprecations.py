@@ -230,7 +230,26 @@ def _deprecated_argument_calls():
     from cityImage.pipeline import CityImage, CityImageConfig
 
     empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})
+    parks, roads = _parks_and_a_road()
     return {
+        "barriers_from_osm parks_min_area": (
+            lambda: _kinds_and_lengths(_downloaded_barriers(parks_min_area=1000)),
+            lambda: _kinds_and_lengths(_downloaded_barriers(separately=True)),
+        ),
+        "barriers_from_osm_features parks_gdf": (
+            lambda: _kinds_and_lengths(ci.barriers_from_osm_features(parks_gdf=parks)),
+            lambda: _kinds_and_lengths(ci.barriers._park_barriers_from_osm_features(parks)),
+        ),
+        "barriers_from_osm_features parks_min_area": (
+            lambda: _kinds_and_lengths(
+                ci.barriers_from_osm_features(roads_gdf=roads, parks_min_area=1000)
+            ),
+            lambda: _kinds_and_lengths(ci.barriers_from_osm_features(roads_gdf=roads)),
+        ),
+        "CityImageConfig parks_min_area": (
+            lambda: ci.CityImageConfig(parks_min_area=1000),
+            lambda: ci.CityImageConfig(parks_min_area=1000),
+        ),
         "plot_city_image gateways": (
             lambda: ci.plot_city_image(empty, gateways=True),
             lambda: ci.plot_city_image(empty),
@@ -279,6 +298,57 @@ def _deprecated_argument_calls():
             )
         },
     }
+
+
+def _parks_and_a_road():
+    """Two parks, one under the default 100 000 m² that the park barriers keep, and a motorway."""
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+
+    parks = gpd.GeoDataFrame(
+        {"leisure": ["park", "park"]},
+        geometry=[box(0, 0, 500, 500), box(1000, 0, 1100, 100)],
+        crs="EPSG:32632",
+    )
+    roads = gpd.GeoDataFrame(
+        {"highway": ["motorway"]}, geometry=[LineString([(0, -100), (2000, -100)])], crs=parks.crs
+    )
+    return parks, roads
+
+
+def _kinds_and_lengths(barriers):
+    """What a barrier layer holds: each barrier's type and length."""
+    import pandas as pd
+
+    return pd.DataFrame(
+        {"barrier_type": barriers["barrier_type"].to_numpy(), "length": barriers.length.round(6)}
+    ).reset_index(drop=True)
+
+
+def _downloaded_barriers(separately=False, **kwargs):
+    """``barriers_from_osm`` over a fake OSMnx answering the features of ``test_osm_mocked``
+    (a park among them); with ``separately``, the same features given one kind at a time, the
+    parks included, to ``barriers_from_osm_features``."""
+    from unittest import mock
+
+    import cityImage.osm as osm
+    from tests import test_osm_mocked as mocked
+
+    features = mocked._osm_barrier_features()
+    if separately:
+        by_kind = {
+            **osm.barrier_osm_feature_tags(),
+            "parks_gdf": {"leisure": sorted(ci.barriers.PARK_LEISURE_VALUES)},
+        }
+        return ci.barriers.barriers_from_osm_features(
+            **{name: mocked._as_osmnx_returns(features, tags) for name, tags in by_kind.items()},
+            crs=mocked.UTM,
+            parks_min_area=1000,
+            area=mocked.PLACE,
+        )
+    fake = mocked._fake_ox(lambda tags: mocked._as_osmnx_returns(features, tags))
+    with mock.patch.object(osm, "ox", fake):
+        return osm.barriers_from_osm("Place", crs=mocked.UTM, **kwargs)
 
 
 def _sight_line_scene():
@@ -368,6 +438,7 @@ def _moved_out_calls():
         crs=nodes.crs,
     )
     first = edges.index[0]
+    parks, _ = _parks_and_a_road()
     return {
         "along_water": (
             lambda: ci.along_water(edges, barriers),
@@ -420,6 +491,10 @@ def _moved_out_calls():
         "find_gateways": (
             lambda: ci.find_gateways(assigned, edges, "district"),
             lambda: regions._find_gateways(assigned, edges, "district"),
+        ),
+        "park_barriers_from_osm_features": (
+            lambda: ci.park_barriers_from_osm_features(parks),
+            lambda: barriers_module._park_barriers_from_osm_features(parks),
         ),
     }
 

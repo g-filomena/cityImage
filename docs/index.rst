@@ -70,7 +70,7 @@ Installation above); the rest are available with the core install.
 - ``cityImage.centrality``: node/edge centrality wrappers (iGraph-based measures;
   iGraph is a core dependency).
 - ``cityImage.barriers``: natural and artificial barriers such as rivers,
-  railways, parks, and major roads.
+  railways, and major roads.
 - ``cityImage.regions``: districts from network partitions
   (Louvain modularity partitions, with NetworkX).
 - ``cityImage.landuse``: land-use derivation, classification, sparse

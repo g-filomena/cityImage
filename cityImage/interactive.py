@@ -11,13 +11,19 @@ interviewees) are the four Lynch classes of the scores (``lynch_class`` 1, the s
 - landmarks: a six-pointed star, a large open triangle, a small filled triangle, a small open
   triangle, all pointing down;
 - edges: a hatched band with a dark outline, ``_EDGE_HALF_WIDTH`` metres to either side of the
-  barriers. The barriers are drawn as one band: two carriageways of a road, or a coast with a
-  road or a railway along it, join instead of overlapping (only the drawing: ``edges`` keeps
-  every barrier);
-- districts: freehand areas of dots or of hatching, a different one for neighbouring districts,
-  under everything else. Each is drawn apart from its neighbours, with rounded corners and a
-  wavering double outline; where two district polygons overlap, the overlap goes to the
-  district of the nearest node.
+  barriers. The barriers are drawn as one band: two carriageways of a road join instead of
+  overlapping, and where barriers of different kinds run along each other the band follows the
+  one first in ``_EDGE_HIERARCHY`` (water, railway, road, secondary road): a coast with a road
+  along it is the coast's edge, and so is a road within ``_EDGE_ROAD_ALONG_WATER`` metres of
+  the water (an expressway along a river's bank). A stretch of road or railway reaching less than
+  ``_EDGE_REACH`` metres with those it joins in the band (a fragment between two tunnels, a stub
+  at the study area's edge) is not drawn. Parks are not drawn: they are no edges of Lynch's, and
+  the band holds the structuring barriers only (only the drawing: ``edges`` keeps every barrier);
+- districts: freehand areas of a pale tint, deepening towards their core, a different tint for
+  neighbouring districts, under everything else (Lynch dotted or hatched them; a tint does not
+  mix with the hatching of the edges). Each is drawn apart from its neighbours, with rounded
+  corners and a wavering double outline; where two district polygons overlap (only a given
+  layer may), the overlap is left out of both.
 
 Edges and districts are not ranked.
 """
@@ -32,6 +38,8 @@ import geopandas as gpd
 import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Polygon
+
+from .barriers import structuring_barriers
 
 INK = "#111111"
 CLASSES = (1, 2, 3, 4)
@@ -54,12 +62,31 @@ _EDGE_OPACITY = 0.6
 # The band of the edges, in metres to either side of a barrier: barriers closer than twice this
 # join in one band.
 _EDGE_HALF_WIDTH = 12.0
+# Which barrier the band follows where two run along each other: the first in this order.
+_EDGE_HIERARCHY = ("water", "railway", "road", "secondary_road")
+# Metres: a stretch a barrier keeps next to one higher in the hierarchy, shorter than this, is
+# not drawn (the stubs a cut leaves at a junction or a bridgehead).
+_EDGE_SHORTEST = 100.0
+# Metres: a road this near the water is drawn as the water's edge (an expressway along a river's
+# bank, as Boston's Storrow Drive along the Charles), not as a band of its own beside it.
+_EDGE_ROAD_ALONG_WATER = 60.0
+_EDGE_ROADS = ("road", "secondary_road")
+# Metres: a stretch of road or railway reaching less than this with those it joins in the band
+# (the diameter of the smallest circle around them) is not drawn: a fragment between two tunnels
+# or a stub at the study area's edge is no edge of the image.
+_EDGE_REACH = 300.0
 _NODE_OPACITY = 0.75
 # Districts, in metres: the white gap left between neighbours, the rounding of the corners.
 _DISTRICT_GAP = 15.0
 _DISTRICT_ROUNDING = 25.0
 _DISTRICT_INK = "#808080"
-_DISTRICT_OPACITY = 0.45
+# The districts' tints, a different one for neighbours: the first six categorical hues of a
+# colour-blind-checked palette, in its order. Each district is drawn as ``_DISTRICT_SHADES``
+# nested copies, shrinking towards its core, each at ``_DISTRICT_SHADE_OPACITY``: the tint is
+# palest at the outline and deepens towards the core.
+_DISTRICT_TINTS = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17")
+_DISTRICT_SHADES = 5
+_DISTRICT_SHADE_OPACITY = 0.1
 
 
 def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
@@ -146,15 +173,15 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
             )
         )
 
-    grey = "#555555"
-    district_fills = [
-        dots(5, 0.8, grey),
-        stripes(45, 5, grey),
-        dots(9, 1.1, grey),
-        stripes(-45, 5, grey),
-        stripes(0, 6, grey),
-        stripes(90, 6, grey),
-    ]
+    # Every pattern is added to the map before the layers: a layer's script uses the patterns it
+    # names as it is drawn, so their own scripts must come first in the page.
+    edge_hatch = stripes(45, 3)
+    node_fills: dict[int, dict[str, Any]] = {
+        1: {"fillColor": "#3a3a3a"},
+        2: {"fillPattern": dots(4, 0.9)},
+        3: {"fillPattern": dots(7, 0.9)},
+        4: {"fillPattern": stripes(45, 3)},
+    }
 
     def add(gdf, group, style, tooltip=None, extra=(), **options):
         if gdf is None or gdf.empty:
@@ -192,15 +219,15 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
 
     if districts is not None:
         drawn = _sketched_districts(districts)
-        drawn["fill"] = _alternating_fills(drawn.geometry, len(district_fills))
+        drawn["fill"] = _alternating_fills(drawn.geometry, len(_DISTRICT_TINTS))
         group = layer("Context", "Districts")
         add(
-            drawn,
+            _district_shades(drawn),
             group,
             lambda f: {
                 "stroke": False,
-                "fillPattern": district_fills[f["properties"]["fill"]],
-                "fillOpacity": _DISTRICT_OPACITY,
+                "fillColor": _DISTRICT_TINTS[f["properties"]["fill"]],
+                "fillOpacity": _DISTRICT_SHADE_OPACITY,
             },
             tooltip=["district"],
             extra=["fill"],
@@ -220,7 +247,6 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
         group = layer("Context", "Edges")
         band = _edge_band(edges)
         if band is not None:
-            hatch = stripes(45, 3)
             add(
                 band,
                 group,
@@ -228,7 +254,7 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
                     "color": INK,
                     "weight": 1.2,
                     "opacity": _EDGE_OPACITY,
-                    "fillPattern": hatch,
+                    "fillPattern": edge_hatch,
                     "fillOpacity": _EDGE_OPACITY,
                 },
             )
@@ -262,12 +288,6 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
                 )
 
     if nodes is not None and "lynch_class" in nodes.columns:
-        fills: dict[int, dict[str, Any]] = {
-            1: {"fillColor": "#3a3a3a"},
-            2: {"fillPattern": dots(4, 0.9)},
-            3: {"fillPattern": dots(7, 0.9)},
-            4: {"fillPattern": stripes(45, 3)},
-        }
         for lynch_class in reversed(CLASSES):
             ranked = nodes[nodes["lynch_class"] == lynch_class]
             circles = ranked.copy()
@@ -277,7 +297,7 @@ def explore_city_image(city_image: Any, **kwargs: Any) -> Any:
                 "weight": 1.3,
                 "opacity": _NODE_OPACITY,
                 "fillOpacity": _NODE_OPACITY,
-                **fills[lynch_class],
+                **node_fills[lynch_class],
             }
             add(
                 circles,
@@ -382,20 +402,93 @@ def _symbol(element: str, name: str) -> str:
 
 
 def _edge_band(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame | None:
-    """The barriers of ``edges`` as one band, ``_EDGE_HALF_WIDTH`` metres to either side of each
-    (of a water body or a park, of its outline): barriers closer than the band's width join in
-    it. None when there is no barrier to draw. ``edges`` is in a CRS in metres, as every layer of
-    a CityImage."""
-    geometries = edges.geometry[edges.geometry.notna() & ~edges.geometry.is_empty].to_numpy()
-    if len(geometries) == 0:
+    """The edges of ``edges`` as one band, ``_EDGE_HALF_WIDTH`` metres to either side of the
+    lines they are drawn along (``_edge_lines``): lines closer than the band's width join in it.
+    None when there is no barrier to draw. ``edges`` is in a CRS in metres, as every layer of a
+    CityImage."""
+    lines = _edge_lines(edges)
+    if lines is None:
         return None
-    polygonal = np.isin(shapely.get_type_id(geometries), (3, 6))  # Polygon, MultiPolygon
-    geometries = np.where(polygonal, shapely.boundary(geometries), geometries)
-    band = shapely.union_all(shapely.buffer(geometries, _EDGE_HALF_WIDTH, quad_segs=4))
+    band = shapely.union_all(shapely.buffer(lines, _EDGE_HALF_WIDTH, quad_segs=4))
     band = shapely.simplify(band, _EDGE_HALF_WIDTH / 6)
     if band.is_empty:
         return None
     return gpd.GeoDataFrame(geometry=[band], crs=edges.crs)
+
+
+def _edge_lines(edges: gpd.GeoDataFrame) -> np.ndarray | None:
+    """The lines the maps draw the edges along: the structuring barriers of ``edges``
+    (``barriers.structuring_barriers``: no parks), a polygon by its outline, as LineStrings.
+    None when there is no barrier to draw. ``edges`` is in a CRS in metres.
+
+    Where two barriers run along each other, the edge follows the one higher in
+    ``_EDGE_HIERARCHY`` (a road along the coast is the coast's edge): a barrier is drawn only
+    where it is farther than the band's width from those drawn before it (a road, farther than
+    ``_EDGE_ROAD_ALONG_WATER`` from the water), and a stretch it keeps next to them is dropped
+    when shorter than ``_EDGE_SHORTEST``. Barrier types not in the hierarchy come last. Then a
+    stretch of any but water reaching less than ``_EDGE_REACH``, with those it joins in the
+    band, is not drawn (``_reaching``)."""
+    if "barrier_type" in edges.columns:
+        edges = structuring_barriers(edges)
+    shown = edges[edges.geometry.notna() & ~edges.geometry.is_empty]
+    if shown.empty:
+        return None
+    kinds = shown["barrier_type"] if "barrier_type" in shown.columns else None
+    ranks = [kind for kind in _EDGE_HIERARCHY if kinds is not None and (kinds == kind).any()]
+    groups: list[tuple[Any, gpd.GeoDataFrame]] = (
+        [(kind, shown[kinds == kind]) for kind in ranks] if kinds is not None else []
+    )
+    rest = shown if kinds is None else shown[~kinds.isin(ranks)]
+    if not rest.empty:
+        groups.append((None, rest))
+    width = 2 * _EDGE_HALF_WIDTH
+    drawn: list[tuple[Any, Any]] = []  # (kind, lines), in the order drawn
+    for kind, group in groups:
+        geometries = group.geometry.to_numpy()
+        polygonal = np.isin(shapely.get_type_id(geometries), (3, 6))  # Polygon, MultiPolygon
+        lines = shapely.union_all(np.where(polygonal, shapely.boundary(geometries), geometries))
+        if drawn:
+            reaches = [
+                _EDGE_ROAD_ALONG_WATER if above == "water" and kind in _EDGE_ROADS else width
+                for above, _ in drawn
+            ]
+            zone = shapely.union_all(
+                [
+                    shapely.buffer(other, reach, quad_segs=4)
+                    for (_, other), reach in zip(drawn, reaches, strict=True)
+                ]
+            )
+            parts = shapely.get_parts(shapely.line_merge(shapely.difference(lines, zone)))
+            beside = np.zeros(len(parts), dtype=bool)
+            for (_, other), reach in zip(drawn, reaches, strict=True):
+                beside |= shapely.dwithin(parts, other, reach + 1.0)
+            lines = shapely.union_all(parts[~((shapely.length(parts) < _EDGE_SHORTEST) & beside)])
+        if not lines.is_empty:
+            drawn.append((kind, lines))
+    water = shapely.get_parts(shapely.union_all([lines for k, lines in drawn if k == "water"]))
+    others = shapely.get_parts(shapely.union_all([lines for k, lines in drawn if k != "water"]))
+    geometries = np.concatenate([water, _reaching(others)])
+    return geometries if len(geometries) else None
+
+
+def _reaching(lines: np.ndarray) -> np.ndarray:
+    """The LineStrings of ``lines`` whose group, with the lines joining them in the band,
+    reaches ``_EDGE_REACH``: the diameter of the smallest circle around the group."""
+    if not len(lines):
+        return lines
+    bands = shapely.buffer(lines, _EDGE_HALF_WIDTH, quad_segs=4)
+    groups = shapely.get_parts(shapely.union_all(bands))
+    # a line's group is the one its first point lies in (the groups do not touch)
+    which, group = shapely.STRtree(groups).query(shapely.get_point(lines, 0), predicate="within")
+    group_of = np.full(len(lines), -1)
+    group_of[which] = group
+    reach = np.array(
+        [
+            2 * shapely.minimum_bounding_radius(shapely.multilinestrings(lines[group_of == k]))
+            for k in range(len(groups))
+        ]
+    )
+    return lines[np.where(group_of >= 0, reach[group_of], np.inf) >= _EDGE_REACH]
 
 
 def _sketched_districts(districts: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -414,6 +507,24 @@ def _sketched_districts(districts: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         shapes.append(_freehand(polygon.difference(others), seed=i))
     drawn["geometry"] = shapes
     return drawn[~drawn.geometry.is_empty]
+
+
+def _district_shades(drawn: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Each district of ``drawn`` as ``_DISTRICT_SHADES`` nested copies, one row each with its
+    ``district`` and ``fill``: the district, then shrunk by a fraction of the radius of the
+    largest circle within it, step by step, so that their tints add up towards the core."""
+    rows = []
+    for district, fill, polygon in zip(
+        drawn["district"], drawn["fill"], drawn.geometry, strict=True
+    ):
+        radius = shapely.length(shapely.maximum_inscribed_circle(polygon))
+        for step in range(_DISTRICT_SHADES):
+            shade = polygon.buffer(-radius * step / _DISTRICT_SHADES) if step else polygon
+            if not shade.is_empty:
+                rows.append((district, fill, shade))
+    return gpd.GeoDataFrame(
+        rows, columns=["district", "fill", "geometry"], geometry="geometry", crs=drawn.crs
+    )
 
 
 def _freehand(polygon: Any, seed: int) -> Any:
@@ -538,11 +649,12 @@ _LEGEND = """
         <circle cx="2" cy="2" r="0.9" fill="#111"/></pattern>
       <pattern id="ci-sparse" width="7" height="7" patternUnits="userSpaceOnUse">
         <circle cx="3.5" cy="3.5" r="0.9" fill="#111"/></pattern>
-      <pattern id="ci-district" width="5" height="5" patternUnits="userSpaceOnUse">
-        <circle cx="2.5" cy="2.5" r="0.8" fill="#555"/></pattern>
-      <pattern id="ci-district2" width="6" height="6" patternUnits="userSpaceOnUse"
-               patternTransform="rotate(45)">
-        <line x1="0" y1="0" x2="0" y2="6" stroke="#555" stroke-width="1"/></pattern>
+      <radialGradient id="ci-district">
+        <stop offset="0.2" stop-color="#257de0" stop-opacity="0.41"/>
+        <stop offset="1" stop-color="#257de0" stop-opacity="0.1"/></radialGradient>
+      <radialGradient id="ci-district2">
+        <stop offset="0.2" stop-color="#f47230" stop-opacity="0.41"/>
+        <stop offset="1" stop-color="#f47230" stop-opacity="0.1"/></radialGradient>
       <pattern id="ci-hatch" width="4" height="4" patternUnits="userSpaceOnUse"
                patternTransform="rotate(45)">
         <line x1="0" y1="0" x2="0" y2="4" stroke="#111" stroke-width="1"/></pattern>
