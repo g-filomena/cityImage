@@ -114,21 +114,12 @@ def apply_manual_triplet_overrides(
     overrides: dict[str, str],
     land_uses_raw_column: str = "land_uses_raw",
 ):
-    """
-    Override UNCLASSIFIED triplets using a user mapping token -> group (strict, domain-agnostic).
+    """Override UNCLASSIFIED triplets with a mapping from token to group.
 
-    Only triplets where group == UNCLASSIFIED are eligible.
-
-    Triplet format
-    -------------
-        "<token>:<group>:<domain>"
-
-    Validation (strict)
-    -------------------
-    - The target group must exist in the GLOBAL set of macro-groups
-      (union of all OSM_DOMAIN_GROUPS[domain].keys()).
-    - Domain is not used for validation (downstream consumes group only).
-    - Malformed triplets are kept unchanged.
+    A triplet is ``"<token>:<group>:<domain>"``; only those whose group is UNCLASSIFIED change.
+    The new group must be one of the macro-groups of any domain (the union of the keys of
+    ``OSM_DOMAIN_GROUPS``' domains); the domain is not checked, since what follows reads the
+    group only. A malformed triplet is kept as it is.
 
     Parameters
     ----------

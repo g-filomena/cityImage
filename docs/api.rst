@@ -175,6 +175,7 @@ attribute workflows.
    classify_sparse_land_uses
    attach_sparse_land_uses
    find_unclassified_osm_tokens
+   apply_manual_triplet_overrides
 
 Landmarks and imageability scoring
 ----------------------------------
@@ -220,6 +221,7 @@ are optional and require the ``visibility3d`` extra, or ``all``.
    :toctree: api/
 
    visibility_polygon2d
+   isovist_measures
    compute_3d_sight_lines
 
 Geometry and small utilities

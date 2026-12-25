@@ -868,16 +868,6 @@ def _assign_structuring_barriers(
     return edges_gdf
 
 
-def _crossing_barriers(line_geometry: LineString, barriers_gdf: gpd.GeoDataFrame) -> list[int]:
-    """Return IDs of barriers crossing a line, excluding boundary touches."""
-    return _crossing_barriers_all(gpd.GeoSeries([line_geometry]), barriers_gdf)[0]
-
-
-def _within_parks(line_geometry: LineString, park_polygons: gpd.GeoDataFrame) -> list[int]:
-    """Return IDs of parks intersecting a line, excluding boundary-touching parks."""
-    return _crossing_barriers_all(gpd.GeoSeries([line_geometry]), park_polygons)[0]
-
-
 def _crossing_barriers_all(lines: gpd.GeoSeries, barriers_gdf: gpd.GeoDataFrame) -> list[list[int]]:
     """For each line, the IDs of the barriers it intersects, without those it only touches.
 
