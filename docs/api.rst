@@ -221,7 +221,6 @@ are optional and require the ``visibility3d`` extra, or ``all``.
    :toctree: api/
 
    visibility_polygon2d
-   isovist_measures
    compute_3d_sight_lines
 
 Geometry and small utilities

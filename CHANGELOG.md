@@ -144,6 +144,8 @@ Each works until 4.0, with a `FutureWarning`.
 
 ### Removed
 
+- **⚠ behaviour** `isovist_measures` (3.0.0): the measures of one isovist (area, compactness,
+  occluding edges) are no part of the Image of the City; `visibility_polygon2d` stays.
 - `CityImageConfig(open_space_districts=...)` (3.2.0, on GitHub only): the parks have no part in
   the districts.
 - **⚠ behaviour** `CityImageConfig(district_network=...)`: the districts always partition a drive
