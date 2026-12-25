@@ -11,8 +11,9 @@ meets each set of values, each index and each mode at least once (``_pairs``).
 The interactive map (``explore_city_image``) leaves its layers as they were and defines every
 fill pattern in the page before a layer's style names it. Both maps draw the edges as the
 structuring barriers alone would be drawn: parks are no edges of Lynch's. They draw them along the
-same lines, without a stretch of road or railway reaching less than ``_EDGE_REACH`` with those it
-joins in the band; water is drawn whatever its length.
+same lines, the axes of the barriers: barriers nearer each other than ``_EDGE_JOIN`` as one line
+between them, whatever their kinds, no line farther than ``_EDGE_JOIN / 2`` from a barrier, no
+stub under ``_EDGE_STUB`` and nothing reaching less than ``_EDGE_REACH``, of any kind.
 """
 
 from __future__ import annotations
@@ -216,33 +217,95 @@ def test_plot_city_image(lynch, gateways):
     assert isinstance(ci.plot_city_image(empty), plt.Figure)
 
 
+def _barrier_frame(*rows):
+    """A barrier layer of ``(barrier_type, geometry)`` rows."""
+    kinds, geometries = zip(*rows, strict=True)
+    return gpd.GeoDataFrame({"barrier_type": list(kinds)}, geometry=list(geometries), crs=cat.CRS)
+
+
+def _drawn_lines(edges):
+    from cityImage.interactive import _edge_lines
+
+    return MultiLineString(list(_edge_lines(edges)))
+
+
+@pytest.mark.parametrize("gap", [20, 50, 70, 100])
+@pytest.mark.parametrize("kinds", [("road", "road"), ("water", "road"), ("railway", "road")])
+def test_the_maps_draw_barriers_nearer_than_the_join_as_one_line_between_them(kinds, gap):
+    """Two barriers along each other nearer than ``_EDGE_JOIN`` are one edge, drawn along the
+    line halfway between them (two carriageways of a road, a road along a river's bank or along
+    a railway), whatever their kinds; farther apart, each is drawn along itself."""
+    from cityImage.interactive import _EDGE_JOIN
+
+    edges = _barrier_frame(
+        (kinds[0], LineString([(0, 0), (1000, 0)])),
+        (kinds[1], LineString([(0, gap), (1000, gap)])),
+    )
+    across = LineString([(500, -100), (500, gap + 100)]).intersection(_drawn_lines(edges))
+    ys = sorted(point.y for point in getattr(across, "geoms", [across]))
+    expected = [gap / 2] if gap < _EDGE_JOIN else [0, gap]
+    assert len(ys) == len(expected) and np.allclose(ys, expected, atol=1.0), (ys, expected)
+
+
+@pytest.mark.parametrize("share", [0.5, 2.0])
+def test_the_maps_draw_no_stub_shorter_than_the_stub_length(share):
+    """A branch with a free end shorter than ``_EDGE_STUB`` is not drawn; a longer one is, though
+    alone it would reach less than ``_EDGE_REACH``: it joins a long road (a railway leaving it,
+    a stub at a bridgehead or at the study area's edge)."""
+    from cityImage.interactive import _EDGE_STUB
+
+    length = share * _EDGE_STUB
+    edges = _barrier_frame(
+        ("road", LineString([(0, 0), (1000, 0)])),
+        ("railway", LineString([(500, 0), (500, length)])),
+    )
+    lines = _drawn_lines(edges)
+    assert lines.distance(Point(100, 0)) < 1.0 and lines.distance(Point(900, 0)) < 1.0
+    assert (lines.distance(Point(500, 0.9 * length)) < 1.0) == (share >= 1)
+
+
+@pytest.mark.parametrize("kind", ["road", "railway", "water"])
 @pytest.mark.parametrize("share", [0.5, 0.9, 1.1, 2.0])
-def test_the_maps_draw_a_road_or_railway_only_where_it_reaches_far_enough(share):
-    """A stretch of road or railway is drawn where it reaches ``_EDGE_REACH`` with the stretches
-    it joins in the band, not where it reaches less: a road alone ``share`` of it long is drawn
-    only from ``share`` 1, a railway as short joining a long road always; water is drawn whatever
-    its length. The static map's dashed lines are the lines explore's band is drawn along."""
-    from cityImage.interactive import _EDGE_REACH, _edge_lines
+def test_the_maps_draw_a_barrier_alone_only_where_it_reaches_far_enough(kind, share):
+    """A barrier alone is drawn along itself where it reaches ``_EDGE_REACH``, not where it
+    reaches less, whatever its kind (a fragment between two tunnels, a short stretch of canal).
+    The static map's dashed lines are the lines explore's band is drawn along."""
+    from cityImage.interactive import _EDGE_REACH
     from cityImage.pipeline import CityImage, CityImageConfig
 
-    length = share * _EDGE_REACH
-    long_road = LineString([(0, 0), (3 * _EDGE_REACH, 0)])
-    alone = LineString([(0, 2000), (length, 2000)])
-    joining = LineString([(_EDGE_REACH, 10), (_EDGE_REACH, 10 + length)])
-    water = LineString([(0, 4000), (length / 3, 4000)])
-    edges = gpd.GeoDataFrame(
-        {"barrier_type": ["road", "road", "railway", "water"]},
-        geometry=[long_road, alone, joining, water],
-        crs=cat.CRS,
-    )
-    lines = MultiLineString(list(_edge_lines(edges)))
-    for kept in (long_road, joining, water):
-        assert lines.distance(kept.interpolate(0.9, normalized=True)) < 1e-6
-    assert (lines.distance(alone) < 1e-6) == (share >= 1)
+    alone = LineString([(0, 0), (share * _EDGE_REACH, 0)])
+    edges = _barrier_frame((kind, alone), ("road", LineString([(0, 2000), (1000, 2000)])))
+    lines = _drawn_lines(edges)
+    assert (lines.distance(alone.interpolate(0.5, normalized=True)) < 1.0) == (share >= 1)
     image = CityImage(None, None, edges, None, None, config=CityImageConfig(), metadata={})
     dashed = [c for c in ci.plot_city_image(image).axes[0].collections if c.get_paths()]
     drawn = MultiLineString([p.vertices for c in dashed for p in c.get_paths()])
     assert drawn.symmetric_difference(lines).length < 1e-6
+
+
+def test_the_maps_draw_no_line_farther_than_half_the_join_from_a_barrier():
+    """The axes stay among the barriers they stand for: no vertex of a drawn line lies farther
+    than ``_EDGE_JOIN / 2`` from a barrier, on a scene of a narrow river and a road across it,
+    two carriageways with a railway along them, a ring and a lone curve."""
+    from cityImage.interactive import _EDGE_JOIN
+
+    edges = _barrier_frame(
+        ("water", LineString([(0, 0), (2000, 0)])),
+        ("water", LineString([(0, 40), (2000, 40)])),
+        ("road", LineString([(1000, -500), (1000, 600)])),
+        ("road", LineString([(0, 300), (2000, 300)])),
+        ("road", LineString([(0, 320), (2000, 320)])),
+        ("railway", LineString([(0, 370), (2000, 370)])),
+        ("road", LineString([(2500, 0), (2900, 0), (2900, 400), (2500, 400), (2500, 0)])),
+        (
+            "railway",
+            LineString([(np.cos(a) * 600, 1500 + np.sin(a) * 600) for a in np.linspace(0, 3, 40)]),
+        ),
+    )
+    barriers = edges.geometry.union_all()
+    lines = _drawn_lines(edges)
+    vertices = MultiPoint([xy for line in lines.geoms for xy in line.coords])
+    assert max(barriers.distance(point) for point in vertices.geoms) < _EDGE_JOIN / 2
 
 
 # --- interactive map ------------------------------------------------------------------------
@@ -265,10 +328,9 @@ def _city_image(lynch, scores, geometry, index):
         ],
         crs=cat.CRS,
     )
-    barriers = _with_a_park(
-        _frame("multilines" if geometry == "multi" else "lines", "numeric", n=3),
-        ["water", "railway", None],
-    )
+    lines = _frame("multilines" if geometry == "multi" else "lines", "numeric", n=3)
+    lines = lines.assign(geometry=lines.geometry.scale(100, 100, origin=(0, 0)))  # long enough
+    barriers = _with_a_park(lines, ["water", "railway", None])
     nodes["district"] = [k % 3 for k in range(len(nodes))]
     for layer, score in ((nodes, "Bc"), (paths, "Ab"), (landmarks, "gScore")):
         n = len(layer)
@@ -300,8 +362,9 @@ def test_explore_city_image(lynch, scores, geometry, index):
     html = m.get_root().render()
     inv.assert_unchanged(layers, copies)
     assert "leaflet" in html.lower()
-    band = _edge_band(image.edges).union_all()
-    assert band.equals(_edge_band(ci.structuring_barriers(image.edges)).union_all())
+    band, structuring = (_edge_band(e) for e in (image.edges, ci.structuring_barriers(image.edges)))
+    assert (band is None) == (structuring is None)
+    assert band is None or band.union_all().equals(structuring.union_all())
     # a pattern is defined in the page before a layer's style names it (else a plain fill)
     for used in re.finditer(r'"fillPattern": (\w+)', html):
         assert 0 <= html.find(f"var {used.group(1)} =") < used.start(), used.group(1)

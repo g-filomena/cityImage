@@ -22,7 +22,6 @@ The old live OSM-loading functions were intentionally removed from the core API.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import geopandas as gpd
@@ -40,7 +39,6 @@ from shapely.ops import unary_union
 
 from ._deprecation import warn_deprecated_argument, warn_moved_out
 from .geometry import _working_crs
-from .network import _tagged
 
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
 PRIMARY_ROAD_BARRIER_HIGHWAYS = {"primary"}
@@ -225,20 +223,19 @@ def water_barriers_from_osm_features(
     The water area joins the surfaces of rivers and canals (``natural=water`` with a ``water`` in
     ``RIVER_SURFACE_VALUES``), the lakes of more than ``lakes_area`` m² (the other
     ``natural=water``, not in ``EXCLUDED_WATER_VALUES``, with an outline of at least
-    ``min_lake_boundary_length`` m), the docks (``waterway=dock``), the locks (a ``waterway``
-    with ``lock=yes``, as wide as its ``width``) and the sea. Islands under 1 ha are water, and so
-    is a gap under 50 m between waters (a dam, a lock's gates, surfaces mapped apart at a bridge,
-    a narrower pier). The axis of a river or a canal (``waterway``) is a barrier only on land,
-    where no surface is mapped, and not as a stub under 100 m off the water or a stretch of
-    200 m at most joining two waters.
+    ``min_lake_boundary_length`` m), the docks (``waterway=dock``), the sea and the rivers and
+    canals mapped as lines only (``waterway``), as 10 m wide; islands under 1 ha are water, and
+    so is whatever is narrower than 50 m between waters (a dam, a lock's gates, surfaces mapped
+    apart at a bridge, a pier).
 
     ``area`` is the area the features were downloaded over: a polygon in longitude/latitude, as
     the ``polygon`` downloads take it, or a GeoSeries or GeoDataFrame. The sea is the part of it
     on the right of the coastline (OSM draws the coastline with the land on its left), and the
-    water area and the axes stop at its edge, which is no shore: a river's surface or axis
-    reaching beyond it comes whole from OSM, the water around it does not. Without ``area`` the
+    water area stops at its edge, which is no shore: a river reaching beyond it comes whole from
+    OSM, the water around it does not. Without ``area`` the
     sea is not known: the coastline is the shore where it meets land, not where it runs across
-    a river's mouth.
+    a river's mouth. Nor is it where the coastline stops within the area (an error in OSM, the
+    edge of an extract) and so tells neither side: there too the coastline is the shore.
     """
     barriers, _ = _water(
         waterways_gdf,
@@ -254,23 +251,20 @@ def water_barriers_from_osm_features(
 
 # Square metres: an island smaller than this is part of the water around it.
 _ISLAND_MIN_AREA = 10000.0
-# Metres: the water area is closed by this distance (grown by it, then shrunk), so that a gap
-# narrower than twice it is water.
+# Metres: the water area is closed by this distance (grown by it, then shrunk), so that whatever
+# is narrower than twice it between waters is water (a dam, a lock's gates, a pier).
 _WATER_CLOSING = 25.0
-# Metres: the width of a lock whose ``width`` gives none.
-_LOCK_WIDTH = 10.0
-# Metres: an axis this near the water area runs on it, and an axis' end this near the water
-# ends on it.
-_AXIS_ON_WATER = 5.0
-_END_ON_WATER = 15.0
-# Metres: a piece of axis shorter than this with an end on the water is a stub; one of this
-# length at most with both ends on it joins two waters.
-_STUB = 100.0
-_GAP_MAX = 200.0
-# Metres: the width of the strips along either side of the coastline that tell the sea's side,
-# and how near the download area's edge the water area's outline lies on it.
-_SIDE_STRIP = 1.0
+# Metres: a river or a canal mapped as a line only is water this far to either side of it.
+_RIVER_HALF_WIDTH = 5.0
+# Metres: how far to either side of the middle of a stretch of coastline the point lies that
+# tells which face is on that side, and how near the download area's edge the water area's
+# outline lies on it.
+_SIDE_OFFSET = 0.05
 _ON_EDGE = 1.0
+# A face of the download area is sea when it has more than this times as much coastline on its
+# right as on its left, land when it has as much more on its left; between the two the coastline
+# tells no side (it stops within the area) and the face is neither.
+_SIDE_RATIO = 2.0
 
 
 def _water(
@@ -287,8 +281,7 @@ def _water(
     a geometry in their CRS, None without water."""
     crs = _working_crs(crs, waterways_gdf, water_gdf, coastline_gdf)
     waterways = _as_projected(waterways_gdf, crs)
-    for column in ("waterway", "lock", "width"):
-        waterways = _ensure_column(waterways, column)
+    waterways = _ensure_column(waterways, "waterway")
     water = _ensure_column(_as_projected(water_gdf, crs), "water")
     coastline = _coastline_lines(coastline_gdf, crs)
     frames_crs = next(
@@ -301,20 +294,14 @@ def _water(
             shapely.multilinestrings(shapely.get_parts(coastline.to_numpy())), directed=True
         )
     )
-    water_area = _water_area(
-        waterways, water, coast, download_area, lakes_area, min_lake_boundary_length
-    )
-    # the axes against all the water, beyond the download area too, where an axis still runs in
-    # its river
-    axes = _axes_on_land(waterways, water_area, coast)
+    sea, undecided = _sea(coast, download_area)
+    water_area = _water_area(waterways, water, sea, lakes_area, min_lake_boundary_length)
     if water_area is not None and download_area is not None:
         # a polygon reaching beyond the download area comes whole, the water around it does not:
         # the water area stops at the area's edge
         clipped = shapely.get_parts(shapely.intersection(water_area, download_area))
         clipped = clipped[np.isin(shapely.get_type_id(clipped), (3, 6))]  # Polygon, MultiPolygon
         water_area = shapely.union_all(clipped) if len(clipped) else None
-    if axes is not None and download_area is not None:
-        axes = _lines_within(axes, download_area)
 
     lines: list[Any] = []
     if water_area is not None:
@@ -322,16 +309,20 @@ def _water(
         if download_area is not None:
             shore = shapely.difference(shore, shapely.buffer(download_area.boundary, _ON_EDGE))
         lines.append(shore)
-    if download_area is None and len(coast):
-        # Without the sea, the coastline is the shore; where it runs along the water area (across
-        # a river's mouth) the two have water on both sides.
+    # Where the sea is not known, the coastline is the shore: all of it without the download
+    # area, within the faces of the area where it tells no side with it.
+    coast_line = None
+    if len(coast) and download_area is None:
         coast_line = shapely.union_all(coast)
+    elif len(coast) and undecided is not None:
+        coast_line = shapely.intersection(shapely.union_all(coast), undecided)
+    if coast_line is not None and not coast_line.is_empty:
+        # where it runs along the water area (across a river's mouth) the two have water on both
+        # sides
         if water_area is not None:
             lines = [shapely.difference(lines[0], shapely.buffer(coast_line, _ON_EDGE))]
             coast_line = shapely.difference(coast_line, shapely.buffer(water_area, _ON_EDGE))
         lines.append(coast_line)
-    if axes is not None:
-        lines.append(axes)
 
     lines = [line for line in lines if not line.is_empty]
     if not lines:
@@ -388,28 +379,26 @@ def _on_land_within(
 def _water_area(
     waterways: gpd.GeoDataFrame,
     water: gpd.GeoDataFrame,
-    coast: np.ndarray,
-    download_area: Any,
+    sea: Any,
     lakes_area: float,
     min_lake_boundary_length: float,
 ) -> Any:
     """The water area (see ``water_barriers_from_osm_features``): the surfaces of rivers and
-    canals, the lakes, the docks, the locks and the sea (``_sea``) joined, with their islands
-    under ``_ISLAND_MIN_AREA`` and their gaps under twice ``_WATER_CLOSING`` filled. None
-    without water."""
+    canals, the lakes, the docks, ``sea`` (``_sea``) and the rivers and canals mapped as lines,
+    ``_RIVER_HALF_WIDTH`` to either side, joined, with their islands under ``_ISLAND_MIN_AREA``
+    and their gaps under twice ``_WATER_CLOSING`` filled. None without water."""
     surfaces = water[water.geom_type.isin(["Polygon", "MultiPolygon"])]
     rivers = surfaces.geometry[surfaces["water"].isin(RIVER_SURFACE_VALUES)]
     lakes = surfaces.geometry[~surfaces["water"].isin(EXCLUDED_WATER_VALUES)]
     lakes = lakes[(lakes.area > lakes_area) & (lakes.boundary.length >= min_lake_boundary_length)]
     polygonal = waterways.geom_type.isin(["Polygon", "MultiPolygon"])
     docks = waterways.geometry[polygonal & waterways["waterway"].isin(WATERWAY_AREA_VALUES)]
-    locks = waterways[~polygonal & waterways["lock"].map(_tagged)]
-    lock_areas = [
-        shapely.buffer(geometry, _lock_width(width) / 2, cap_style="flat")
-        for geometry, width in zip(locks.geometry, locks["width"], strict=True)
+    lines = waterways.geometry[
+        waterways["waterway"].isin(WATERWAY_BARRIER_VALUES)
+        & waterways.geom_type.isin(["LineString", "MultiLineString"])
     ]
-    sea = _sea(coast, download_area)
-    parts = [*rivers, *lakes, *docks, *lock_areas, *([sea] if sea is not None else [])]
+    channels = shapely.buffer(lines.to_numpy(), _RIVER_HALF_WIDTH, quad_segs=4)
+    parts = [*rivers, *lakes, *docks, *channels, *([sea] if sea is not None else [])]
     if not parts:
         return None
     area = _without_islets(shapely.union_all(parts))
@@ -436,65 +425,56 @@ def _without_islets(area: Any) -> Any:
     )
 
 
-def _lock_width(value: Any) -> float:
-    """A lock's ``width`` in metres, its first number; ``_LOCK_WIDTH`` when it gives none."""
-    if isinstance(value, str):
-        match = re.match(r"\s*(\d+(?:\.\d+)?)", value)
-        if match and float(match.group(1)) > 0:
-            return float(match.group(1))
-    elif isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
-        return float(value)
-    return _LOCK_WIDTH
+def _sea(coast: np.ndarray, download_area: Any) -> tuple[Any, Any]:
+    """The sea within ``download_area`` and the faces of it that are neither sea nor land.
 
-
-def _sea(coast: np.ndarray, download_area: Any) -> Any:
-    """The sea within ``download_area``: the faces the coastline cuts it into that lie more on
-    the coastline's right, where OSM draws the sea, than on its left. None without either."""
+    The coastline cuts the area into faces; a face is sea when it has more than ``_SIDE_RATIO``
+    times as much coastline on its right, where OSM draws the sea, as on its left
+    (``_coast_sides``), land when it has as much more on its left. A coastline that stops within
+    the area (an error in OSM, the edge of an extract) cuts it into no faces of one side: a face
+    with both of its sides tells neither. Each None without any."""
     if download_area is None or len(coast) == 0:
-        return None
+        return None, None
     # the coastline up to just beyond the area's edge, so that it crosses the edge and the
     # noding cuts the area there (a piece ending on the edge misses it by a rounding error)
     inside = shapely.intersection(coast, shapely.buffer(download_area, _ON_EDGE))
     inside = inside[~shapely.is_empty(inside)]
     if len(inside) == 0:
-        return None
+        return None, None
     noded = shapely.node(shapely.union_all([download_area.boundary, *inside]))
     faces = shapely.get_parts(shapely.polygonize(shapely.get_parts(noded)))
     faces = faces[shapely.within(shapely.point_on_surface(faces), download_area)]
-    right = shapely.union_all(shapely.buffer(coast, -_SIDE_STRIP, single_sided=True))
-    left = shapely.union_all(shapely.buffer(coast, _SIDE_STRIP, single_sided=True))
-    on_right = shapely.area(shapely.intersection(faces, right))
-    on_left = shapely.area(shapely.intersection(faces, left))
-    sea = faces[on_right > on_left]
-    return shapely.union_all(sea) if len(sea) else None
-
-
-def _axes_on_land(waterways: gpd.GeoDataFrame, water_area: Any, coast: np.ndarray) -> Any:
-    """The axes of the rivers and canals of ``waterways`` (not their locks) on land: off the
-    water area, without the stubs ending on the water (the area or the coastline) and the pieces
-    joining two waters (``_STUB``, ``_GAP_MAX``). None without any."""
-    axes = waterways.geometry[
-        waterways["waterway"].isin(WATERWAY_BARRIER_VALUES)
-        & ~waterways["lock"].map(_tagged)
-        & waterways.geom_type.isin(["LineString", "MultiLineString"])
+    on_right, on_left = _coast_sides(coast, faces)
+    sea = faces[on_right > _SIDE_RATIO * on_left]
+    undecided = faces[
+        (on_right <= _SIDE_RATIO * on_left) & (on_left <= _SIDE_RATIO * on_right) & (on_right > 0)
     ]
-    if axes.empty:
-        return None
-    lines = shapely.union_all(axes.to_numpy())
-    if water_area is not None:
-        lines = shapely.difference(lines, shapely.buffer(water_area, _AXIS_ON_WATER))
-    pieces = shapely.get_parts(shapely.line_merge(lines))
-    pieces = pieces[shapely.length(pieces) > 0]
-    shores = [geometry for geometry in (water_area, *coast) if geometry is not None]
-    if shores and len(pieces):
-        reach = shapely.union_all(shores)
-        starts_on = shapely.dwithin(reach, shapely.get_point(pieces, 0), _END_ON_WATER)
-        ends_on = shapely.dwithin(reach, shapely.get_point(pieces, -1), _END_ON_WATER)
-        length = shapely.length(pieces)
-        stub = (starts_on | ends_on) & (length < _STUB)
-        gap = starts_on & ends_on & (length <= _GAP_MAX)
-        pieces = pieces[~stub & ~gap]
-    return shapely.union_all(pieces) if len(pieces) else None
+    return (
+        shapely.union_all(sea) if len(sea) else None,
+        shapely.union_all(undecided) if len(undecided) else None,
+    )
+
+
+def _coast_sides(coast: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How much of the coastline ``coast`` (lines drawn as OSM draws it) each of ``faces`` has
+    on its right and on its left: the length of the stretches whose middle, moved
+    ``_SIDE_OFFSET`` to that side, lies in the face. (A single-sided buffer would not do: on a
+    closed or nearly closed line GEOS fills the shape instead of drawing a strip.)"""
+    right, left = np.zeros(len(faces)), np.zeros(len(faces))
+    xy, line = shapely.get_coordinates(coast, return_index=True)
+    same = line[:-1] == line[1:]  # the stretches: consecutive vertices of one line
+    start, end = xy[:-1][same], xy[1:][same]
+    step = end - start
+    length = np.hypot(step[:, 0], step[:, 1])
+    start, step, length = start[length > 0], step[length > 0], length[length > 0]
+    to_right = np.column_stack([step[:, 1], -step[:, 0]]) / length[:, None]
+    middle = start + step / 2
+    tree = shapely.STRtree(faces)
+    for sign, totals in ((1, right), (-1, left)):
+        points = shapely.points(middle + sign * _SIDE_OFFSET * to_right)
+        which, face = tree.query(points, predicate="within")
+        np.add.at(totals, face, length[which])
+    return right, left
 
 
 def _coastline_lines(coastline_gdf: gpd.GeoDataFrame | None, crs: Any = None) -> gpd.GeoSeries:

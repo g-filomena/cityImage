@@ -24,10 +24,12 @@ features only, an empty input gives an empty frame with the columns, ``barrierID
 the result does not depend on the input's row order. The combined layer, from the features the
 barrier queries fetch (``barrier_osm_feature_tags``), holds no park; the park barriers
 (deprecated, PedSimCity's) are checked through their private body. The water barriers are the shore of one
-water area: a river with its surface mapped is a barrier along its banks, its axis only on land
-(not a stub off the water, nor a short stretch joining two waters); small islands are water and
-small lakes no barrier; a lock is water; with the download area, the sea is on the coastline's
-right, and a mouth, a gap under 50 m (a dam) and the area's edge are no shore. With the download
+water area: a river with its surface mapped is a barrier along its banks, one mapped as a line
+only is water 10 m wide, its sides the shore wherever it runs on land; small islands are water and
+small lakes no barrier; a lock is a canal like any other; with the download area, the sea is on
+the coastline's right, and a mouth, a gap under 50 m (a dam) and the area's edge are no shore; a
+coastline
+stopping within it tells no sea and is the shore. With the download
 area every barrier stops at its edge (``test_osm_contracts``). In the combined layer a road or a
 railway is a barrier on land only, not over the water area (a bridge across a river).
 """
@@ -531,25 +533,34 @@ def test_road_barriers_keep_the_major_roads_and_no_tunnel(include_primary, inclu
     assert kinds == ({"road", "secondary_road"} if include_secondary else {"road"})
 
 
+def _sides(x, y_from, y_to, half_width=5):
+    """The two sides of water ``half_width`` m to either side of the meridian ``x``."""
+    return [_line((x + d, y_from), (x + d, y_to)) for d in (-half_width, half_width)]
+
+
 def test_water_barriers_keep_rivers_canals_and_lakes():
-    """Rivers and canals by their axis, or by their banks where their surface is mapped (the
-    axis then only beyond it, as for the river leaving the surface here); lakes by their
-    outline."""
+    """Rivers and canals mapped as lines are water 10 m wide, their sides the shore; mapped as a
+    surface, their banks are (a line within the surface adds nothing, beyond it it is water 10 m
+    wide again, as for the river leaving the surface here); lakes by their outline."""
     waterways, water = osm_waterways(), osm_water()
     axis = _osm([("river", _line((8150, 0), (8150, 2500)))], ["waterway", "geometry"])
     out = ci.barriers.water_barriers_from_osm_features(
         waterways_gdf=pd.concat([waterways, axis], ignore_index=True), water_gdf=water
     )
     _assert_barrier_frame(out)
-    for value, geometry in zip(waterways["waterway"], waterways.geometry, strict=True):
-        assert _near(out, geometry, out.crs) == (value in ("river", "canal")), value
+    for value, x in zip(waterways["waterway"], (5000, 5500, 6000), strict=True):
+        if value in ("river", "canal"):
+            assert all(_near(out, side, out.crs) for side in _sides(x, 100, 1900)), value
+            assert not _near(out, _line((x, 100), (x, 1900)), out.crs, tolerance=4.0), value
+        else:
+            assert not _near(out, _line((x, 0), (x, 2000)), out.crs, tolerance=10.0), value
     lake, pond, surface = water.geometry
     assert _near(out, lake.exterior, out.crs)
     assert not _near(out, pond.exterior, out.crs)
     assert _near(out, surface.exterior, out.crs)
-    # the axis within the surface (8000-8300 x 0-2000) is not a barrier, beyond it it is
-    assert not _near(out, _line((8150, 100), (8150, 1900)), out.crs)
-    assert _near(out, _line((8150, 2100), (8150, 2500)), out.crs)
+    # within the surface (8000-8300 x 0-2000) the line adds no barrier, beyond it it is water
+    assert not any(_near(out, side, out.crs) for side in _sides(8150, 100, 1900))
+    assert all(_near(out, side, out.crs) for side in _sides(8150, 2100, 2400))
 
 
 def _corners(x0, y0, x1, y1):
@@ -587,9 +598,10 @@ def test_small_islands_in_a_river_and_small_lakes_are_no_barriers():
     assert _near(out, lake.exterior, out.crs)
 
 
-def test_a_lock_is_water():
-    """A lock (``lock=yes``) is water as wide as its ``width``, joining the waters at its ends:
-    its axis and its mouths are no barriers, its sides are the shore."""
+def test_a_lock_is_a_canal_like_any_other():
+    """A lock (``lock=yes``) is a canal like any other, its ``lock`` and ``width`` not read:
+    mapped as a line, it is water 10 m wide joining the waters at its ends, its sides the shore,
+    its mouths no barrier."""
     water = _osm(
         [("river", _polygon(14000, 0, 14300, 1000)), ("river", _polygon(14000, 1300, 14300, 2300))],
         ["water", "geometry"],
@@ -603,32 +615,33 @@ def test_a_lock_is_water():
     )
     out = ci.barriers.water_barriers_from_osm_features(waterways_gdf=waterways, water_gdf=water)
     _assert_barrier_frame(out)
-    across = [
-        ((14150, 1010), (14150, 1290)),  # the lock's axis, 15 m from its sides
-        ((14140, 1000), (14160, 1000)),  # its mouths
-        ((14140, 1300), (14160, 1300)),
-    ]
-    for line in across:
-        assert not _near(out, _line(*line), out.crs, tolerance=10.0), line
-    along = [
-        ((14135, 1050), (14135, 1250)),  # its sides
-        ((14165, 1050), (14165, 1250)),
-        ((14000, 1000), (14100, 1000)),  # the banks beside it
-        ((16000, 0), (16000, 1000)),  # a canal without a lock
-    ]
-    for line in along:
-        assert _near(out, _line(*line), out.crs), line
+    for x, y_from, y_to in ((14150, 1050, 1250), (16000, 100, 900)):  # the lock, the other canal
+        assert all(_near(out, side, out.crs) for side in _sides(x, y_from, y_to)), x
+        assert not _near(out, _line((x, y_from), (x, y_to)), out.crs, tolerance=4.0), x
+    for y in (1000, 1300):  # its mouths
+        assert not _near(out, _line((14148, y), (14152, y)), out.crs), y
+    assert _near(out, _line((14000, 1000), (14090, 1000)), out.crs)  # the banks beside it
+    plain = ci.barriers.water_barriers_from_osm_features(
+        waterways_gdf=waterways.drop(columns=["lock", "width"]), water_gdf=water
+    )
+    assert plain.geometry.union_all().symmetric_difference(out.geometry.union_all()).length < 1e-6
 
 
 def test_the_sea_is_on_the_right_of_the_coastline_within_the_download_area():
     """With the area the features were downloaded over, the sea is the part of it on the
     coastline's right: the coastline is the shore where it meets land; its stretch across a
-    river's mouth, a river's face 40 m short of the sea (at a dam), an axis in the sea and the
-    area's own edge are no barriers, and the water stops at that edge (a river's surface and axis
-    reaching beyond it)."""
+    river's mouth, a river's face 40 m short of the sea (at a dam), a river's line in the sea and
+    the area's own edge are no barriers, and the water stops at that edge (a river's surface and
+    line reaching beyond it). An island, its coastline a closed line round it, is land: its coastline
+    is a shore."""
     area = _dense_polygon(18000, -1000, 24000, 3000)
-    # drawn westward across the area, as OSM draws it with the land on its left: the sea is north
-    coastline = _osm([("coastline", _along_parallel(1040, 26000, 16000))], ["natural", "geometry"])
+    # drawn westward across the area, as OSM draws it with the land on its left: the sea is north;
+    # the island's counterclockwise, the land within
+    island = _line((18600, 2000), (19000, 2000), (19000, 2400), (18600, 2400), (18600, 2000))
+    coastline = _osm(
+        [("coastline", _along_parallel(1040, 26000, 16000)), ("coastline", island)],
+        ["natural", "geometry"],
+    )
     water = _osm(
         [
             ("river", _polygon(20000, 0, 20300, 1000)),
@@ -645,7 +658,7 @@ def test_the_sea_is_on_the_right_of_the_coastline_within_the_download_area():
     across = [
         ((20050, 1000), (20250, 1000)),  # the river's face at the dam
         ((20050, 1040), (20250, 1040)),  # the coastline across the dam
-        ((20150, 1200), (20150, 1500)),  # the axis in the sea
+        ((20150, 1200), (20150, 1500)),  # the river's line in the sea
         ((22050, 1040), (22250, 1040)),  # the mouth
     ]
     for line in across:
@@ -656,12 +669,15 @@ def test_the_sea_is_on_the_right_of_the_coastline_within_the_download_area():
     along = [
         ((20000, 200), (20000, 800)),  # the banks
         ((22300, 200), (22300, 800)),
-        ((20150, -400), (20150, -100)),  # the axis on land
+        ((20145, -400), (20145, -100)),  # the river's line on land: water 10 m wide
+        ((20155, -400), (20155, -100)),
     ]
     for line in along:
         assert _near(out, _line(*line), out.crs), line
     for x_from, x_to in ((18200, 19800), (20500, 21800)):
         assert _near(out, _along_parallel(1040, x_from, x_to), out.crs), (x_from, x_to)
+    for line in (((18700, 2000), (18900, 2000)), ((19000, 2100), (19000, 2300))):  # the island
+        assert _near(out, _line(*line), out.crs), line
 
 
 def test_without_the_download_area_the_coastline_is_the_shore_but_at_a_mouth():
@@ -676,10 +692,30 @@ def test_without_the_download_area_the_coastline_is_the_shore_but_at_a_mouth():
     assert _near(out, _line((22000, 200), (22000, 800)), out.crs)
 
 
-def test_an_axis_is_a_barrier_on_land_only():
-    """An axis is no barrier within the water, nor as a stretch of 200 m at most joining two
-    waters (under a bridge, through a dam) or a stub under 100 m off the water; a longer
-    stretch between two waters is."""
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_coastline_stopping_within_the_download_area_tells_no_sea(reverse):
+    """A coastline that stops within the download area (an error in OSM, the edge of an
+    extract) cuts it into no faces of one side: whichever way it is drawn, no part of the area
+    is sea and the coastline is the shore, as without the area; the area's edge is no shore."""
+    area = _dense_polygon(18000, -1000, 24000, 3000)
+    # from beyond the area's north edge to its middle, with a bend: its two sides differ a little
+    points = [(21000, 3500), (21000, 1500), (20500, 1000)]
+    coastline = _osm(
+        [("coastline", _line(*(points[::-1] if reverse else points)))], ["natural", "geometry"]
+    )
+    out = ci.barriers.water_barriers_from_osm_features(coastline_gdf=coastline, area=area)
+    _assert_barrier_frame(out)
+    assert _near(out, _line((21000, 2800), (21000, 1600)), out.crs)
+    assert _near(out, _line((20900, 1400), (20600, 1100)), out.crs)
+    # the area's edge, but where the coastline comes in across it (x = 21000, y = 3000)
+    for y, x_from, x_to in ((-1000, 18500, 23500), (3000, 18500, 20500), (3000, 21500, 23500)):
+        assert not _near(out, _along_parallel(y, x_from, x_to), out.crs), (y, x_from)
+
+
+def test_a_river_mapped_as_a_line_is_water_10_m_wide():
+    """A river or a canal mapped as a line only is water 10 m wide: within a lake it is part of
+    it, on land its two sides are the shore, however short its stretch (between two lakes, off
+    one), and never the line itself."""
     water = _osm(
         [
             (None, _polygon(24000, 0, 24300, 300)),
@@ -700,10 +736,10 @@ def test_an_axis_is_a_barrier_on_land_only():
     )
     out = ci.barriers.water_barriers_from_osm_features(waterways_gdf=waterways, water_gdf=water)
     _assert_barrier_frame(out)
-    assert not _near(out, _line((24150, 320), (24150, 380)), out.crs)
-    assert not _near(out, _line((26150, 320), (26150, 375)), out.crs)
-    assert not _near(out, _line((25150, 50), (25150, 250)), out.crs)  # within a lake
-    assert _near(out, _line((25150, 400), (25150, 800)), out.crs)
+    for x, y_from, y_to in ((24150, 330, 370), (25150, 400, 800), (26150, 330, 370)):
+        assert all(_near(out, side, out.crs) for side in _sides(x, y_from, y_to)), x
+        assert not _near(out, _line((x, y_from), (x, y_to)), out.crs, tolerance=4.0), x
+    assert not any(_near(out, side, out.crs) for side in _sides(25150, 50, 250))  # in a lake
 
 
 def test_the_coastline_is_a_water_barrier():
@@ -712,7 +748,7 @@ def test_the_coastline_is_a_water_barrier():
     )
     _assert_barrier_frame(out)
     assert _near(out, osm_coastline().geometry.iloc[0], out.crs)
-    assert _near(out, osm_waterways().geometry.iloc[0], out.crs)
+    assert all(_near(out, side, out.crs) for side in _sides(5000, 100, 1900))  # the river
     assert set(out["barrier_type"]) == {"water"}
 
 

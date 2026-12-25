@@ -1284,10 +1284,10 @@ def plot_city_image(
     Districts are filled polygons; the street network is a light base, and the streets, nodes and
     buildings ranked in Lynch's ranges (``lynch_class`` 1-4, 1 the strongest) are drawn on it:
     paths wider, nodes larger, landmarks darker for a stronger class. Edges are dashed lines along
-    the barriers as ``explore_city_image`` draws them: the structuring barriers
-    (``barriers.structuring_barriers``, since parks are no edges of Lynch's), the higher kind
-    where two run along each other (water, railway, road), and no stretch of road or railway
-    reaching less than 300 m.
+    the axes ``explore_city_image`` draws them along: those of the structuring barriers
+    (``barriers.structuring_barriers``, since parks are no edges of Lynch's), barriers nearer each
+    other than 60 m as one line between them, without stubs under 100 m nor parts reaching less
+    than 300 m.
     Returns the figure. ``gateways`` is deprecated (removed in 4.0): with ``gateways=True`` the nodes
     with ``gateway`` 1, where there is that column, are hollow points.
     """

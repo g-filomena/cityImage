@@ -11,14 +11,13 @@ interviewees) are the four Lynch classes of the scores (``lynch_class`` 1, the s
 - landmarks: a six-pointed star, a large open triangle, a small filled triangle, a small open
   triangle, all pointing down;
 - edges: a hatched band with a dark outline, ``_EDGE_HALF_WIDTH`` metres to either side of the
-  barriers. The barriers are drawn as one band: two carriageways of a road join instead of
-  overlapping, and where barriers of different kinds run along each other the band follows the
-  one first in ``_EDGE_HIERARCHY`` (water, railway, road, secondary road): a coast with a road
-  along it is the coast's edge, and so is a road within ``_EDGE_ROAD_ALONG_WATER`` metres of
-  the water (an expressway along a river's bank). A stretch of road or railway reaching less than
-  ``_EDGE_REACH`` metres with those it joins in the band (a fragment between two tunnels, a stub
-  at the study area's edge) is not drawn. Parks are not drawn: they are no edges of Lynch's, and
-  the band holds the structuring barriers only (only the drawing: ``edges`` keeps every barrier);
+  axes of the barriers: barriers nearer each other than ``_EDGE_JOIN`` metres are one edge, drawn
+  along the axis between them (two carriageways of a road, a railway's tracks, a road along a
+  river's bank, the two shores of a narrow river). A branch with a free end shorter than
+  ``_EDGE_STUB`` metres (a stub at a bridgehead, a tunnel or the study area's edge) is not drawn,
+  nor is a part reaching less than ``_EDGE_REACH`` metres (a fragment between two tunnels, a
+  short stretch of canal). Parks are not drawn: they are no edges of Lynch's, and the band holds
+  the structuring barriers only (only the drawing: ``edges`` keeps every barrier);
 - districts: freehand areas of a pale tint, deepening towards their core, a different tint for
   neighbouring districts, under everything else (Lynch dotted or hatched them; a tint does not
   mix with the hatching of the edges). Each is drawn apart from its neighbours, with rounded
@@ -59,21 +58,21 @@ _LANDMARK_SIDE = {1: 62.0, 2: 50.0, 3: 24.0, 4: 22.0}
 _LANDMARK_WEIGHT = {1: 2.4, 2: 2.2, 3: 1.4, 4: 1.4}
 # Transparency of edges and nodes, so that the paths and the districts under them show.
 _EDGE_OPACITY = 0.6
-# The band of the edges, in metres to either side of a barrier: barriers closer than twice this
-# join in one band.
+# The band of the edges, in metres to either side of their axes.
 _EDGE_HALF_WIDTH = 12.0
-# Which barrier the band follows where two run along each other: the first in this order.
-_EDGE_HIERARCHY = ("water", "railway", "road", "secondary_road")
-# Metres: a stretch a barrier keeps next to one higher in the hierarchy, shorter than this, is
-# not drawn (the stubs a cut leaves at a junction or a bridgehead).
-_EDGE_SHORTEST = 100.0
-# Metres: a road this near the water is drawn as the water's edge (an expressway along a river's
-# bank, as Boston's Storrow Drive along the Charles), not as a band of its own beside it.
-_EDGE_ROAD_ALONG_WATER = 60.0
-_EDGE_ROADS = ("road", "secondary_road")
-# Metres: a stretch of road or railway reaching less than this with those it joins in the band
-# (the diameter of the smallest circle around them) is not drawn: a fragment between two tunnels
-# or a stub at the study area's edge is no edge of the image.
+# Metres: barriers nearer each other than this are one edge, drawn along the axis between them
+# (two carriageways of a road, a railway's tracks, a road along a river's bank, as Boston's
+# Storrow Drive along the Charles, the two shores of a narrow river).
+_EDGE_JOIN = 60.0
+# Square metres: a space under this, enclosed by barriers joined in one edge, is part of it (the
+# slits where two barriers run about ``_EDGE_JOIN`` apart).
+_EDGE_HOLE = 10000.0
+# Metres: a branch of the axes with a free end, shorter than this, is not drawn: the stub a
+# bridgehead, a tunnel or the study area's edge leaves.
+_EDGE_STUB = 100.0
+# Metres: a part of the axes reaching less than this with those it joins in the band (the
+# diameter of the smallest circle around them) is not drawn: a fragment between two tunnels or a
+# short stretch of canal is no edge of the image.
 _EDGE_REACH = 300.0
 _NODE_OPACITY = 0.75
 # Districts, in metres: the white gap left between neighbours, the rounding of the corners.
@@ -403,9 +402,8 @@ def _symbol(element: str, name: str) -> str:
 
 def _edge_band(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame | None:
     """The edges of ``edges`` as one band, ``_EDGE_HALF_WIDTH`` metres to either side of the
-    lines they are drawn along (``_edge_lines``): lines closer than the band's width join in it.
-    None when there is no barrier to draw. ``edges`` is in a CRS in metres, as every layer of a
-    CityImage."""
+    axes they are drawn along (``_edge_lines``). None when there is nothing to draw. ``edges`` is
+    in a CRS in metres, as every layer of a CityImage."""
     lines = _edge_lines(edges)
     if lines is None:
         return None
@@ -417,58 +415,80 @@ def _edge_band(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame | None:
 
 
 def _edge_lines(edges: gpd.GeoDataFrame) -> np.ndarray | None:
-    """The lines the maps draw the edges along: the structuring barriers of ``edges``
-    (``barriers.structuring_barriers``: no parks), a polygon by its outline, as LineStrings.
-    None when there is no barrier to draw. ``edges`` is in a CRS in metres.
+    """The lines the maps draw the edges along, as LineStrings: the axes of the structuring
+    barriers of ``edges`` (``barriers.structuring_barriers``: no parks), a polygon by its
+    outline. None when there is no barrier to draw. ``edges`` is in a CRS in metres.
 
-    Where two barriers run along each other, the edge follows the one higher in
-    ``_EDGE_HIERARCHY`` (a road along the coast is the coast's edge): a barrier is drawn only
-    where it is farther than the band's width from those drawn before it (a road, farther than
-    ``_EDGE_ROAD_ALONG_WATER`` from the water), and a stretch it keeps next to them is dropped
-    when shorter than ``_EDGE_SHORTEST``. Barrier types not in the hierarchy come last. Then a
-    stretch of any but water reaching less than ``_EDGE_REACH``, with those it joins in the
-    band, is not drawn (``_reaching``)."""
+    Barriers nearer each other than ``_EDGE_JOIN`` are one edge: the axes are the skeleton of the
+    area within ``_EDGE_JOIN / 2`` of the barriers, its holes under ``_EDGE_HOLE`` filled
+    (``_skeleton``). A branch with a free end shorter than ``_EDGE_STUB`` (``_without_stubs``),
+    and a part reaching less than ``_EDGE_REACH`` with those it joins in the band
+    (``_reaching``), are not drawn."""
     if "barrier_type" in edges.columns:
         edges = structuring_barriers(edges)
-    shown = edges[edges.geometry.notna() & ~edges.geometry.is_empty]
-    if shown.empty:
+    geometries = edges.geometry[edges.geometry.notna() & ~edges.geometry.is_empty].to_numpy()
+    if not len(geometries):
         return None
-    kinds = shown["barrier_type"] if "barrier_type" in shown.columns else None
-    ranks = [kind for kind in _EDGE_HIERARCHY if kinds is not None and (kinds == kind).any()]
-    groups: list[tuple[Any, gpd.GeoDataFrame]] = (
-        [(kind, shown[kinds == kind]) for kind in ranks] if kinds is not None else []
-    )
-    rest = shown if kinds is None else shown[~kinds.isin(ranks)]
-    if not rest.empty:
-        groups.append((None, rest))
-    width = 2 * _EDGE_HALF_WIDTH
-    drawn: list[tuple[Any, Any]] = []  # (kind, lines), in the order drawn
-    for kind, group in groups:
-        geometries = group.geometry.to_numpy()
-        polygonal = np.isin(shapely.get_type_id(geometries), (3, 6))  # Polygon, MultiPolygon
-        lines = shapely.union_all(np.where(polygonal, shapely.boundary(geometries), geometries))
-        if drawn:
-            reaches = [
-                _EDGE_ROAD_ALONG_WATER if above == "water" and kind in _EDGE_ROADS else width
-                for above, _ in drawn
-            ]
-            zone = shapely.union_all(
-                [
-                    shapely.buffer(other, reach, quad_segs=4)
-                    for (_, other), reach in zip(drawn, reaches, strict=True)
-                ]
+    polygonal = np.isin(shapely.get_type_id(geometries), (3, 6))  # Polygon, MultiPolygon
+    geometries = np.where(polygonal, shapely.boundary(geometries), geometries)
+    near = shapely.union_all(shapely.buffer(geometries, _EDGE_JOIN / 2, quad_segs=8))
+    axes = _skeleton(_with_holes_over(near, _EDGE_HOLE), spacing=_EDGE_JOIN / 6)
+    # the skeleton's own twigs first, so that they do not cut a stub's way to its junction
+    axes = _without_stubs(_without_stubs(axes, _EDGE_JOIN / 2), _EDGE_STUB)
+    lines = _reaching(shapely.simplify(axes, _EDGE_JOIN / 24))
+    return lines if len(lines) else None
+
+
+def _with_holes_over(area: Any, smallest: float) -> Any:
+    """``area`` (polygons) with its holes under ``smallest`` square metres filled."""
+    return shapely.union_all(
+        [
+            Polygon(
+                polygon.exterior,
+                [ring for ring in polygon.interiors if Polygon(ring).area >= smallest],
             )
-            parts = shapely.get_parts(shapely.line_merge(shapely.difference(lines, zone)))
-            beside = np.zeros(len(parts), dtype=bool)
-            for (_, other), reach in zip(drawn, reaches, strict=True):
-                beside |= shapely.dwithin(parts, other, reach + 1.0)
-            lines = shapely.union_all(parts[~((shapely.length(parts) < _EDGE_SHORTEST) & beside)])
-        if not lines.is_empty:
-            drawn.append((kind, lines))
-    water = shapely.get_parts(shapely.union_all([lines for k, lines in drawn if k == "water"]))
-    others = shapely.get_parts(shapely.union_all([lines for k, lines in drawn if k != "water"]))
-    geometries = np.concatenate([water, _reaching(others)])
-    return geometries if len(geometries) else None
+            for polygon in shapely.get_parts(area)
+            if isinstance(polygon, Polygon)
+        ]
+    )
+
+
+def _skeleton(area: Any, spacing: float) -> np.ndarray:
+    """The skeleton of ``area`` (polygons), as LineStrings joined between their junctions: the
+    edges inside it of the Voronoi diagram of points ``spacing`` apart along its boundary."""
+    if area.is_empty:
+        return np.empty(0, dtype=object)
+    boundary = shapely.segmentize(area.boundary, spacing)
+    points = np.unique(shapely.get_coordinates(boundary), axis=0)
+    if len(points) < 3:
+        return np.empty(0, dtype=object)
+    ridges = shapely.get_parts(
+        shapely.voronoi_polygons(shapely.multipoints(points), only_edges=True)
+    )
+    shapely.prepare(area)
+    ridges = ridges[shapely.contains_properly(area, ridges)]
+    if not len(ridges):
+        return np.empty(0, dtype=object)
+    return shapely.get_parts(shapely.line_merge(shapely.multilinestrings(ridges)))
+
+
+def _without_stubs(lines: np.ndarray, shortest: float) -> np.ndarray:
+    """``lines`` (LineStrings joined between their junctions) without a branch shorter than
+    ``shortest`` with a free end, one touching no other line; repeated until none is left."""
+    while len(lines):
+        ends = np.concatenate([shapely.get_point(lines, 0), shapely.get_point(lines, -1)])
+        owner = np.tile(np.arange(len(lines)), 2)
+        end, line = shapely.STRtree(lines).query(ends, predicate="dwithin", distance=0.01)
+        free = np.ones(len(ends), dtype=bool)
+        free[end[owner[end] != line]] = False
+        stub = (free[: len(lines)] | free[len(lines) :]) & (shapely.length(lines) < shortest)
+        if not stub.any():
+            break
+        union = shapely.union_all(lines[~stub])
+        if union.is_empty:
+            return np.empty(0, dtype=object)
+        lines = shapely.get_parts(shapely.line_merge(union))
+    return lines
 
 
 def _reaching(lines: np.ndarray) -> np.ndarray:

@@ -6,7 +6,7 @@ All notable changes to **cityImage** are recorded here. The format follows
 
 Entries marked **⚠ behaviour** change the output of an existing call with the same arguments.
 
-## [3.3.0] — 2026-12-22
+## [3.3.0] — 2026-12-25
 
 The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 3.2.0 too.
 
@@ -29,7 +29,8 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
   these are cut to the area (the park barriers of the deprecated arguments are left whole).
   `barriers_from_osm` downloads over the polygon OSMnx builds from the query (the place's, the
   square around a point or an address) and passes it on. Without it the coastline is the shore
-  where it meets land.
+  where it meets land, and so it is where it stops within the area (an error in OSM, the edge
+  of an extract) and tells neither side: no part of the area is taken for sea there.
 - `validate_nodes_gdf`, `validate_edges_gdf` and `validate_buildings_gdf` (and so `StreetNetwork`
   and the `standardize_*` functions) warn when a frame with rows is in a CRS that does not
   measure in metres.
@@ -57,13 +58,13 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
   one water area (`water_barriers_from_osm_features`, and so `barriers_from_osm_features`,
   `barriers_from_osm` and `image_of_the_city`). The area joins the surfaces of rivers and canals
   (`natural=water` with `water=river`, `riverbank` or `canal`), the lakes over `lakes_area`, the
-  docks (`waterway=dock`, now downloaded with the waterways), the locks (`lock=yes`, as wide as
-  their `width`) and, with `area`, the sea. Islands under 1 ha are water, and so is a gap under
-  50 m between waters (a dam, a lock's gates, surfaces mapped apart at a bridge, a narrower
-  pier). A river whose surface is mapped is a barrier along its banks; its axis (`waterway`),
-  which was the barrier, in the middle of the water, is one only on land, and not as a stub
-  under 100 m off the water or a stretch of 200 m at most joining two waters. The coastline
-  drawn across a river's mouth is no barrier.
+  docks (`waterway=dock`, now downloaded with the waterways), the rivers and canals mapped as
+  lines only (`waterway`, a lock among them), as water 10 m wide, and, with `area`, the sea.
+  Islands under 1 ha are water, and so is a gap under 50 m between waters (a dam, a lock's
+  gates, surfaces mapped apart at a bridge, a narrower pier). A river whose surface is mapped is
+  a barrier along its banks: its axis (`waterway`), which was the barrier, adds nothing there;
+  a river mapped by its axis alone is a barrier along both sides of water 10 m wide. The
+  coastline drawn across a river's mouth is no barrier.
 - **⚠ behaviour** `lakes_area` defaults to 50 000 m² (5 ha), was 1000 m²: ponds and lagoons are
   not edges (`water_barriers_from_osm_features`, `barriers_from_osm_features`).
 - **⚠ behaviour** Parks are no barriers, as they are no edges of Lynch's: `barriers_from_osm`
@@ -76,12 +77,13 @@ The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 
   across a river, is not one (the edge there is the shore); a bridge over land, a viaduct, still
   is. `road_barriers_from_osm_features` and `railway_barriers_from_osm_features`, which see no
   water, keep it.
-- `explore()`: where barriers of different kinds run along each other, the band follows the
-  first of water, railway, road, secondary road (a road along the coast, or within 60 m of the
-  water, is the water's edge), and a stretch under 100 m left beside a higher one is not drawn,
-  nor a stretch of road or railway reaching less than 300 m with those it joins in the band (a
-  fragment between two tunnels, a stub at the study area's edge). `plot_city_image` draws its
-  dashed edges along the same lines. The districts are pale
+- `explore()` draws the edges along the axes of the structuring barriers, in a band 24 m wide:
+  barriers nearer each other than 60 m are one edge, drawn along the line between them (two
+  carriageways of a road, a railway's tracks, a road along a river's bank, the two shores of a
+  narrow river), whatever their kinds; a stub under 100 m and a part reaching less than 300 m (a
+  fragment between two tunnels, a short stretch of canal) are not drawn. The band was drawn
+  around every barrier as mapped. Only the drawing changes: the layer keeps every barrier as it
+  is. `plot_city_image` draws its dashed edges along the same lines. The districts are pale
   tints, deepening towards their core, a different one for neighbours, instead of dots and
   hatching, which mixed with the hatching of the edges; where two given district polygons
   overlap, the overlap is left out of both (it went to the district of the nearest node).
