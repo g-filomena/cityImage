@@ -114,7 +114,7 @@ def _ensure_centrality_metrics():
     global edges_gdf
 
     _ensure_graph()
-    required_node_columns = {"Bc", "Sc", "Rc", "Cc"}
+    required_node_columns = {"Bc", "Rc", "Cc"}
     if required_node_columns.issubset(nodes_gdf.columns) and "Eb" in edges_gdf.columns:
         return
 
@@ -132,10 +132,9 @@ def _ensure_centrality_metrics():
         graph, measure="reach", weight=weight, radius=400, attribute="services"
     )
     Bc = ci.calculate_centrality(graph, measure="betweenness", weight=weight)
-    Sc = ci.calculate_centrality(graph, measure="straightness", weight=weight)
     Cc = ci.calculate_centrality(graph, measure="closeness", weight=weight)
 
-    for metric, column in zip([Bc, Sc, Rc, Cc], ["Bc", "Sc", "Rc", "Cc"], strict=False):
+    for metric, column in zip([Bc, Rc, Cc], ["Bc", "Rc", "Cc"], strict=True):
         nodes_gdf[column] = nodes_gdf.nodeID.map(metric)
 
     Eb = nx.edge_betweenness_centrality(graph, weight=weight, normalized=False)
@@ -448,7 +447,7 @@ def test_plot():
     )
 
     # Appending the attributes to the geodataframe
-    columns = ["Bc", "Sc", "Cc", "Rc"]
+    columns = ["Bc", "Cc", "Rc", "Bc_sc"]
     # 2x2 color bar, ticks at the minimum and the maximum, sizes from a column
     ticks = [tmp_nodes[columns].min().min(), tmp_nodes[columns].max().max()]
     _ = ci.plot_grid(
@@ -492,7 +491,7 @@ def test_plot():
         titles=columns + columns,
     )
     # 3 x 1
-    columns = ["Bc", "Sc", "Cc"]
+    columns = ["Bc", "Cc", "Rc"]
     _ = ci.plot_grid(
         tmp_nodes,
         columns,

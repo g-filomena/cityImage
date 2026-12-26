@@ -5,7 +5,7 @@ not:
 
 - betweenness (raw and normalised), closeness and edge betweenness agree with NetworkX (the
   catalogue's lengths do not tie by rounding, where the two may differ by design);
-- straightness and reach agree with a direct computation from NetworkX's shortest paths;
+- reach agrees with a direct computation from NetworkX's shortest paths;
 - every node gets a value, and renaming the nodes renames the values and changes nothing else;
 - the graph is left as it was; an empty graph gives an empty result.
 """
@@ -104,25 +104,6 @@ def _shortest(graph, weight):
     return dict(nx.all_pairs_dijkstra_path_length(graph, weight=weight or (lambda *_: 1)))
 
 
-@pytest.mark.parametrize("normalized", [False, True])
-@pytest.mark.parametrize("shape", SHAPES)
-def test_straightness_is_the_mean_ratio_of_crow_flight_to_network_distance(shape, normalized):
-    graph = _graphs(shape)["graph"]
-    ours = ci.calculate_centrality(graph, "straightness", weight="length", normalized=normalized)
-    distances = _shortest(graph, "length")
-    n = graph.number_of_nodes()
-    for node in graph.nodes:
-        x, y = graph.nodes[node]["x"], graph.nodes[node]["y"]
-        ratios = [
-            math.hypot(graph.nodes[t]["x"] - x, graph.nodes[t]["y"] - y) / d
-            for t, d in distances[node].items()
-            if t != node
-        ]
-        expected = sum(ratios) / (len(ratios) if normalized else n - 1) if ratios else 0.0
-        assert math.isclose(ours[node], expected, rel_tol=1e-9, abs_tol=1e-12), node
-        assert 0 <= ours[node] <= 1 + 1e-9
-
-
 @pytest.mark.parametrize("radius", [0.0, 150.0, 1e9])
 @pytest.mark.parametrize("shape", SHAPES)
 def test_reach_sums_the_attribute_of_the_other_nodes_within_the_radius(shape, radius):
@@ -138,7 +119,7 @@ def test_reach_sums_the_attribute_of_the_other_nodes_within_the_radius(shape, ra
         assert math.isclose(ours[node], expected), node
 
 
-@pytest.mark.parametrize("measure", ["betweenness", "closeness", "straightness"])
+@pytest.mark.parametrize("measure", ["betweenness", "closeness"])
 @pytest.mark.parametrize("shape", SHAPES)
 def test_centrality_follows_the_nodes_when_they_are_renamed(shape, measure):
     graph = _graphs(shape)["graph"]
@@ -149,12 +130,12 @@ def test_centrality_follows_the_nodes_when_they_are_renamed(shape, measure):
     _close({mapping[k]: v for k, v in ours.items()}, theirs)
 
 
-@pytest.mark.parametrize("measure", ["betweenness", "closeness", "straightness"])
+@pytest.mark.parametrize("measure", ["betweenness", "closeness"])
 def test_centrality_of_an_empty_graph(measure):
     assert ci.calculate_centrality(nx.Graph(), measure, weight="length") == {}
 
 
-@pytest.mark.parametrize("measure", ["betweenness", "closeness", "straightness"])
+@pytest.mark.parametrize("measure", ["betweenness", "closeness"])
 def test_centrality_of_a_single_node(measure):
     graph = nx.Graph()
     graph.add_node(7, x=0.0, y=0.0)

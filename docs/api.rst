@@ -127,7 +127,6 @@ centrality algorithms to graph libraries.
    calculate_centrality
    edge_betweenness_centrality
    reach_centrality
-   straightness_centrality
    weight_nodes
    append_edges_metrics
 

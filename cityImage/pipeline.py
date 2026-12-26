@@ -100,12 +100,9 @@ class CityImageConfig:
         Increasing thresholds in (0, 1] on the rescaled scores of nodes, paths and landmarks:
         ``lynch_class`` is 1 for a score reaching the highest, 2 for one reaching only the one
         below, and so on; 0 for a score below the lowest.
-    straightness
-        Also compute the straightness centrality of the nodes (``Sc``). It holds every
-        shortest-path distance in memory: on a large city it is slow and memory-hungry.
     centrality_margin
         Metres added around the study area for the centralities of the nodes and the paths
-        (``Bc``, ``Sc``, ``Ab``): computed on the street network of the study area alone, they
+        (``Bc``, ``Ab``): computed on the street network of the study area alone, they
         are inflated in its centre and deflated at its edge, since no route crosses it from
         outside. With a margin, the network of the wider area is downloaded and cleaned too, the
         centralities are computed on it, and each node of the study area takes the value of the
@@ -179,7 +176,6 @@ class CityImageConfig:
     network_type: str = "walk"
     clean_kwargs: Mapping[str, Any] = field(default_factory=_default_clean_kwargs)
     lynch_bins: tuple[float, ...] = LYNCH_BINS
-    straightness: bool = False
     centrality_margin: float = 0.0
     district_weight: str | None = "rad"
     min_district_size: int = 10
@@ -438,9 +434,6 @@ def image_of_the_city(
         graph = graph_from_gdf(centrality_nodes, centrality_edges)
         bc = calculate_centrality(graph, "betweenness", weight="length")
         nodes["Bc"] = _node_values(nodes, centrality_nodes, bc, wider_centrality)
-        if config.straightness:
-            sc = calculate_centrality(graph, "straightness", weight="length")
-            nodes["Sc"] = _node_values(nodes, centrality_nodes, sc, wider_centrality)
         nodes = _rank(nodes, "Bc", config.lynch_bins)
     edges = edges.copy()
     if "paths" in requested:

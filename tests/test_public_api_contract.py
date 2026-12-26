@@ -132,6 +132,7 @@ REMOVED_IN_4 = {
     "score_cityimage_buildings": "scoring",
     "Settings": "angles",
     "split_line_at_MultiPoint": "geometry",
+    "straightness_centrality": "centrality",
 }
 
 # The names that left the top level in 4.0, each public in its module.
@@ -198,7 +199,7 @@ MOVED_IN_4 = {
 
 OPTIONAL_SYMBOLS_BY_EXTRA = {
     "matplotlib": ["plot_gdf", "rand_cmap", "plot_grid"],
-    "igraph": ["calculate_centrality", "straightness_centrality"],
+    "igraph": ["calculate_centrality"],
     "rasterstats": ["assign_elevations_from_rasters"],
     "dask": ["compute_3d_sight_lines"],
 }

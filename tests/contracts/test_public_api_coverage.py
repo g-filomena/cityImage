@@ -34,7 +34,6 @@ PACKAGE = pathlib.Path(cityImage.__file__).parent
 # helper -> the public function, with contracts, that runs it
 THROUGH = {
     "reach_centrality": "calculate_centrality",
-    "straightness_centrality": "calculate_centrality",
     "consolidate_edges": "consolidate_nodes",
     "reset_index_graph_gdfs": "network_from_osm",
     "ensure_building_schema_defaults": "standardize_buildings_gdf",

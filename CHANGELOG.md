@@ -71,6 +71,10 @@ old argument a `TypeError`.
   a building without a known land use has no pragmatic score.
 
 - `plot_grid_gdfs_column` and `plot_grid_gdf_columns`: use `plot_grid` (below).
+- Straightness centrality: `straightness_centrality`, `calculate_centrality(measure="straightness")`
+  (now a `ValueError`) and `CityImageConfig(straightness=...)`, with the nodes' `Sc`. Averaged
+  over the whole network, it is nearly the same at every node, and no part of the Image of the
+  City scores it.
 
 ### Changed
 

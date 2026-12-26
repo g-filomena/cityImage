@@ -6,11 +6,9 @@ Design decision
 ---------------
 cityImage no longer owns generic network centrality algorithms. Standard
 centralities are delegated to NetworkX or igraph. cityImage keeps only the thin
-API glue and the two project-specific metrics that were already part of the
-library behaviour:
-
-* reach centrality based on reachable node attributes within a network radius;
-* straightness centrality using Euclidean/network-distance ratios.
+API glue and one project-specific metric that was already part of the library
+behaviour: reach centrality, the sum of a node attribute over the nodes reachable within a
+network radius.
 
 ``igraph`` is a core dependency but is still imported lazily (only when a centrality
 operation runs), so ``import cityImage`` stays light.
@@ -19,7 +17,6 @@ operation runs), so ``import cityImage`` stays light.
 from __future__ import annotations
 
 import math
-from math import sqrt
 from typing import Any
 
 import pandas as pd
@@ -32,11 +29,6 @@ def _import_igraph():
     return ig
 
 
-def _nodes_dict(ig_graph: Any) -> dict[int, tuple[float, float]]:
-    """Create a dictionary of igraph node indices and their x/y coordinates."""
-    return {v.index: (v["x"], v["y"]) for v in ig_graph.vs}
-
-
 def _assign_attributes_from_nx_to_igraph(nx_graph: Any, ig_graph: Any) -> None:
     """Transfer NetworkX node attributes to matching igraph vertices."""
     original_ids = list(nx_graph.nodes)
@@ -44,11 +36,6 @@ def _assign_attributes_from_nx_to_igraph(nx_graph: Any, ig_graph: Any) -> None:
         nx_node_attrs = nx_graph.nodes[original_ids[idx]]
         for attr, value in nx_node_attrs.items():
             node[attr] = value
-
-
-def _euclidean_distance(xs: float, ys: float, xt: float, yt: float) -> float:
-    """Return Euclidean distance between source and target coordinates."""
-    return sqrt((xs - xt) ** 2 + (ys - yt) ** 2)
 
 
 def _nx_to_igraph(
@@ -133,8 +120,8 @@ def calculate_centrality(
         Input NetworkX graph: a ``Graph``, ``DiGraph`` or ``MultiGraph``. A directed graph gives
         directed measures; parallel edges of a ``MultiGraph`` are all kept.
     measure
-        One of ``"betweenness"``, ``"closeness"``, ``"straightness"``, or
-        ``"reach"``.
+        One of ``"betweenness"``, ``"closeness"`` or ``"reach"``. Closeness is computed over
+        the nodes each node reaches, and is 0 for a node that reaches none, with either backend.
     weight
         Edge attribute used as distance/weight; ``None`` counts every edge as 1. For
         betweenness with igraph, a weight of 0 (two collinear segments of the dual graph) counts
@@ -145,18 +132,15 @@ def calculate_centrality(
     attribute
         Required for ``measure="reach"``; node attribute to sum over reachable
         nodes.
-    measure
-        Closeness is computed over the nodes each node reaches, and is 0 for a node that
-        reaches none, with either backend.
     normalized
         For betweenness, divide as NetworkX does, whichever the backend: by ``(n-1)(n-2)``
         for a directed graph and by ``(n-1)(n-2)/2`` for an undirected one, ``n`` being the
-        number of nodes. For straightness, average over the reachable nodes only.
+        number of nodes.
     backend
         ``"igraph"`` preserves historical cityImage behaviour. ``"networkx"``
-        delegates standard betweenness/closeness directly to NetworkX. Reach and
-        straightness always use the igraph-distance implementation because they
-        are cityImage-specific helpers. The two backends give the same betweenness
+        delegates standard betweenness/closeness directly to NetworkX. Reach always uses
+        the igraph-distance implementation because it is a cityImage-specific helper.
+        The two backends give the same betweenness
         except where shortest paths tie: igraph counts as equal two path lengths that
         differ only by rounding (two routes with the same angles summed in another
         order), NetworkX does not and keeps one of them. With float weights such as
@@ -195,12 +179,6 @@ def calculate_centrality(
         centrality_values = [
             0.0 if math.isnan(value) else value for value in ig_graph.closeness(weights=ig_weight)
         ]
-    elif measure == "straightness":
-        centrality_values = straightness_centrality(
-            ig_graph,
-            weight=ig_weight,
-            normalized=normalized,
-        )
     elif measure == "reach":
         if radius is None or attribute is None:
             raise ValueError(
@@ -352,47 +330,6 @@ def reach_centrality(
         )
 
     return reach
-
-
-def straightness_centrality(
-    ig_graph: Any,
-    weight: str | None,
-    normalized: bool = True,
-) -> dict[int, float]:
-    """Calculate straightness centrality from an igraph graph.
-
-    Straightness is the mean ratio between Euclidean distance and weighted
-    network distance to all reachable targets.
-    """
-    n_nodes = ig_graph.vcount()
-    coord_nodes = _nodes_dict(ig_graph)
-    values: dict[int, float] = {}
-
-    shortest_paths = ig_graph.distances(weights=weight)
-
-    for node in range(n_nodes):
-        sp = shortest_paths[node]
-
-        if len(sp) > 0 and n_nodes > 1:
-            straightness = 0.0
-
-            for target, network_dist in enumerate(sp):
-                if node != target and network_dist < float("inf"):
-                    euclidean_dist = _euclidean_distance(*coord_nodes[node], *coord_nodes[target])
-                    straightness += euclidean_dist / network_dist
-
-            values[node] = straightness / (n_nodes - 1.0)
-
-            if normalized:
-                reachable_nodes = sum(1 for dist in sp if dist < float("inf")) - 1
-                if reachable_nodes > 0:
-                    values[node] *= (n_nodes - 1.0) / reachable_nodes
-                else:
-                    values[node] = 0.0
-        else:
-            values[node] = 0.0
-
-    return values
 
 
 def weight_nodes(

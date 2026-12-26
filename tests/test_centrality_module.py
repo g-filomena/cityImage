@@ -55,24 +55,6 @@ def test_igraph_backend_preserves_reach_semantics_when_extra_is_available():
     assert reach == {1: 20.0, 2: 40.0, 3: 20.0}
 
 
-def test_igraph_backend_preserves_straightness_semantics_when_extra_is_available():
-    pytest.importorskip("igraph")
-
-    graph = _path_graph()
-    straightness = ci.calculate_centrality(
-        graph,
-        measure="straightness",
-        weight="weight",
-        normalized=True,
-    )
-
-    assert straightness == {
-        1: pytest.approx(1.0),
-        2: pytest.approx(1.0),
-        3: pytest.approx(1.0),
-    }
-
-
 def test_invalid_backend_raises_clear_error():
     graph = _path_graph()
 
@@ -179,7 +161,7 @@ def test_node_betweenness_matches_networkx(graph_class, normalized, weight):
     assert result == pytest.approx(expected, abs=1e-9)
 
 
-@pytest.mark.parametrize("measure", ["closeness", "straightness"])
+@pytest.mark.parametrize("measure", ["closeness"])
 def test_centrality_without_weight_counts_every_edge_as_one(measure):
     weighted = _path_graph()
     for _, _, data in weighted.edges(data=True):

@@ -85,7 +85,6 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "select_buildings_by_study_area": "buildings",
     "simplify_graph": "network_topology",
     "split_line_at_points": "geometry",
-    "straightness_centrality": "centrality",
     "standardize_buildings_gdf": "adapters",
     "standardize_cityimage_inputs": "adapters",
     "standardize_edges_gdf": "adapters",
