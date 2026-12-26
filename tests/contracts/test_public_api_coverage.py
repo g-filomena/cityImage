@@ -1,8 +1,8 @@
 """Every public symbol of cityImage is checked by the contracts, or says why not.
 
 The public symbols are those of the top level (``cityImage._PUBLIC_SYMBOLS``) and those that left
-it for their module, where they stay public (``cityImage._deprecation.MOVED``). One passes when it
-is:
+it for their module in 4.0, where they stay public (``MOVED_IN_4`` of
+``tests/test_public_api_contract.py``). One passes when it is:
 
 - used by a contract (``ci.<name>``, imported from ``cityImage``, or named in a string, as the
   matrices of the centrality and barrier contracts do);
@@ -23,10 +23,10 @@ import pathlib
 from importlib import import_module
 
 import cityImage
-from cityImage._deprecation import MOVED
+from tests.test_public_api_contract import MOVED_IN_4
 
 # public name -> its module
-PUBLIC = {**cityImage._PUBLIC_SYMBOLS, **MOVED}
+PUBLIC = {**cityImage._PUBLIC_SYMBOLS, **MOVED_IN_4}
 
 CONTRACTS = pathlib.Path(__file__).parent
 PACKAGE = pathlib.Path(cityImage.__file__).parent
@@ -44,6 +44,7 @@ THROUGH = {
     "apply_resolution_rules": "raw_land_uses_from_osm",
     "drop_redundant_group_label": "raw_land_uses_from_osm",
     "validate_score_weights": "score_buildings_local",
+    "LandmarkScoringConfig": "image_of_the_city",
 }
 
 EXEMPT: dict[str, str] = {}

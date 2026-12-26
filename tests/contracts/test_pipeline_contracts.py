@@ -5,7 +5,7 @@ On the catalogue's city, with synthetic buildings (some with heights, some witho
 - the caller's layers are left as they were;
 - paths are a valid network; every ``*_sc`` score is in [0, 1] or NaN and ``lynch_class`` is the
   class its rescaled score falls in;
-- every node has the integer district of the polygon it lies in, and no gateway; the district
+- every node lies in a district polygon and carries no district; the district
   polygons are valid and tile the study area (the hull of the nodes): they cover it and do not
   overlap; with a coastline among the barriers, they tile it without the sea; downloaded with
   the barriers, a river's surface is left out of them too (its banks are a water barrier), and
@@ -130,8 +130,8 @@ def test_paths_and_nodes(image):
 
 
 def test_every_node_lies_in_a_district_and_carries_none(image):
-    """The districts are polygons: the nodes are not assigned (PedSimCity's), and each lies in
-    one of them, since they tile the study area."""
+    """The districts are polygons: the nodes are not assigned, and each lies in one of them,
+    since they tile the study area."""
     nodes, districts = image.nodes, image.districts
     assert "district" not in nodes.columns and "gateway" not in nodes.columns
     assert "sep_barr" not in image.paths.columns
@@ -298,10 +298,11 @@ def test_the_districts_leave_out_the_sea_side_of_a_downloaded_coastline(monkeypa
 
 
 def _node_districts(img):
-    """The district each node lies in, read from the polygons (the nodes carry none)."""
-    return ci.regions._districts_to_nodes_from_polygons(img.nodes, img.districts, "district")[
-        "district"
-    ]
+    """The district each node lies in, read from the polygons (the nodes carry none): of the
+    polygon it lies in or is nearest to, the lowest on a border."""
+    point, row = img.districts.sindex.nearest(img.nodes.geometry, return_all=True)
+    found = pd.Series(img.districts["district"].to_numpy()[row], index=point)
+    return pd.Series(found.groupby(level=0).min().to_numpy(), index=img.nodes.index)
 
 
 def _same_grouping(a, b):

@@ -19,12 +19,9 @@ for example::
 
 from __future__ import annotations
 
-from .._deprecation import module_getattr
 from .assign import *  # noqa: F403
 from .classify import *  # noqa: F403
 from .derive import *  # noqa: F403
 from .sparse import *  # noqa: F403
 from .tags import *  # noqa: F403
 from .utils import *  # noqa: F403
-
-__getattr__ = module_getattr(__name__)

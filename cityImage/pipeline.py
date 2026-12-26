@@ -37,7 +37,6 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ._deprecation import warn_deprecated_argument
 from ._districts import DISTRICT_EXCLUDED_HIGHWAYS as DISTRICT_EXCLUDED_HIGHWAYS
 from ._districts import _widened_area, district_network
 from ._districts import districts as partition_districts
@@ -139,23 +138,17 @@ class CityImageConfig:
         (the rivers, lakes and sea that no node lies in); when the barriers are downloaded, nor
         is the water area their water barriers bound (rivers, lakes, docks and the sea, see
         ``barriers.water_barriers_from_osm_features``), even where a pier's nodes lie in it.
-    district_place, district_download_method, district_distance
-        Deprecated, removed in cityImage 4.0: the area whose drive network the districts
-        partition, as a query of ``network_from_osm``, instead of the study area and
-        ``district_margin``. Until then they work as before, with a ``FutureWarning``.
+        The network the districts partition leaves out the motorways
+        (``DISTRICT_EXCLUDED_HIGHWAYS``: ``motorway``, ``motorway_link``), Lynch's edges, not
+        streets of a district (the 2019 paper leaves them out too). Leaving them out can split
+        the network (in Boston, East Boston is reached by the motorway tunnels only): each part
+        is then partitioned on its own. ``trunk`` roads are kept, as in many countries they are
+        ordinary main streets.
     district_resolution
         Resolution of the modularity partition (NetworkX's Louvain): below 1 fewer and larger
         districts, above 1 more and smaller. Modularity cannot tell apart communities below a
         size that grows with the network, so a wider district area gives larger districts at
         the same resolution.
-    district_excluded_highways
-        Deprecated: the network the districts partition always leaves out the motorways
-        (``DISTRICT_EXCLUDED_HIGHWAYS``: ``motorway``, ``motorway_link``), Lynch's edges, not
-        streets of a district (the 2019 paper leaves them out too). Leaving them out can split
-        the network (in Boston, East Boston is reached by the motorway tunnels only): each part
-        is then partitioned on its own. ``trunk`` roads are kept, as in many countries they are
-        ordinary main streets. Until 4.0, a tuple of ``highway`` values given here is left out
-        instead, with a ``FutureWarning``.
     district_barriers
         If True, the streets crossing a structuring barrier (bridges, level crossings) are left
         out of the network the districts partition, so that the streets of a district are not
@@ -172,11 +165,6 @@ class CityImageConfig:
     include_primary_barriers, include_secondary_barriers
         Passed to ``barriers_from_osm``. Secondary roads, when included, are structuring
         barriers like the major roads: with ``district_barriers``, they bound the districts.
-    parks_min_area
-        Deprecated, removed in cityImage 4.0: parks are not Lynch's edges, and ``edges`` holds
-        none. Until then, given, the parks of at least this area (m²) are downloaded with the
-        barriers, as barriers of type ``park`` (neither drawn nor bounding the districts), with
-        a ``FutureWarning``.
     buildings_min_area
         Buildings smaller than this (m²) are not downloaded (``buildings_from_osm``).
     landmark_scoring
@@ -195,17 +183,12 @@ class CityImageConfig:
     centrality_margin: float = 0.0
     district_weight: str | None = "rad"
     min_district_size: int = 10
-    district_place: Any = None
-    district_download_method: str = "OSMplace"
-    district_distance: float | None = None
     district_margin: float = 1000.0
     district_resolution: float = 1.0
-    district_excluded_highways: tuple[str, ...] | None = None  # deprecated
     district_barriers: bool = False
     random_state: int | None = 0
     include_primary_barriers: bool = True
     include_secondary_barriers: bool = False
-    parks_min_area: float | None = None  # deprecated
     buildings_min_area: float | None = 200
     landmark_scoring: LandmarkScoringConfig = field(default_factory=LandmarkScoringConfig)
     structural_kwargs: Mapping[str, Any] = field(default_factory=_default_structural_kwargs)
@@ -220,17 +203,6 @@ class CityImageConfig:
             raise ValueError("centrality_margin must be 0 or more")
         if not self.district_resolution > 0:
             raise ValueError("district_resolution must be positive")
-        if self.district_excluded_highways is not None:
-            warn_deprecated_argument("CityImageConfig", "district_excluded_highways")
-        deprecated = {
-            "district_place": self.district_place is not None,
-            "district_download_method": self.district_download_method != "OSMplace",
-            "district_distance": self.district_distance is not None,
-            "parks_min_area": self.parks_min_area is not None,
-        }
-        for name, given in deprecated.items():
-            if given:
-                warn_deprecated_argument("CityImageConfig", name)
 
 
 @dataclass
@@ -292,7 +264,6 @@ class CityImage:
         """The image written by :meth:`to_file`: each element from its layer (``None`` where the
         file has none), with its lists back as lists and ``paths`` and ``nodes`` indexed by ID,
         and the ``metadata`` stored with it (empty when there is none). ``config`` is ``None``:
-        a configuration cannot always be stored whole (``district_place`` may be a polygon), and
         the text of the one used is in the file's layer metadata, under ``cityImage_config``.
         """
         import pyogrio
@@ -484,7 +455,7 @@ def image_of_the_city(
     study_query = (place, download_method, distance) if place is not None else None
     network = None
     if "districts" in requested:
-        if given_districts or place is not None or config.district_place is not None:
+        if given_districts or place is not None:
             network = district_network(
                 study_query,
                 crs,
@@ -519,7 +490,6 @@ def image_of_the_city(
                 distance=query[2],
                 include_primary=config.include_primary_barriers,
                 include_secondary=config.include_secondary_barriers,
-                parks_min_area=config.parks_min_area,
             )
         if barriers is None or barriers.empty:
             if "edges" in requested:

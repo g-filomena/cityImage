@@ -12,7 +12,6 @@ Status meanings:
 | Module | Owner | Status | Optional deps | Delegates to | Keep reason |
 |---|---|---|---|---|---|
 | `cityImage/__init__.py` | public API | keep | none | lazy import map | Top-level import contract and curated public surface. |
-| `cityImage/_deprecation.py` | public API | keep until 4.0 | none | none | The one table of deprecated names and arguments, read by every `__getattr__`. |
 | `cityImage/adapters.py` | schema/adapters | keep | none | pandas/geopandas conventions | Normalises user data into cityImage column/schema expectations. |
 | `cityImage/schema.py` | schema/adapters | keep | none | pandas/geopandas conventions | Defines and validates the internal nodes/edges/buildings schema. |
 | `cityImage/io.py` | file IO bridge API | keep thin | none | GeoPandas | Preserves file-based notebook/user pipelines while delegating file reading; writes and reads GeoPackages whole (lists as JSON) for `CityImage` and `StreetNetwork`. |

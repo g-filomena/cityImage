@@ -1,8 +1,7 @@
 """Lynch's edges: the barriers of a city, from OpenStreetMap features.
 
 This module keeps cityImage's barrier semantics (types, which are structuring) while
-delegating raw OSM feature retrieval to OSMnx. Assigning barriers to streets is PedSimCity's;
-the deprecated public functions that did it stay until cityImage 4.0.
+delegating raw OSM feature retrieval to OSMnx.
 
 Preferred workflow:
 
@@ -37,7 +36,6 @@ from shapely.geometry import (
 )
 from shapely.ops import unary_union
 
-from ._deprecation import warn_deprecated_argument, warn_moved_out
 from .geometry import _working_crs
 
 ROAD_BARRIER_HIGHWAYS = {"trunk", "motorway"}
@@ -60,9 +58,6 @@ EXCLUDED_WATER_VALUES = {
 RIVER_SURFACE_VALUES = {"river", "riverbank", "canal"}
 RAILWAY_BARRIER_VALUES = {"rail"}
 LIGHT_RAILWAY_BARRIER_VALUES = {"light_rail", "tram"}
-PARK_LEISURE_VALUES = {"park"}
-# m²: the parks kept by the deprecated park barriers (``park_barriers_from_osm_features``).
-_PARKS_MIN_AREA = 100000
 
 
 def barrier_osm_feature_tags(
@@ -519,34 +514,6 @@ def railway_barriers_from_osm_features(
     return _features_gdf(_simplify_barrier(outline), crs=crs, barrier_type="railway")
 
 
-def _park_barriers_from_osm_features(
-    parks_gdf: gpd.GeoDataFrame | None,
-    crs: Any = None,
-    *,
-    min_area: float = _PARKS_MIN_AREA,
-) -> gpd.GeoDataFrame:
-    """``park_barriers_from_osm_features``: each park of at least ``min_area`` is one ``"park"``
-    barrier, its outline; parks are never merged, however near."""
-    crs = _working_crs(crs, parks_gdf)
-    parks = _as_projected(parks_gdf, crs)
-    if parks.empty:
-        return _empty_barriers(crs=crs, barrier_type="park")
-
-    parks = _ensure_column(parks, "leisure")
-    parks = parks[parks["leisure"].isin(PARK_LEISURE_VALUES)].copy()
-    parks["area"] = parks.geometry.area
-    parks = parks[parks["area"] >= min_area].copy()
-
-    if parks.empty:
-        return _empty_barriers(crs=crs, barrier_type="park")
-
-    # A closing of each park on its own: its gaps and holes narrower than 20 m fill, and the
-    # outline stays on its edge. A wider hole (an enclave, a pond) stays, a ring of its outline
-    # and a hole of the park in _along_within_parks.
-    closed = parks.geometry.buffer(10).buffer(-10)
-    return _features_gdf(list(closed[~closed.is_empty].boundary), crs=crs, barrier_type="park")
-
-
 def barriers_from_osm_features(
     *,
     roads_gdf: gpd.GeoDataFrame | None = None,
@@ -554,12 +521,10 @@ def barriers_from_osm_features(
     water_gdf: gpd.GeoDataFrame | None = None,
     coastline_gdf: gpd.GeoDataFrame | None = None,
     railways_gdf: gpd.GeoDataFrame | None = None,
-    parks_gdf: gpd.GeoDataFrame | None = None,
     crs: Any = None,
     include_primary: bool = True,
     include_secondary: bool = False,
     lakes_area: float = 50000,
-    parks_min_area: float | None = None,
     keep_light_rail: bool = False,
     area: Any = None,
 ) -> gpd.GeoDataFrame:
@@ -574,27 +539,17 @@ def barriers_from_osm_features(
     :func:`water_barriers_from_osm_features`). The barriers stop at its edge: OSM gives whole a
     way or a surface that reaches beyond it. Roads and railways are barriers on land only: over
     the water area, on a bridge, the edge is the shore; on land a bridge or a viaduct is still one.
-
-    ``parks_gdf`` and ``parks_min_area`` are deprecated, removed in cityImage 4.0: parks are not
-    Lynch's edges. Until then, parks given as ``parks_gdf`` are barriers of type ``park`` (those
-    of at least ``parks_min_area`` m², 100 000 by default), with a ``FutureWarning``.
     """
-    if parks_gdf is not None:
-        warn_deprecated_argument("barriers_from_osm_features", "parks_gdf")
-    if parks_min_area is not None:
-        warn_deprecated_argument("barriers_from_osm_features", "parks_min_area")
     barriers, _ = _barriers_and_water(
         roads_gdf=roads_gdf,
         waterways_gdf=waterways_gdf,
         water_gdf=water_gdf,
         coastline_gdf=coastline_gdf,
         railways_gdf=railways_gdf,
-        parks_gdf=parks_gdf,
         crs=crs,
         include_primary=include_primary,
         include_secondary=include_secondary,
         lakes_area=lakes_area,
-        parks_min_area=parks_min_area,
         keep_light_rail=keep_light_rail,
         area=area,
     )
@@ -614,15 +569,10 @@ def _barriers_and_water(
     lakes_area: float,
     keep_light_rail: bool,
     area: Any,
-    parks_gdf: gpd.GeoDataFrame | None = None,
-    parks_min_area: float | None = None,
 ) -> tuple[gpd.GeoDataFrame, Any]:
     """``barriers_from_osm_features``, and the water area its water barriers bound (a geometry
-    in its CRS, None without water). ``parks_gdf`` and ``parks_min_area`` are the deprecated
-    arguments' (park barriers, until 4.0)."""
-    crs = _working_crs(
-        crs, roads_gdf, waterways_gdf, water_gdf, coastline_gdf, railways_gdf, parks_gdf
-    )
+    in its CRS, None without water)."""
+    crs = _working_crs(crs, roads_gdf, waterways_gdf, water_gdf, coastline_gdf, railways_gdf)
     water, water_area = _water(
         waterways_gdf,
         water_gdf,
@@ -654,12 +604,6 @@ def _barriers_and_water(
             download_area,
             water_area,
         ),
-        # whole: a park's area is built from its outline (_park_areas), and a cut ring bounds none
-        _park_barriers_from_osm_features(
-            parks_gdf,
-            crs=crs,
-            min_area=_PARKS_MIN_AREA if parks_min_area is None else parks_min_area,
-        ),
     ]
     parts = [part for part in parts if not part.empty]
 
@@ -675,144 +619,6 @@ def _barriers_and_water(
     barriers = barriers.reset_index(drop=True)
     barriers["barrierID"] = barriers.index.astype(int)
     return barriers, water_area
-
-
-def _along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Assign the water barriers (rivers, canals, lakes, the coastline) along each street segment.
-
-    ``a_rivers`` lists the water barriers within 200 m along a street (see
-    ``_barriers_along_edges``), which leaves out the water the street crosses; ``bridge`` is
-    true for a street crossing water.
-    """
-    edges_gdf = edges_gdf.set_index("edgeID", drop=False)
-    edges_gdf.index.name = None
-    water = barriers_gdf[barriers_gdf["barrier_type"] == "water"]
-    crossing = _crossing_barriers_all(edges_gdf.geometry, water)
-    edges_gdf["bridge"] = [len(ids) > 0 for ids in crossing]
-    edges_gdf["a_rivers"] = _barriers_along(edges_gdf, water, offset=200)
-    return edges_gdf
-
-
-def _along_within_parks(
-    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
-) -> gpd.GeoDataFrame:
-    """Add ``w_parks``: the IDs of the parks whose area each street segment enters (not those it
-    only touches).
-
-    A park's area is rebuilt from its own outline (see `_park_areas`), so a street in a hole of
-    a park (an enclave, a pond) is not within it; parks are never merged, so a street between
-    two parks is within neither.
-    """
-    edges_gdf = edges_gdf.copy()  # so w_parks is not written into the caller's frame
-    edges_gdf["w_parks"] = _crossing_barriers_all(edges_gdf.geometry, _park_areas(barriers_gdf))
-    return edges_gdf
-
-
-def _park_areas(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """The parks of a barrier layer as polygons, with their ``barrierID``.
-
-    Each park's area is built from its own outline (the rows of its ``barrierID``): an inner
-    ring is a hole of it. Another park is never a hole, even when it lies within. An outline
-    that is not closed (clipped by a study area) bounds no area.
-    """
-    rings = barriers_gdf[barriers_gdf["barrier_type"] == "park"]
-    ids: list[Any] = []
-    areas: list[Any] = []
-    for barrier_id, outline in rings.groupby("barrierID", sort=False).geometry:
-        area = shapely.build_area(shapely.union_all(outline.to_numpy()))
-        if not area.is_empty:
-            ids.append(barrier_id)
-            areas.append(area)
-    return gpd.GeoDataFrame(
-        {"barrierID": pd.Series(ids, dtype=rings["barrierID"].dtype)},
-        geometry=gpd.GeoSeries(areas, crs=barriers_gdf.crs),
-    )
-
-
-def _barriers_along_one(
-    ix_line: int,
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    edges_gdf_sindex: Any = None,
-    offset: float = 100,
-) -> list[int]:
-    """Return the IDs of the barriers along one edge, ``edges_gdf.loc[ix_line]``.
-
-    The rule is that of ``_barriers_along_edges``, which does every edge at once and is the
-    one to use for a whole network. ``edges_gdf_sindex`` is not used (the edges' own spatial
-    index is); it stays for the calls that pass it.
-    """
-    position = edges_gdf.index.get_loc(ix_line)
-    return _barriers_along(edges_gdf, barriers_gdf, offset, positions=[position])[0]
-
-
-def _barriers_along_edges(
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    offset: float = 100,
-) -> pd.Series:
-    """The IDs of the barriers along each street segment, as a Series indexed like ``edges_gdf``.
-
-    A barrier is along a street when it comes within ``offset`` of it without touching or
-    crossing it, and the straight line from the street's midpoint to the nearest point of the
-    barrier crosses no other street near this one (one whose bounding box meets the street's
-    ``offset`` buffer's). A barrier of several rows (one ``barrierID``) is judged as one: it is
-    left out when any row meets the street, and listed once, where its first row is.
-    """
-    return pd.Series(
-        _barriers_along(edges_gdf, barriers_gdf, offset), index=edges_gdf.index, dtype=object
-    )
-
-
-def _barriers_along(
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    offset: float,
-    positions: list[int] | None = None,
-) -> list[list[int]]:
-    """Barriers along the edges at ``positions`` (all by default), in the barriers' order."""
-    geometries = edges_gdf.geometry.to_numpy()
-    if positions is None:
-        positions = list(range(len(geometries)))
-    if barriers_gdf.empty or not positions:
-        return [[] for _ in positions]
-
-    lines = geometries[positions]
-    # 16 segments per quarter circle, as geometry.buffer(): shapely.buffer() defaults to 8, whose
-    # coarser ends leave out a barrier a few centimetres inside the offset
-    buffers = shapely.buffer(lines, offset, quad_segs=16)
-    barrier_geometries = barriers_gdf.geometry.to_numpy()
-    barrier_ids = barriers_gdf["barrierID"].to_numpy()
-
-    # every (edge, barrier) pair within offset of the edge, without the barrier IDs that touch or
-    # cross it
-    line_ix, barrier_ix = barriers_gdf.sindex.query(buffers, predicate="intersects")
-    meeting = shapely.intersects(lines[line_ix], barrier_geometries[barrier_ix])
-    keep = _without_ids(line_ix, barrier_ix, meeting, barrier_ids)
-    line_ix, barrier_ix = line_ix[keep], barrier_ix[keep]
-
-    # the sight line from the edge's midpoint to the barrier's nearest point
-    midpoints = shapely.line_interpolate_point(lines, 0.5, normalized=True)
-    sight_lines = shapely.shortest_line(midpoints[line_ix], barrier_geometries[barrier_ix])
-
-    # a pair is blocked by another edge crossing its sight line, among the edges whose bounding
-    # box meets the edge's buffer's
-    pair_ix, blocker_ix = edges_gdf.sindex.query(sight_lines, predicate="intersects")
-    edge_positions = np.asarray(positions)[line_ix]
-    not_itself = blocker_ix != edge_positions[pair_ix]
-    pair_ix, blocker_ix = pair_ix[not_itself], blocker_ix[not_itself]
-    blocker_bounds = shapely.bounds(geometries[blocker_ix])
-    buffer_bounds = shapely.bounds(buffers)[line_ix[pair_ix]]
-    near = (
-        (blocker_bounds[:, 0] <= buffer_bounds[:, 2])
-        & (blocker_bounds[:, 2] >= buffer_bounds[:, 0])
-        & (blocker_bounds[:, 1] <= buffer_bounds[:, 3])
-        & (blocker_bounds[:, 3] >= buffer_bounds[:, 1])
-    )
-    blocked = np.zeros(len(line_ix), dtype=bool)
-    blocked[pair_ix[near]] = True
-
-    return _ids_per_line(len(positions), line_ix[~blocked], barrier_ix[~blocked], barrier_ids)
 
 
 def _without_ids(
@@ -847,7 +653,7 @@ def structuring_barriers(barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """The structuring barriers of ``barriers_gdf``: those that separate the parts of a city and
     bound its districts (``water``, ``railway``, ``road``, and ``secondary_road`` when the
     secondary roads were included), without parks, which bound places without dividing the
-    city (cityImage builds none; a layer of one's own, as PedSimCity's, may hold them).
+    city (cityImage builds none; a layer of one's own may hold them).
 
     The barriers that ``image_of_the_city``'s ``district_barriers`` use, so the ones to draw
     with the districts.
@@ -910,78 +716,3 @@ def _simplify_barrier(geometries: Any) -> list[Any]:
         return features
 
     return []
-
-
-# Moved to PedSimCity: public until cityImage 4.0, with a FutureWarning.
-
-
-def along_water(edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Deprecated, removed in cityImage 4.0 (along_water moves to PedSimCity). Assign the water
-    barriers (rivers, canals, lakes, the coastline) along each street segment.
-    """
-    warn_moved_out("along_water")
-    return _along_water(edges_gdf, barriers_gdf)
-
-
-def park_barriers_from_osm_features(
-    parks_gdf: gpd.GeoDataFrame | None,
-    crs: Any = None,
-    *,
-    min_area: float = _PARKS_MIN_AREA,
-) -> gpd.GeoDataFrame:
-    """Deprecated, removed in cityImage 4.0 (parks are not Lynch's edges; they are PedSimCity's).
-    Build park barrier features from already-downloaded OSM leisure features: each park of at
-    least ``min_area`` is one ``"park"`` barrier, its outline; parks are never merged, however
-    near.
-    """
-    warn_moved_out("park_barriers_from_osm_features")
-    return _park_barriers_from_osm_features(parks_gdf, crs, min_area=min_area)
-
-
-def along_within_parks(
-    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
-) -> gpd.GeoDataFrame:
-    """Deprecated, removed in cityImage 4.0 (along_within_parks moves to PedSimCity). Add
-    ``w_parks``: the IDs of the parks whose area each street segment enters (not those it only
-    touches).
-    """
-    warn_moved_out("along_within_parks")
-    return _along_within_parks(edges_gdf, barriers_gdf)
-
-
-def barriers_along(
-    ix_line: int,
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    edges_gdf_sindex: Any = None,
-    offset: float = 100,
-) -> list[int]:
-    """Deprecated, removed in cityImage 4.0 (barriers_along moves to PedSimCity). Return the IDs of
-    the barriers along one edge, ``edges_gdf.loc[ix_line]``.
-    """
-    warn_moved_out("barriers_along")
-    return _barriers_along_one(ix_line, edges_gdf, barriers_gdf, edges_gdf_sindex, offset)
-
-
-def barriers_along_edges(
-    edges_gdf: gpd.GeoDataFrame,
-    barriers_gdf: gpd.GeoDataFrame,
-    offset: float = 100,
-) -> pd.Series:
-    """Deprecated, removed in cityImage 4.0 (barriers_along_edges moves to PedSimCity). The IDs of
-    the barriers along each street segment, as a Series indexed like ``edges_gdf``.
-    """
-    warn_moved_out("barriers_along_edges")
-    return _barriers_along_edges(edges_gdf, barriers_gdf, offset)
-
-
-def assign_structuring_barriers(
-    edges_gdf: gpd.GeoDataFrame, barriers_gdf: gpd.GeoDataFrame
-) -> gpd.GeoDataFrame:
-    """Deprecated, removed in cityImage 4.0 (assign_structuring_barriers moves to PedSimCity). Add
-    boolean ``sep_barr``: whether a street crosses a structuring barrier
-    (:func:`structuring_barriers`: water, railway, major road, secondary road when included; not a
-    park).
-    """
-    warn_moved_out("assign_structuring_barriers")
-    return _assign_structuring_barriers(edges_gdf, barriers_gdf)

@@ -1,29 +1,18 @@
 """Contracts of the barriers.
 
-Assignment (PedSimCity's: private bodies, their public names deprecated until 4.0), checked
-pair by pair against plain shapely on a scene of hard barriers laid over the
-catalogue's networks:
-
-- ``_assign_structuring_barriers``: ``sep_barr`` is true exactly for the streets that cross a
-  structuring barrier (any but a park): a barrier ID
-  crosses a street when one of its rows intersects it and none only touches it.
-- ``_barriers_along_edges`` / ``_barriers_along_one``: a barrier is along a street when it comes within
-  ``offset`` of it without touching or crossing it (any row of its ID), and the straight line from
-  the street's midpoint to the barrier's nearest point crosses no other street near this one;
-  each ID is listed once. ``_barriers_along_one`` is ``_barriers_along_edges`` for one street.
-- ``_along_water``: ``bridge`` is true for a street crossing water; ``a_rivers`` is the water
-  along it within 200 m, never the water it crosses.
-- ``_along_within_parks``: ``w_parks`` lists the parks whose area (the polygon of each park's own
-  outline, its inner rings holes) a street enters, and not those it only touches.
-- None depends on the order or index of streets and barriers, none modifies its input, and an
-  empty network gives an empty answer.
+The streets crossing a structuring barrier (``_assign_structuring_barriers``, which the districts'
+``district_barriers`` use), checked street by street against plain shapely on a scene of hard
+barriers laid over the catalogue's networks: ``sep_barr`` is true exactly for the streets that
+cross a structuring barrier (any but a park, which a layer of one's own may hold): a barrier ID
+crosses a street when one of its rows intersects it and none only touches it. It does not depend
+on the order or index of streets and barriers, does not modify its input, and an empty network
+gives an empty answer.
 
 Extraction from OSM features (``*_from_osm_features``), on synthetic longitude/latitude frames:
 tunnels and the values the extractors do not keep are left out, the output is projected, line
 features only, an empty input gives an empty frame with the columns, ``barrierID`` is 0..n-1, and
 the result does not depend on the input's row order. The combined layer, from the features the
-barrier queries fetch (``barrier_osm_feature_tags``), holds no park; the park barriers
-(deprecated, PedSimCity's) are checked through their private body. The water barriers are the shore of one
+barrier queries fetch (``barrier_osm_feature_tags``), holds no park. The water barriers are the shore of one
 water area: a river with its surface mapped is a barrier along its banks, one mapped as a line
 only is water 10 m wide, its sides the shore wherever it runs on land; small islands are water and
 small lakes no barrier; a lock is a canal like any other; with the download area, the sea is on
@@ -41,8 +30,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import shapely
-from shapely.geometry import LineString, MultiLineString, Polygon, box
-from shapely.ops import nearest_points
+from shapely.geometry import LineString, MultiLineString, Polygon
 
 import cityImage as ci
 from tests.contracts import catalogue as cat
@@ -127,55 +115,6 @@ def _crossing_ids(line, barriers) -> set[int]:
     return intersecting - touching
 
 
-def _along_ids(position, edges, barriers, offset) -> tuple[set[int], set[int]]:
-    """IDs along the street at ``position``, and those too near ``offset`` to call (the buffer is
-    a polygon, so a barrier a hair inside the offset may fall outside it)."""
-    lines = list(edges.geometry)
-    line = lines[position]
-    buffer_bounds = line.buffer(offset).bounds
-    midpoint = shapely.force_2d(line.interpolate(0.5, normalized=True))
-    meeting = {
-        int(barrier_id)
-        for barrier_id, geometry in zip(barriers["barrierID"], barriers.geometry, strict=True)
-        if line.intersects(geometry)
-    }
-    along, unsure = set(), set()
-    for barrier_id, geometry in zip(barriers["barrierID"], barriers.geometry, strict=True):
-        distance = line.distance(geometry)
-        if distance > offset or int(barrier_id) in meeting:
-            continue
-        sight = LineString([midpoint, nearest_points(midpoint, geometry)[1]])
-        blocked = any(
-            other.intersects(sight) and box(*other.bounds).intersects(box(*buffer_bounds))
-            for k, other in enumerate(lines)
-            if k != position
-        )
-        if blocked:
-            continue
-        if distance >= offset * (1 - 2e-3):
-            unsure.add(int(barrier_id))
-        else:
-            along.add(int(barrier_id))
-    return along, unsure
-
-
-def _assert_along(got, edges, barriers, offset):
-    for position, ids in enumerate(got):
-        assert all(isinstance(i, int) for i in ids), "barrier IDs are not Python ints"
-        assert len(ids) == len(set(ids)), f"a barrier is listed twice: {ids}"
-        along, unsure = _along_ids(position, edges, barriers, offset)
-        edge_id = edges["edgeID"].iloc[position]
-        assert along <= set(ids) <= along | unsure, (
-            f"edge {edge_id}: got {sorted(ids)}, expected {sorted(along)} (+ maybe {sorted(unsure)})"
-        )
-
-
-def _by_edge_id(edges, column):
-    return {
-        int(edge_id): value for edge_id, value in zip(edges["edgeID"], edges[column], strict=True)
-    }
-
-
 # --- assignment -----------------------------------------------------------------------------
 
 
@@ -209,125 +148,13 @@ def test_assign_structuring_barriers_counts_a_crossing_once_an_id_only_touches()
     assert flags[((0.0, 100.0), (0.0, 200.0))]  # the secondary road at y = 150
 
 
-@pytest.mark.parametrize("offset", [25, 100])
-@pytest.mark.parametrize("barrier_layout", list(BARRIER_LAYOUTS))
-@pytest.mark.parametrize("layout", LAYOUTS)
 @pytest.mark.parametrize("shape", SHAPES)
-def test_barriers_along_edges(shape, layout, barrier_layout, offset):
-    _, edges, barriers = _scene(shape, layout, barrier_layout)
-    copies = inv.snapshot(edges, barriers)
-    out = ci.barriers._barriers_along_edges(edges, barriers, offset=offset)
-    inv.assert_unchanged([edges, barriers], copies)
-    assert isinstance(out, pd.Series) and out.index.equals(edges.index)
-    _assert_along(list(out), edges, barriers, offset)
-
-
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("shape", ("clean_grid", "crescent"))
-def test_barriers_along_is_barriers_along_edges_for_one_street(shape, layout):
-    _, edges, barriers = _scene(shape, layout, "shuffled")
-    whole = ci.barriers._barriers_along_edges(edges, barriers, offset=100)
-    for index in edges.index:
-        assert (
-            ci.barriers._barriers_along_one(index, edges, barriers, offset=100) == whole.loc[index]
-        )
-
-
-@pytest.mark.parametrize("barrier_layout", list(BARRIER_LAYOUTS))
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("shape", SHAPES)
-def test_along_water(shape, layout, barrier_layout):
-    _, edges, barriers = _scene(shape, layout, barrier_layout)
-    copies = inv.snapshot(edges, barriers)
-    out = ci.barriers._along_water(edges, barriers)
-    inv.assert_unchanged([edges, barriers], copies)
-    assert sorted(out["edgeID"]) == sorted(edges["edgeID"])
-    inv.assert_index_convention(out, "edgeID", always_ids=True)
-    water = barriers[barriers["barrier_type"] == "water"]
-    # the oracle's positions are those of the output's rows
-    out_edges = out[["edgeID", "geometry"]]
-    for position, (edge_id, line, bridge, rivers) in enumerate(
-        zip(out["edgeID"], out.geometry, out["bridge"], out["a_rivers"], strict=True)
-    ):
-        crossed = _crossing_ids(line, water)
-        assert bridge == bool(crossed), f"edge {edge_id}"
-        assert not crossed & set(rivers), f"edge {edge_id}: the water it crosses is along it"
-        along, unsure = _along_ids(position, out_edges, water, 200)
-        assert along <= set(rivers) <= along | unsure, f"edge {edge_id}: {rivers}"
-        assert len(rivers) == len(set(rivers))
-
-
-@pytest.mark.parametrize("barrier_layout", list(BARRIER_LAYOUTS))
-@pytest.mark.parametrize("layout", LAYOUTS)
-@pytest.mark.parametrize("shape", SHAPES)
-def test_along_within_parks(shape, layout, barrier_layout):
-    _, edges, barriers = _scene(shape, layout, barrier_layout)
-    copies = inv.snapshot(edges, barriers)
-    out = ci.barriers._along_within_parks(edges, barriers)
-    inv.assert_unchanged([edges, barriers], copies)
-    assert out.index.equals(edges.index) and list(out["edgeID"]) == list(edges["edgeID"])
-    parks = _park_areas_oracle(barriers)
-    for edge_id, line, ids in zip(out["edgeID"], out.geometry, out["w_parks"], strict=True):
-        assert set(ids) == _crossing_ids(line, parks), f"edge {edge_id}: {ids}"
-
-
-def _park_areas_oracle(barriers):
-    """Each park filled from its own outline (one row per park, as in the scene): its largest
-    ring, less its other rings. Another park is never a hole."""
-    parks = barriers[barriers["barrier_type"] == "park"]
-    areas = {}
-    for barrier_id, outline in zip(parks["barrierID"], parks.geometry, strict=True):
-        rings = sorted(
-            (Polygon(ring.coords) for ring in shapely.get_parts(outline)),
-            key=lambda ring: ring.area,
-            reverse=True,
-        )
-        areas[int(barrier_id)] = shapely.difference(rings[0], shapely.union_all(rings[1:]))
-    return gpd.GeoDataFrame(
-        {"barrierID": list(areas)}, geometry=list(areas.values()), crs=barriers.crs
-    )
-
-
-def test_along_within_parks_flags_a_street_inside_a_park_and_not_one_in_its_hole():
-    """A street in a park within another is in both; one in the enclave of a park, in neither."""
-    _, edges, barriers = _scene("clean_grid", "id_index")
-    streets = gpd.GeoDataFrame(
-        {"edgeID": [1, 2, 3, 4, 5]},
-        geometry=[
-            LineString([(100, 200), (200, 200)]),  # inside park 41
-            LineString([(-20, 180), (20, 220)]),  # in the enclave of park 50
-            LineString([(0, 130), (0, 200)]),  # from park 50 into its enclave
-            LineString([(-40, 160), (40, 160)]),  # along the enclave's edge
-            LineString([(0, 245), (0, 265)]),  # into park 51, within park 50
-        ],
-        crs=cat.CRS,
-    )
-    out = ci.barriers._along_within_parks(streets, barriers)
-    assert [sorted(ids) for ids in out["w_parks"]] == [[41], [], [50], [], [50, 51]]
-
-
-@pytest.mark.parametrize(
-    "function, column",
-    [
-        (ci.barriers._assign_structuring_barriers, "sep_barr"),
-        (lambda e, b: e.assign(along=ci.barriers._barriers_along_edges(e, b, offset=100)), "along"),
-        (ci.barriers._along_water, "bridge"),
-        (ci.barriers._along_water, "a_rivers"),
-        (ci.barriers._along_within_parks, "w_parks"),
-    ],
-    ids=["sep_barr", "along", "bridge", "a_rivers", "w_parks"],
-)
-@pytest.mark.parametrize("shape", SHAPES)
-def test_assignment_does_not_depend_on_the_layout(shape, function, column):
-    """Per street (by geometry), the same answer whatever the order and index of both inputs;
-    lists of IDs compared as sets (they follow the barriers' order)."""
+def test_assignment_does_not_depend_on_the_layout(shape):
+    """Per street (by geometry), the same answer whatever the order and index of both inputs."""
 
     def answer(edges, barriers):
-        out = function(edges, barriers)
-        return {
-            line.wkb: frozenset(value) if isinstance(value, list) else value
-            for line, value in zip(out.geometry, out[column], strict=True)
-        }
+        out = ci.barriers._assign_structuring_barriers(edges, barriers)
+        return dict(zip(out.geometry.to_wkb(), out["sep_barr"], strict=True))
 
     reference = None
     for layout in LAYOUTS:
@@ -343,18 +170,10 @@ def test_assignment_on_an_empty_network_or_without_barriers():
     _, edges = cat.empty_network()
     barriers = barrier_scene()
     assert ci.barriers._assign_structuring_barriers(edges, barriers)["sep_barr"].tolist() == []
-    assert ci.barriers._barriers_along_edges(edges, barriers).tolist() == []
-    out = ci.barriers._along_water(edges, barriers)
-    assert out["bridge"].tolist() == [] and out["a_rivers"].tolist() == []
-    assert ci.barriers._along_within_parks(edges, barriers)["w_parks"].tolist() == []
 
     _, edges = cat.network_in("clean_grid", "id_index")
     none = barrier_scene().iloc[:0]
     assert not ci.barriers._assign_structuring_barriers(edges, none)["sep_barr"].any()
-    assert all(ids == [] for ids in ci.barriers._barriers_along_edges(edges, none))
-    out = ci.barriers._along_water(edges, none)
-    assert not out["bridge"].any() and all(ids == [] for ids in out["a_rivers"])
-    assert all(ids == [] for ids in ci.barriers._along_within_parks(edges, none)["w_parks"])
 
 
 # --- extraction from OSM features -----------------------------------------------------------
@@ -436,18 +255,6 @@ def osm_railways():
     )
 
 
-def osm_parks():
-    return _osm(
-        [
-            ("park", _polygon(10000, 0, 10500, 500)),  # 250 000 m2
-            ("park", _polygon(10515, 0, 11000, 500)),  # 15 m from the first: a park of its own
-            ("park", _polygon(12000, 0, 12100, 100)),  # 10 000 m2: too small
-            ("garden", _polygon(13000, 0, 13600, 600)),
-        ],
-        ["leisure", "geometry"],
-    )
-
-
 def _features():
     return {
         "roads_gdf": osm_roads(),
@@ -455,7 +262,6 @@ def _features():
         "water_gdf": osm_water(),
         "coastline_gdf": osm_coastline(),
         "railways_gdf": osm_railways(),
-        "parks_gdf": osm_parks(),
     }
 
 
@@ -470,7 +276,6 @@ EXTRACTORS = {
     "railway": lambda f, **kw: ci.barriers.railway_barriers_from_osm_features(
         f["railways_gdf"], **kw
     ),
-    "park": lambda f, **kw: ci.barriers._park_barriers_from_osm_features(f["parks_gdf"], **kw),
     "all": lambda f, **kw: ci.barriers_from_osm_features(
         **{name: f[name] for name in ci.barriers.barrier_osm_feature_tags()}, **kw
     ),
@@ -765,41 +570,6 @@ def test_railway_barriers_keep_rail_and_no_tunnel(keep_light_rail):
         )
         # the outline runs 10 m off the line
         assert _near(out, geometry, out.crs, tolerance=12) == keep, f"{value} (tunnel={tunnel})"
-
-
-def test_park_barriers_keep_each_large_park_apart():
-    """Two parks 15 m apart are two barriers, each its park's outline; small parks and other
-    leisure values are left out."""
-    parks = osm_parks()
-    out = ci.barriers._park_barriers_from_osm_features(parks)
-    _assert_barrier_frame(out)
-    assert len(out) == 2, "each park is a barrier of its own"
-    projected = gpd.GeoSeries(list(parks.geometry[:2]), crs="EPSG:4326").to_crs(out.crs)
-    for outline, park in zip(out.geometry, projected, strict=True):
-        filled = Polygon(outline.coords)
-        # the closing's arcs are polygons inscribed in circles: corners move in by millimetres
-        assert filled.buffer(0.05).covers(park) and park.buffer(0.05).covers(filled)
-    for geometry in parks.geometry[2:]:
-        assert not _near(out, geometry.exterior, out.crs)
-
-
-def test_park_barriers_keep_a_wide_hole_and_close_a_narrow_one():
-    """An enclave 200 m across stays a hole, its ring a park barrier; a gap of 10 m closes."""
-    outer = [_ll(x, y) for x, y in [(0, 0), (600, 0), (600, 600), (0, 600)]]
-    wide = [_ll(x, y) for x, y in [(200, 200), (400, 200), (400, 400), (200, 400)]]
-    narrow = [_ll(x, y) for x, y in [(50, 50), (60, 50), (60, 550), (50, 550)]]
-    parks = _osm([("park", Polygon(outer, [wide, narrow]))], ["leisure", "geometry"])
-    out = ci.barriers._park_barriers_from_osm_features(parks)
-    _assert_barrier_frame(out)
-    assert len(out) == 1, "one park: its outline, the enclave's ring included"
-    shapes = gpd.GeoSeries([Polygon(wide).exterior, Polygon(narrow).exterior], crs="EPSG:4326")
-    wide_ring, narrow_ring = shapes.to_crs(out.crs)
-    assert out.geometry.distance(wide_ring).min() < 0.05
-    assert out.geometry.distance(narrow_ring).min() > 1
-    out["barrierID"] = range(len(out))
-    street = gpd.GeoSeries([_line((280, 300), (320, 300))], crs="EPSG:4326").to_crs(out.crs)
-    edges = gpd.GeoDataFrame({"edgeID": [0]}, geometry=street.to_numpy(), crs=out.crs)
-    assert ci.barriers._along_within_parks(edges, out)["w_parks"].tolist() == [[]]
 
 
 @pytest.mark.parametrize("kind", list(EXTRACTORS))

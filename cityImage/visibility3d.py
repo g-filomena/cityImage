@@ -26,9 +26,7 @@ import numpy as np
 import pandas as pd
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 
-from ._deprecation import module_getattr, warn_deprecated_argument
 from .buildings import known_bases, known_heights
-from .network_topology import consolidate_nodes
 
 LOGGER = logging.getLogger(__name__)
 
@@ -164,15 +162,11 @@ def compute_3d_sight_lines(
     nodes_gdf: gpd.GeoDataFrame,
     target_buildings_gdf: gpd.GeoDataFrame,
     obstructions_buildings_gdf: gpd.GeoDataFrame,
-    edges_gdf: gpd.GeoDataFrame | None = None,
-    city_name: str | None = None,
+    *,
     distance_along: float = 10,
     min_observer_target_distance: float = 300,
     max_observer_target_distance: float | None = None,
     observer_height: float = 1.6,
-    sight_lines_chunk_size: int | None = None,
-    consolidate: bool | None = None,
-    consolidate_tolerance: float | None = None,
     num_workers: int = 20,
     verbose: bool = False,
     tmp_dir: str | Path | None = None,
@@ -215,11 +209,6 @@ def compute_3d_sight_lines(
     obstructions_buildings_gdf : geopandas.GeoDataFrame
         Buildings to use as possible obstructions. Required columns are
         ``buildingID``, ``geometry``, ``height``, and optionally ``base``.
-    edges_gdf, city_name, sight_lines_chunk_size, consolidate, consolidate_tolerance
-        Deprecated, removed in cityImage 4.0; until then they work as before, with a
-        ``FutureWarning``. ``consolidate`` merged the observers within
-        ``consolidate_tolerance`` (with the ``edges_gdf``), ``city_name`` prefixed the temporary
-        files, ``sight_lines_chunk_size`` capped the candidate lines of a chunk (500000).
     distance_along : float, default 10
         Sampling distance along target-building roof edges: a roof vertex becomes a target point
         each time the outline has run this far since the last one (at least one point per
@@ -267,20 +256,6 @@ def compute_3d_sight_lines(
         ``base``, ``length`` and the line from the observer's eye to the roof point. With no
         visible line, an empty frame with the same columns, in the obstructions' CRS.
     """
-    for name, value in (
-        ("edges_gdf", edges_gdf),
-        ("city_name", city_name),
-        ("sight_lines_chunk_size", sight_lines_chunk_size),
-        ("consolidate", consolidate),
-        ("consolidate_tolerance", consolidate_tolerance),
-    ):
-        if value is not None:
-            warn_deprecated_argument("compute_3d_sight_lines", name)
-    city_name = city_name or "cityImage"
-    sight_lines_chunk_size = sight_lines_chunk_size or _SIGHT_LINES_CHUNK_SIZE
-    consolidate = bool(consolidate)
-    consolidate_tolerance = consolidate_tolerance or 0.0
-
     # The 3D visibility test is closed-form (see _analytic_obstructions_3d); only the
     # 2D batching stack (dask + psutil) is required.
     _require_visibility3d_dependencies("dask", "psutil")
@@ -297,9 +272,6 @@ def compute_3d_sight_lines(
             distance_along=distance_along,
             observer_height=observer_height,
             min_target_height=min_target_height,
-            consolidate=consolidate,
-            consolidate_tolerance=consolidate_tolerance,
-            edges_gdf=edges_gdf,
         )
 
     num_observers = len(observers)
@@ -321,10 +293,10 @@ def compute_3d_sight_lines(
     # obstruction buildings are vertical extrusions, so no ray tracing is needed).
     occluders = _AnalyticOccluders(obstructions_gdf)
 
-    if projected_nr_sight_lines <= sight_lines_chunk_size:
+    if projected_nr_sight_lines <= _SIGHT_LINES_CHUNK_SIZE:
         observer_chunks = [observers]
     else:
-        observers_per_chunk = max(1, sight_lines_chunk_size // est_pairs_per_observer)
+        observers_per_chunk = max(1, _SIGHT_LINES_CHUNK_SIZE // est_pairs_per_observer)
         num_chunks = int(np.ceil(num_observers / observers_per_chunk))
         # Split by row position and index back with .iloc so each chunk stays a GeoDataFrame.
         # np.array_split(observers, ...) would coerce the frame to bare ndarrays, which later
@@ -338,7 +310,7 @@ def compute_3d_sight_lines(
     # error), so nothing is left behind.
     chunk_dir = Path(
         tempfile.mkdtemp(
-            prefix=f"{city_name}_sight_lines_",
+            prefix="cityImage_sight_lines_",
             dir=Path(tmp_dir) if tmp_dir is not None else Path.cwd(),
         )
     )
@@ -350,14 +322,12 @@ def compute_3d_sight_lines(
         "nodes_gdf": nodes_gdf,
         "min_distance": min_observer_target_distance,
         "max_distance": max_observer_target_distance,
-        "consolidate": consolidate,
         "observer_height": observer_height,
     }
     try:
         progress.n_chunks = len(observer_chunks)
         chunk_files = [
-            chunk_dir / f"{city_name}_chunk_sight_lines_{n}.gpkg"
-            for n in range(len(observer_chunks))
+            chunk_dir / f"chunk_sight_lines_{n}.gpkg" for n in range(len(observer_chunks))
         ]
         if num_workers > 1 and len(observer_chunks) > 1:
             results = _chunks_in_processes(
@@ -371,31 +341,13 @@ def compute_3d_sight_lines(
                 progress.chunk(n + 1, *results[n][1:])
         # In chunk order, whatever order they finished in, so the result does not depend on it.
         out_files = [results[n][0] for n in sorted(results) if results[n][0] is not None]
-        tmp_sight_lines = _no_sight_lines(obstructions_gdf.crs)
+        sight_lines = _no_sight_lines(obstructions_gdf.crs)
         if out_files:
             with progress.step(" -- Merging chunk files"):
-                tmp_sight_lines = _merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
-                tmp_sight_lines = tmp_sight_lines.drop(["visible"], axis=1, errors="ignore")
+                sight_lines = _merge_gpkg_chunks_to_gdf(out_files, "matchesIDs")
+                sight_lines = sight_lines.drop(["visible"], axis=1, errors="ignore")
         else:
             LOGGER.info("No visible sight-lines")
-            progress.total()
-            return tmp_sight_lines
-
-        if consolidate:
-            with progress.step(" 04 - Final check"):
-                sight_lines = _last_check(
-                    tmp_sight_lines,
-                    obstructions_gdf,
-                    obstructions_sindex,
-                    occluders,
-                    nodes_gdf,
-                    progress,
-                    num_workers=num_workers,
-                    observer_height=observer_height,
-                )
-        else:
-            sight_lines = tmp_sight_lines
-
         progress.total()
         return sight_lines
     finally:
@@ -470,7 +422,6 @@ def _chunk_sight_lines(chunk, context):
     sight_lines = _finalize_sight_lines(
         pd.concat(visibles, ignore_index=True),
         context["nodes_gdf"],
-        context["consolidate"],
         context["observer_height"],
     )
     return sight_lines, n_lines, t_2d, t_3d
@@ -551,9 +502,6 @@ def _prepare_3d_sight_lines(
     distance_along=10,
     observer_height=1.6,
     min_target_height=5.0,
-    consolidate=False,
-    consolidate_tolerance=0.0,
-    edges_gdf=None,
 ):
     """Prepare observers, target points, and obstruction geometries.
 
@@ -573,12 +521,6 @@ def _prepare_3d_sight_lines(
         Eye height above node ``z``, in metres.
     min_target_height : float, default 5.0
         Minimum height, in metres, of a target building.
-    consolidate : bool, default False
-        Whether to consolidate observer nodes.
-    consolidate_tolerance : float, default 0.0
-        Tolerance used for observer consolidation.
-    edges_gdf : geopandas.GeoDataFrame or None, default None
-        Network edges required when observer consolidation is enabled.
 
     Returns
     -------
@@ -602,12 +544,7 @@ def _prepare_3d_sight_lines(
     target_points = _prepare_targets(target_buildings_gdf, distance_along)
     target_points = target_points.drop("geometry", axis=1)
 
-    if consolidate:
-        observer_points_gdf = consolidate_nodes(
-            nodes_gdf, edges_gdf, consolidate_edges_too=False, tolerance=consolidate_tolerance
-        )
-    else:
-        observer_points_gdf = nodes_gdf.copy()
+    observer_points_gdf = nodes_gdf.copy()
 
     target_points = target_points.set_geometry("target_geo", crs=nodes_gdf.crs)
     observer_points_gdf["observer_geo"] = observer_points_gdf["geometry"]
@@ -1352,54 +1289,7 @@ def _analytic_obstructions_3d(
     return potential_sight_lines.loc[~blocked].reset_index(drop=True)
 
 
-def _last_check(
-    potential_sight_lines,
-    obstructions_gdf,
-    obstructions_sindex,
-    occluders,
-    nodes_gdf,
-    progress,
-    num_workers,
-    observer_height=1.6,
-):
-    """Run a final 2D/3D obstruction check on consolidated sight lines.
-
-    Parameters
-    ----------
-    potential_sight_lines : geopandas.GeoDataFrame
-        Candidate sight lines to re-check.
-    obstructions_gdf : geopandas.GeoDataFrame
-        Building obstructions with 2D and 3D obstruction attributes.
-    obstructions_sindex : geopandas.sindex.SpatialIndex
-        Spatial index built from ``obstructions_gdf``.
-    occluders : _AnalyticOccluders
-        Footprint polygons and roof tops for the analytic visibility test.
-    nodes_gdf : geopandas.GeoDataFrame
-        Original observer nodes used to finalize sight-line geometries.
-    progress : _ProgressLogger
-        Progress reporter from the parent run; its ``step`` timers print only when the run
-        was started with ``verbose=True``.
-    num_workers : int
-        Unused; kept for signature stability with earlier callers.
-    observer_height : float, default 1.6
-        Eye height above node ``z``, in metres.
-
-    Returns
-    -------
-    geopandas.GeoDataFrame
-        Finalized sight lines that pass the last obstruction check.
-    """
-    with progress.step("   04a - Re-checking 2d obstructions (consolidated lines)"):
-        visible_2d, obstructed = _find_obstructions_2d(
-            potential_sight_lines, obstructions_gdf, obstructions_sindex
-        )
-    with progress.step("   04b - Re-checking 3d obstructions (consolidated lines)"):
-        visible_3d = _analytic_obstructions_3d(obstructed, occluders, "matchesIDs")
-    sight_lines_tmp = pd.concat([visible_2d, visible_3d], ignore_index=True)
-    return _finalize_sight_lines(sight_lines_tmp, nodes_gdf, False, observer_height)
-
-
-def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_height=1.6):
+def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, observer_height=1.6):
     """Finalize, clean, and deduplicate visible sight lines.
 
     Parameters
@@ -1409,8 +1299,6 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
     nodes_gdf : geopandas.GeoDataFrame
         Original observer nodes with ``nodeID`` and ``geometry``; ``z`` is optional
         (see ``_observer_z``).
-    consolidate : bool
-        Whether observer node consolidation was used.
     observer_height : float, default 1.6
         Eye height above node ``z``, in metres, where each sight line starts.
 
@@ -1424,13 +1312,6 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
     # replacing its geometry with 3D points in place would leak out of this function.
     nodes_gdf = nodes_gdf.copy()
     nodes_gdf["geometry"] = _observer_eyes(nodes_gdf, observer_height)
-    oldIDs_column = "old_nodeID"
-
-    if consolidate:
-        sight_lines_tmp = sight_lines_tmp.explode(column=oldIDs_column, ignore_index=True)
-        sight_lines_tmp["nodeID"] = sight_lines_tmp[oldIDs_column]
-        geom_map = nodes_gdf.set_index("nodeID")["geometry"]
-        sight_lines_tmp["observer_geo"] = sight_lines_tmp["nodeID"].map(geom_map)
 
     if "observer_geo" in sight_lines_tmp.columns:
         sight_lines_tmp["geometry"] = [
@@ -1442,7 +1323,6 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
 
     sight_lines_tmp = sight_lines_tmp.drop(
         [
-            oldIDs_column,
             "observer_geo",
             "target_geo",
             "matchesIDs",
@@ -1453,15 +1333,11 @@ def _finalize_sight_lines(sight_lines_tmp, nodes_gdf, consolidate, observer_heig
     sight_lines = gpd.GeoDataFrame(sight_lines_tmp, geometry="geometry", crs=nodes_gdf.crs)
     sight_lines["length"] = sight_lines.geometry.length
 
-    if not consolidate:
-        sight_lines = sight_lines.sort_values(
-            ["buildingID", "nodeID", "length"], ascending=[False, False, False]
-        ).drop_duplicates(["buildingID", "nodeID"], keep="first")
-        sight_lines = sight_lines.reset_index(drop=True)
+    sight_lines = sight_lines.sort_values(
+        ["buildingID", "nodeID", "length"], ascending=[False, False, False]
+    ).drop_duplicates(["buildingID", "nodeID"], keep="first")
+    sight_lines = sight_lines.reset_index(drop=True)
 
     sight_lines["nodeID"] = sight_lines["nodeID"].astype(int)
     sight_lines["buildingID"] = sight_lines["buildingID"].astype(int)
     return sight_lines
-
-
-__getattr__ = module_getattr(__name__)

@@ -1,7 +1,7 @@
 """Offline tests for the angle helpers (``cityImage.angles``).
 
-These exercise every endpoint-connection orientation for each calculation type,
-the backwards-compatibility ``_Settings`` shim, and the error paths.
+These exercise every endpoint-connection orientation for each calculation type and the error
+paths.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import pytest
 from shapely.geometry import LineString
 
 import cityImage as ci
-from cityImage.angles import AngleError, _get_coord_angle, _Settings
+from cityImage.angles import AngleError, _get_coord_angle
 
 # Line A runs from (0, 1) down to the shared vertex (0, 0).
 LINE_A = LineString([(0, 1), (0, 0)])
@@ -75,12 +75,3 @@ def test_get_coord_angle_uses_y_axis_convention():
     # 0 degrees -> straight up (+y); 90 degrees -> +x. Historical cityImage convention.
     assert _get_coord_angle((0.0, 0.0), 10.0, 0.0) == pytest.approx((0.0, 10.0))
     assert _get_coord_angle((0.0, 0.0), 10.0, 90.0) == pytest.approx((10.0, 0.0))
-
-
-def test_settings_backwards_compat_exposes_oriented_lines():
-    settings = _Settings(
-        list(LINE_A.coords), list(ORIENTATIONS["end_a_eq_start_b"].coords), "vectors"
-    )
-    assert settings.x_originA == 0.0 and settings.y_originA == 1.0
-    assert isinstance(settings.lineA, tuple) and len(settings.lineA) == 2
-    assert isinstance(settings.lineB, tuple) and len(settings.lineB) == 2

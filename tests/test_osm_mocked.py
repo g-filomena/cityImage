@@ -202,7 +202,7 @@ def test_combined_tags_ask_for_every_feature_of_each_query():
 
 def test_features_by_tags_split_as_separate_queries_would_return():
     features = _osm_barrier_features()
-    # the parks as the deprecated parks_min_area downloads them
+    # the barrier queries and one of other features, which a feature may answer too
     queries = {**osm.barrier_osm_feature_tags(), "parks_gdf": {"leisure": ["park"]}}
     split = osm._features_by_tags(features, {**queries, "none_gdf": {"amenity": "bench"}})
 

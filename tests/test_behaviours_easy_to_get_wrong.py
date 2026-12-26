@@ -18,7 +18,7 @@ import pytest
 from shapely.geometry import LineString, Point, box
 
 import cityImage as ci
-from cityImage import barriers, centrality, regions
+from cityImage import barriers, centrality
 
 CRS = "EPSG:27700"
 
@@ -62,94 +62,6 @@ def _scored_buildings(heights):
 
 
 # --- Districts ------------------------------------------------------------------------------
-
-
-@pytest.mark.timeout(30)
-def test_amend_nodes_membership_refuses_a_network_with_islands():
-    lines = pd.concat([_grid_lines(6), _grid_lines(2, x0=5000)], ignore_index=True)
-    nodes, edges = ci.network_from_lines(gpd.GeoDataFrame(lines, crs=CRS), CRS)
-    nodes["d"] = np.where(nodes.geometry.x < 4000, 0, 1)
-
-    with pytest.raises(ValueError, match="not connected"):
-        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
-
-
-@pytest.mark.timeout(30)
-def test_amend_nodes_membership_refuses_a_network_smaller_than_min_size():
-    nodes, edges = ci.network_from_lines(_grid_lines(2), CRS)
-    nodes["d"] = 0
-
-    with pytest.raises(ValueError, match="No district reaches"):
-        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
-
-
-@pytest.mark.timeout(30)
-def test_amend_nodes_membership_refuses_when_no_district_is_large_enough():
-    nodes, edges = ci.network_from_lines(_grid_lines(5), CRS)  # 25 nodes
-    nodes["d"] = (nodes.geometry.x // 100).astype(int)  # 5 districts of 5 nodes
-
-    with pytest.raises(ValueError, match="No district reaches"):
-        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
-
-
-@pytest.mark.timeout(30)
-def test_amend_nodes_membership_amends_a_small_district():
-    nodes, edges = ci.network_from_lines(_grid_lines(6), CRS)  # 36 nodes
-    nodes["d"] = 0
-    corner = (nodes.geometry.x == 0) & (nodes.geometry.y == 0)
-    nodes.loc[corner, "d"] = 1  # a one-node district
-
-    out = regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
-
-    assert set(out["d"]) == {0}
-
-
-@pytest.mark.timeout(30)
-def test_amend_nodes_membership_stops_when_nodes_trade_districts(monkeypatch):
-    nodes, edges = ci.network_from_lines(_grid_lines(6), CRS)  # 36 nodes
-    first, second = nodes["nodeID"].iloc[0], nodes["nodeID"].iloc[1]
-    nodes["d"] = np.where(nodes["nodeID"] == first, regions.INVALID_DISTRICT, 0)
-
-    def trade(nodes_gdf, edges_gdf, column):
-        # The two nodes swap between a valid district and none, out of phase, on every pass.
-        values = nodes_gdf[column].copy()
-        for node_id in (first, second):
-            invalid = values[node_id] == regions.INVALID_DISTRICT
-            values[node_id] = 0 if invalid else regions.INVALID_DISTRICT
-        return values
-
-    monkeypatch.setattr(regions, "_amend_pass", trade)
-    monkeypatch.setattr(regions, "_check_disconnected_districts", lambda nodes, *args: nodes)
-
-    with pytest.raises(ValueError, match="did not settle within 36 passes"):
-        regions._amend_nodes_membership(nodes, edges, "d", min_size_district=10)
-
-
-def test_district_to_nodes_from_edges_looks_beyond_100_m():
-    nodes = gpd.GeoDataFrame({"nodeID": [0]}, geometry=[Point(0, 500)], crs=CRS)
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [0], "u": [1], "v": [2], "p": [3]},
-        geometry=[LineString([(0, 0), (10, 0)])],
-        crs=CRS,
-    )
-
-    assert regions._districts_to_nodes_from_edges(nodes, edges, "p")["p"].tolist() == [3]
-
-
-def test_districts_to_edges_from_nodes_looks_nodes_up_by_node_id():
-    # Index 0..2, nodeIDs 0, 2, 3: index label 2 is node 3, in district 7.
-    nodes = gpd.GeoDataFrame(
-        {"nodeID": [0, 2, 3], "d": [1, 1, 7]},
-        geometry=[Point(0, 0), Point(10, 0), Point(20, 0)],
-        crs=CRS,
-    )
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [0], "u": [0], "v": [2]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS
-    )
-
-    out = regions._districts_to_edges_from_nodes(nodes, edges, "d")
-
-    assert (out["d_u"].iloc[0], out["d_v"].iloc[0], out["d_uv"].iloc[0]) == (1, 1, 1)
 
 
 # --- Visibility -----------------------------------------------------------------------------
@@ -495,20 +407,6 @@ def test_barriers_without_a_crs_keep_their_own_units():
 
     assert out.crs is None
     assert out.total_bounds[0] == pytest.approx(350000, abs=50)
-
-
-def test_along_within_parks_leaves_the_caller_frame():
-    edges = gpd.GeoDataFrame({"edgeID": [0]}, geometry=[LineString([(0, 0), (10, 0)])], crs=CRS)
-    parks = gpd.GeoDataFrame(
-        {"barrierID": [0], "barrier_type": ["park"]},
-        geometry=[box(-5, -5, 20, 5).boundary],
-        crs=CRS,
-    )
-
-    out = barriers._along_within_parks(edges, parks)
-
-    assert "w_parks" in out.columns
-    assert "w_parks" not in edges.columns
 
 
 # --- Buildings and heights ------------------------------------------------------------------

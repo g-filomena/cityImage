@@ -63,8 +63,7 @@ def district_network(
     """The drive network the districts partition, cleaned and without
     ``DISTRICT_EXCLUDED_HIGHWAYS``, with its dual graph and the area over which barriers bound
     it: ``district_nodes`` and ``district_edges`` when given (the area is their hull), otherwise
-    downloaded over ``study_area``, the query of the study area, widened by ``district_margin``
-    (or over the deprecated ``district_place``).
+    downloaded over ``study_area``, the query of the study area, widened by ``district_margin``.
     """
     if district_nodes is not None and district_edges is not None:
         _require_schema(validate_nodes_gdf(district_nodes), "district_nodes")
@@ -80,31 +79,18 @@ def district_network(
     else:
         from .osm import network_from_osm
 
-        place, method, distance = study_area if study_area is not None else (None, "", None)
-        area = _district_area(place, method, distance, config)
+        if study_area is None:
+            raise ValueError("the districts need a study area or district_nodes and district_edges")
+        area = _widened_area(*study_area, config.district_margin)
         district_nodes, district_edges = network_from_osm(
             area[0], download_method=area[1], network_type="drive", crs=crs, distance=area[2]
         )
         district_nodes, district_edges = clean_network(
             district_nodes, district_edges, **dict(config.clean_kwargs)
         )
-        label = (
-            f"OSM (drive) of {config.district_place}"
-            if config.district_place is not None
-            else f"OSM (drive), study area + {config.district_margin:g} m"
-        )
+        label = f"OSM (drive), study area + {config.district_margin:g} m"
     kept, graph = _district_network(district_nodes, district_edges, crs, config)
     return DistrictNetwork(kept, graph, label, area)
-
-
-def _district_area(
-    place: Any, download_method: str, distance: float | None, config: CityImageConfig
-) -> tuple[Any, str, float | None]:
-    """The query of the area the districts partition: the study area widened by
-    ``district_margin``, or the deprecated ``district_place`` when given."""
-    if config.district_place is not None:
-        return config.district_place, config.district_download_method, config.district_distance
-    return _widened_area(place, download_method, distance, config.district_margin)
 
 
 def _widened_area(
@@ -149,12 +135,8 @@ def _district_network(
     A street is left out only after cleaning, so that cleaning does not drop as an island the
     part of the network the left-out streets alone connect.
     """
-    excluded = set(
-        DISTRICT_EXCLUDED_HIGHWAYS
-        if config.district_excluded_highways is None
-        else config.district_excluded_highways
-    )
-    if excluded and "highway" in edges.columns:
+    excluded = set(DISTRICT_EXCLUDED_HIGHWAYS)
+    if "highway" in edges.columns:
         left_out = edges["highway"].apply(lambda value: bool(_highway_values(value) & excluded))
     else:
         left_out = pd.Series(False, index=edges.index)

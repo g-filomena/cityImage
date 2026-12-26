@@ -7,7 +7,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import Point
 
 import cityImage as ci
 from cityImage.centrality import append_edges_metrics, weight_nodes
@@ -92,51 +92,3 @@ def test_append_edges_metrics_gives_0_to_edges_missing_from_a_graph():
 
 
 # --------------------------------------------------------------------------- regions
-
-
-def test_district_to_nodes_from_polygons_assigns_nearest_polygon():
-    nodes = gpd.GeoDataFrame(
-        {"nodeID": [1, 2, 3]},
-        geometry=[Point(1, 1), Point(21, 1), Point(9, 9)],
-        crs=CRS,
-    )
-    partitions = gpd.GeoDataFrame(
-        {"p_topo": [100, 200]},
-        geometry=[
-            Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]),  # district 100
-            Polygon([(20, 0), (30, 0), (30, 10), (20, 10)]),  # district 200
-        ],
-        crs=CRS,
-    )
-
-    out = ci.regions._districts_to_nodes_from_polygons(nodes, partitions, "p_topo")
-
-    by_id = out.set_index("nodeID")["p_topo"]
-    assert by_id[1] == 100 and by_id[3] == 100  # inside / nearest to district 100
-    assert by_id[2] == 200
-    assert out["p_topo"].dtype.kind == "i"  # cast to int
-
-
-def test_find_gateways_flags_district_boundary_nodes():
-    # A path 1-2-3-4 split into districts {1,2}=A and {3,4}=B. Nodes 2 and 3 straddle the
-    # boundary (each connects to a node in the other district); nodes 1 and 4 do not.
-    nodes = gpd.GeoDataFrame(
-        {"nodeID": [1, 2, 3, 4], "district": [10, 10, 20, 20]},
-        geometry=[Point(0, 0), Point(1, 0), Point(2, 0), Point(3, 0)],
-        crs=CRS,
-    )
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [1, 2, 3], "u": [1, 2, 3], "v": [2, 3, 4]},
-        geometry=[
-            LineString([(0, 0), (1, 0)]),
-            LineString([(1, 0), (2, 0)]),
-            LineString([(2, 0), (3, 0)]),
-        ],
-        crs=CRS,
-    )
-
-    out = ci.regions._find_gateways(nodes, edges, "district")
-
-    gateway = out.set_index("nodeID")["gateway"]
-    assert gateway[2] == 1 and gateway[3] == 1  # boundary nodes
-    assert gateway[1] == 0 and gateway[4] == 0  # interior nodes

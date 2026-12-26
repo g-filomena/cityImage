@@ -17,9 +17,8 @@ import osmnx as ox
 import pandas as pd
 from shapely.geometry import Point
 
-from ._deprecation import warn_deprecated_argument
 from .adapters import standardize_buildings_gdf
-from .barriers import PARK_LEISURE_VALUES, _barriers_and_water, barrier_osm_feature_tags
+from .barriers import _barriers_and_water, barrier_osm_feature_tags
 from .data_utils import _is_missing_scalar
 from .geometry import _areas, _metric_crs, multipolygons_to_polygons
 from .landuse import classify_raw_land_uses_into_osm_groups, raw_land_uses_from_osm
@@ -475,7 +474,6 @@ def barriers_from_osm(
     distance: float | None = None,
     include_primary: bool = True,
     include_secondary: bool = False,
-    parks_min_area: float | None = None,
 ) -> gpd.GeoDataFrame:
     """Download OSM features and build the combined cityImage barrier layer.
 
@@ -487,13 +485,7 @@ def barriers_from_osm(
     :func:`~cityImage.barriers.water_barriers_from_osm_features`); the barriers stop at its
     edge, though OSM gives whole the ways and surfaces that reach beyond it. Roads and railways
     are barriers on land only: over the water, on a bridge, the edge is the shore.
-
-    ``parks_min_area`` is deprecated, removed in cityImage 4.0: parks are not Lynch's edges.
-    Until then, given, it downloads the parks too, and the parks of at least that area (m²) are
-    barriers of type ``park``, with a ``FutureWarning``.
     """
-    if parks_min_area is not None:
-        warn_deprecated_argument("barriers_from_osm", "parks_min_area")
     barriers, _ = _barriers_and_water_from_osm(
         query,
         download_method=download_method,
@@ -501,7 +493,6 @@ def barriers_from_osm(
         distance=distance,
         include_primary=include_primary,
         include_secondary=include_secondary,
-        parks_min_area=parks_min_area,
     )
     return barriers
 
@@ -528,17 +519,13 @@ def _barriers_and_water_from_osm(
     distance: float | None,
     include_primary: bool,
     include_secondary: bool,
-    parks_min_area: float | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoSeries]:
     """``barriers_from_osm``, and the water area its water barriers bound (one row, none without
-    water), which ``image_of_the_city`` leaves out of the districts' drawing. With the
-    deprecated ``parks_min_area``, the parks too (until 4.0)."""
+    water), which ``image_of_the_city`` leaves out of the districts' drawing."""
     crs = _metric_crs(crs)
     tags_by_name = barrier_osm_feature_tags(
         include_primary=include_primary, include_secondary=include_secondary
     )
-    if parks_min_area is not None:
-        tags_by_name["parks_gdf"] = {"leisure": sorted(PARK_LEISURE_VALUES)}
     polygon = _query_polygon(query, download_method, distance)
     features = features_from_osm(
         polygon, _combined_tags(tags_by_name), download_method="polygon", crs=crs
@@ -549,7 +536,6 @@ def _barriers_and_water_from_osm(
         include_primary=include_primary,
         include_secondary=include_secondary,
         lakes_area=50000,
-        parks_min_area=parks_min_area,
         keep_light_rail=False,
         area=polygon,
     )

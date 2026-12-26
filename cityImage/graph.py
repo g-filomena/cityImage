@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from ._deprecation import module_getattr, warn_replaced
 from .angles import _angle_between, _oriented_lines
 from .angles import _round_coord as _coord_key
 from .data_utils import _is_missing_scalar
@@ -119,13 +118,6 @@ def graph_from_gdf(
         graph.add_edge(row["u"], row["v"], **_edge_attributes(row, set()))
 
     return graph
-
-
-def multiGraph_fromGDF(*args, **kwargs):
-    """Deprecated: use :func:`~cityImage.graph_from_gdf` with ``multi=True``; removed in
-    cityImage 4.0. Answers as it does."""
-    warn_replaced("multiGraph_fromGDF", "graph_from_gdf(..., multi=True)")
-    return graph_from_gdf(*args, multi=True, **kwargs)
 
 
 def _multigraph_from_gdf(nodes_gdf: gpd.GeoDataFrame, edges_gdf: gpd.GeoDataFrame) -> nx.MultiGraph:
@@ -418,6 +410,3 @@ def gdfs_from_graph(
     )
 
     return nodes_gdf, edges_gdf
-
-
-__getattr__ = module_getattr(__name__)

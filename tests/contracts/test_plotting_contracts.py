@@ -178,8 +178,7 @@ def _drawn(fig):
 
 
 @pytest.mark.parametrize("lynch", ["ranked", "unranked", "absent"])
-@pytest.mark.parametrize("gateways", [None, True])
-def test_plot_city_image(lynch, gateways):
+def test_plot_city_image(lynch):
     from cityImage.pipeline import CityImage, CityImageConfig
 
     nodes, paths = cat.network("grid")
@@ -193,26 +192,19 @@ def test_plot_city_image(lynch, gateways):
             layer["lynch_class"] = [k % 5 for k in range(len(layer))]
         elif lynch == "unranked":
             layer["lynch_class"] = 0
-    if gateways:
-        nodes["gateway"] = [k % 2 for k in range(len(nodes))]
     layers = [paths, nodes, barriers, districts, landmarks]
     copies = inv.snapshot(*layers)
     image = CityImage(*layers, config=CityImageConfig(), metadata={})
-    if gateways is None:
-        fig = ci.plot_city_image(image)
-    else:  # deprecated: image_of_the_city gives no gateways
-        with pytest.warns(FutureWarning, match="gateways"):
-            fig = ci.plot_city_image(image, gateways=gateways)
+    fig = ci.plot_city_image(image)
     inv.assert_unchanged(layers, copies)
     assert isinstance(fig, plt.Figure)
-    if gateways is None:
-        structuring = [
-            ci.structuring_barriers(layer) if layer is barriers else layer for layer in layers
-        ]
-        as_structuring = ci.plot_city_image(
-            CityImage(*structuring, config=CityImageConfig(), metadata={})
-        )
-        assert _drawn(fig) == _drawn(as_structuring)
+    structuring = [
+        ci.structuring_barriers(layer) if layer is barriers else layer for layer in layers
+    ]
+    as_structuring = ci.plot_city_image(
+        CityImage(*structuring, config=CityImageConfig(), metadata={})
+    )
+    assert _drawn(fig) == _drawn(as_structuring)
     empty = CityImage(None, None, None, None, None, config=CityImageConfig(), metadata={})
     assert isinstance(ci.plot_city_image(empty), plt.Figure)
 

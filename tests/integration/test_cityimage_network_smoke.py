@@ -318,21 +318,9 @@ def test_regions():
     dual_regions = ci.identify_regions_dual(dual_graph, edges_gdf, weight=None)
     primal_regions = ci.identify_regions_primal(graph_susa, nodes_gdf, weight=None)
 
-    polygons_gdf = ci.regions._polygonise_partitions(
-        dual_regions, "p_topo", convex_hull=False, buffer=30
-    )
-    polygons_gdf = ci.regions._polygonise_partitions(
-        dual_regions, "p_topo", convex_hull=True, buffer=30
-    )
-    _ = ci.regions._districts_to_edges_from_nodes(primal_regions, edges_gdf, "p_topo")
-    _ = ci.regions._districts_to_nodes_from_edges(nodes_gdf, dual_regions, "p_topo")
-
-    nodes_gdf = ci.regions._districts_to_nodes_from_polygons(nodes_gdf, polygons_gdf, "p_topo")
-    min_size_district = 10
-    nodes_gdf = ci.regions._amend_nodes_membership(
-        nodes_gdf, edges_gdf, "p_topo", min_size_district=min_size_district
-    )
-    nodes_gdf = ci.regions._find_gateways(nodes_gdf, edges_gdf, "p_topo")
+    assert "p_topo" in primal_regions.columns
+    districts = ci.district_polygons(dual_regions, "p_topo")
+    assert set(districts["p_topo"]) <= set(dual_regions["p_topo"])
 
 
 def test_barriers():
@@ -343,11 +331,9 @@ def test_barriers():
     global crs_susa
 
     barriers_gdf = _barriers_from_osmnx_features()
-    # assign barriers to street network
-    edges_gdf_updated = ci.barriers._along_within_parks(edges_gdf, barriers_gdf)
-    edges_gdf_updated = ci.barriers._along_water(edges_gdf_updated, barriers_gdf)
-    edges_gdf_updated = ci.barriers._along_within_parks(edges_gdf_updated, barriers_gdf)
-    edges_gdf_updated = ci.barriers._assign_structuring_barriers(edges_gdf_updated, barriers_gdf)
+    # the streets crossing a structuring barrier, as the districts' district_barriers read them
+    edges_gdf_updated = ci.barriers._assign_structuring_barriers(edges_gdf, barriers_gdf)
+    assert edges_gdf_updated["sep_barr"].dtype == bool
 
 
 def test_landmarks():

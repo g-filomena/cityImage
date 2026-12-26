@@ -12,7 +12,6 @@ from typing import Any
 
 import pandas as pd
 
-from .._deprecation import module_getattr
 from .tags import OSM_DOMAIN_GROUPS
 from .utils import _to_list
 
@@ -354,6 +353,3 @@ def classify_land_use(
 
     gdf[new_land_use_column] = gdf[raw_land_use_column].apply(_classify_cell)
     return gdf
-
-
-__getattr__ = module_getattr(__name__)

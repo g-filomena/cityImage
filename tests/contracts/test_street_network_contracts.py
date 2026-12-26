@@ -16,8 +16,6 @@ network the pair's answer makes (or, for the graph functions, the same answer).
 
 from __future__ import annotations
 
-import warnings
-
 import geopandas as gpd
 import networkx as nx
 import pandas as pd
@@ -276,29 +274,7 @@ def test_is_clean_exactly_when_clean_network_changes_nothing(options, shape):
 # --- every network function takes one ------------------------------------------------------
 
 
-def _districts(nodes, edges):
-    nodes, edges = nodes.copy(), edges.copy()
-    middle = nodes.geometry.x.median()
-    nodes["district"] = (nodes.geometry.x >= middle).astype(int)
-    edges["district"] = (edges.geometry.centroid.x >= middle).astype(int)
-    return nodes, edges
-
-
 # name -> (function, keyword arguments, what it returns for the pair)
-
-
-def _quiet(function):
-    """``function`` without its deprecation warning (find_gateways and amend_nodes_membership
-    moved to PedSimCity, test_deprecations checks the warning)."""
-
-    def call(*args, **kwargs):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            return function(*args, **kwargs)
-
-    return call
-
-
 CALLS = {
     "fix_network_topology": (ci.fix_network_topology, {}, "network"),
     "fix_fake_self_loops": (ci.fix_fake_self_loops, {}, "network"),
@@ -315,40 +291,19 @@ CALLS = {
         "network",
     ),
     "correct_edge_geometries": (ci.correct_edge_geometries, {}, "edges"),
-    "districts_to_nodes_from_edges": (
-        ci.regions._districts_to_nodes_from_edges,
-        {"column": "district"},
-        "nodes",
-    ),
-    "districts_to_edges_from_nodes": (
-        ci.regions._districts_to_edges_from_nodes,
-        {"column": "district"},
-        "edges",
-    ),
-    "find_gateways": (_quiet(ci.find_gateways), {"column": "district"}, "nodes"),
-    "amend_nodes_membership": (
-        _quiet(ci.amend_nodes_membership),
-        {"column": "district", "min_size_district": 2},
-        "nodes",
-    ),
 }
 # The graph functions answer the same, whichever they are given.
 GRAPH_CALLS = {
     "graph_from_gdf": (ci.graph_from_gdf, {}),
     "graph_from_gdf multi": (ci.graph_from_gdf, {"multi": True}),
 }
-# amend_nodes_membership needs one connected network.
-CONNECTED_ONLY = {"amend_nodes_membership"}
 
 
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize("call", list(CALLS))
 def test_function_takes_a_network(call, shape):
-    if call in CONNECTED_ONLY and shape not in cat.CLEAN_SHAPES:
-        pytest.skip("needs a connected network")
     function, kwargs, returns = CALLS[call]
-    nodes, edges = _districts(*cat.network_in(shape, "sparse_ids"))
-    network = ci.StreetNetwork(nodes, edges)
+    network = ci.StreetNetwork(*cat.network_in(shape, "sparse_ids"))
     copies = inv.snapshot(*network)
     answer = function(network, **kwargs)
     inv.assert_unchanged(list(network), copies)

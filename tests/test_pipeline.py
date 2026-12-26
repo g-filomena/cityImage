@@ -15,7 +15,7 @@ from shapely.geometry import LineString, box
 
 import cityImage as ci
 import cityImage.osm as osm
-from cityImage._districts import _district_area, _district_network
+from cityImage._districts import _district_network, _widened_area
 from cityImage.pipeline import LYNCH_BINS, _rank
 from tests.fixtures.cityimage_minimal import york_raw_network
 
@@ -65,10 +65,11 @@ def york_image():
 
 
 def _node_districts(img):
-    """The district each node lies in, read from the polygons (the nodes carry none)."""
-    return ci.regions._districts_to_nodes_from_polygons(img.nodes, img.districts, "district")[
-        "district"
-    ]
+    """The district each node lies in, read from the polygons (the nodes carry none): of the
+    polygon it lies in or is nearest to, the lowest on a border."""
+    point, row = img.districts.sindex.nearest(img.nodes.geometry, return_all=True)
+    found = pd.Series(img.districts["district"].to_numpy()[row], index=point)
+    return pd.Series(found.groupby(level=0).min().to_numpy(), index=img.nodes.index)
 
 
 def test_all_five_elements_are_computed(york_image):
@@ -181,16 +182,17 @@ def _clean_york():
     return ci.clean_network(nodes, edges, **dict(CONFIG.clean_kwargs))
 
 
-def test_districts_leave_out_the_excluded_highways():
+def test_districts_leave_out_the_motorways():
     nodes, edges = _clean_york()
-    with pytest.warns(FutureWarning, match="district_excluded_highways"):
-        config = ci.CityImageConfig(district_excluded_highways=("footway", "service"))
+    edges = edges.copy()
+    motorways = edges.index[::10]
+    edges.loc[motorways, "highway"] = "motorway"
 
-    kept, dual = _district_network(nodes, edges, edges.crs, config)
+    kept, dual = _district_network(nodes, edges, edges.crs, CONFIG)
 
-    assert not kept["highway"].astype(str).isin(["footway", "service"]).any()
-    assert len(kept) < len(edges)
+    assert not kept["highway"].astype(str).eq("motorway").any()
     left_out = set(edges["edgeID"]) - set(kept["edgeID"])
+    assert set(edges.loc[motorways, "edgeID"]) <= left_out
     assert set(dual.nodes) <= set(kept["edgeID"]) and not set(dual.nodes) & left_out
 
 
@@ -273,39 +275,26 @@ def test_district_barriers_are_downloaded_over_the_district_area(monkeypatch, di
 
 def test_district_area_is_the_study_area_and_a_margin():
     point = (43.77, -79.50)
-    config = ci.CityImageConfig()
-    assert _district_area(point, "distance_from_point", 1500, config) == (
+    margin = ci.CityImageConfig().district_margin
+    assert _widened_area(point, "distance_from_point", 1500, margin) == (
         point,
         "distance_from_point",
         2500,
     )
-    no_margin = ci.CityImageConfig(district_margin=0)
-    assert _district_area(point, "distance_from_point", 1500, no_margin) == (
+    assert _widened_area(point, "distance_from_point", 1500, 0) == (
         point,
         "distance_from_point",
         1500,
     )
 
     square = gpd.GeoSeries([box(0, 0, 1000, 1000)], crs="EPSG:32617").to_crs(4326).iloc[0]
-    wider, method, distance = _district_area(square, "polygon", None, config)
+    wider, method, distance = _widened_area(square, "polygon", None, margin)
 
     metric = gpd.GeoSeries([square, wider], crs=4326).to_crs("EPSG:32617")
     assert method == "polygon" and distance is None
     assert metric.iloc[1].contains(metric.iloc[0])
     # a 1 km square with a 1 km margin: 3 km wide, the corners rounded
     assert 8.0e6 < metric.iloc[1].area < 9.0e6
-
-
-def test_district_place_is_the_area_the_districts_partition():
-    # deprecated (removed in 4.0): until then the area the districts partition
-    with pytest.warns(FutureWarning, match="district_place"):
-        config = ci.CityImageConfig(district_place="Greater London", district_margin=500)
-
-    assert _district_area("City of London", "OSMplace", None, config) == (
-        "Greater London",
-        "OSMplace",
-        None,
-    )
 
 
 @pytest.mark.parametrize(

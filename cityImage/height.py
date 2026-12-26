@@ -27,7 +27,6 @@ import pandas as pd
 import shapely
 from shapely.geometry import box
 
-from ._deprecation import module_getattr
 from .geometry import multipolygons_to_polygons
 
 
@@ -500,6 +499,3 @@ def assign_elevations_from_rasters(
             )
 
     return nodes_out, buildings_out
-
-
-__getattr__ = module_getattr(__name__)

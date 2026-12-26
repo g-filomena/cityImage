@@ -10,7 +10,6 @@ import geopandas as gpd
 from shapely.geometry import LineString, Polygon
 
 import cityImage as ci
-from tests.fixtures.cityimage_minimal import york_network
 
 CRS = "EPSG:32632"
 
@@ -59,23 +58,6 @@ def test_tunnel_no_is_not_a_tunnel():
     railway = ci.barriers.railway_barriers_from_osm_features(railways, crs=CRS).geometry.union_all()
     assert railway.distance(LineString([(0, 100), (1, 100)])) < 11
     assert railway.distance(LineString([(0, 200), (1, 200)])) > 11
-
-
-def test_park_barrier_stays_on_the_park_edge():
-    # A street running 5 m outside a park is along it, not within it.
-    park = Polygon([(0, 0), (500, 0), (500, 500), (0, 500)])
-    parks = gpd.GeoDataFrame({"leisure": ["park"]}, geometry=[park], crs=CRS)
-    barriers = ci.barriers._park_barriers_from_osm_features(parks, crs=CRS, min_area=100)
-    barriers["barrierID"] = range(len(barriers))
-    edges = gpd.GeoDataFrame(
-        {"edgeID": [1, 2]},
-        geometry=[LineString([(100, -5), (400, -5)]), LineString([(100, 100), (400, 100)])],
-        crs=CRS,
-    )
-
-    edges = ci.barriers._along_within_parks(edges, barriers)
-
-    assert edges["w_parks"].tolist() == [[], [0]]
 
 
 def test_water_barriers_from_osm_features_combines_rivers_and_large_lakes():
@@ -141,27 +123,6 @@ def test_existing_barrier_assignment_semantics_still_work():
     assigned = ci.barriers._assign_structuring_barriers(edges, barriers)
 
     assert assigned["sep_barr"].tolist() == [True]
-
-
-def test_along_water_indexes_edges_by_edgeid_with_non_contiguous_ids():
-    # Regression: _barriers_along_one looks edges up by edgeID via .loc, so on the real York network -
-    # whose cleaned edgeIDs are non-contiguous while the index is a plain RangeIndex - it must not
-    # raise KeyError.
-    _, edges_gdf = york_network()
-    assert edges_gdf["edgeID"].tolist() != list(range(len(edges_gdf)))  # genuinely non-contiguous
-
-    minx, miny, maxx, maxy = edges_gdf.total_bounds
-    mid_y = (miny + maxy) / 2
-    barriers = gpd.GeoDataFrame(
-        {"barrierID": [10], "barrier_type": ["water"]},
-        geometry=[LineString([(minx - 10, mid_y), (maxx + 10, mid_y)])],  # river crossing the area
-        crs=edges_gdf.crs,
-    )
-
-    out = ci.barriers._along_water(edges_gdf.copy(), barriers)
-
-    assert "a_rivers" in out.columns
-    assert len(out) == len(edges_gdf)
 
 
 def test_barrier_osm_feature_tags_request_only_the_values_the_extractors_keep():

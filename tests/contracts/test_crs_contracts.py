@@ -12,6 +12,7 @@ and ``validate_buildings_gdf`` warn, at the caller's line, for a frame in a CRS 
 from __future__ import annotations
 
 import inspect
+import pkgutil
 from importlib import import_module
 
 import geopandas as gpd
@@ -21,15 +22,22 @@ from pyproj import CRS
 from shapely.geometry import LineString
 
 import cityImage
-from cityImage._deprecation import MOVED, MOVED_OUT
 
-# A function that leaves cityImage (MOVED_OUT, park_barriers_from_osm_features) warns before its
-# CRS is checked: it goes in 4.0, and its body is checked through barriers_from_osm_features.
-PUBLIC = {
-    name: module
-    for name, module in {**cityImage._PUBLIC_SYMBOLS, **MOVED}.items()
-    if name not in MOVED_OUT
-}
+
+def _public_functions():
+    """Every public function of cityImage's public modules, by name."""
+    functions = {}
+    for info in pkgutil.walk_packages(cityImage.__path__, "cityImage."):
+        if any(part.startswith("_") for part in info.name.split(".")[1:]):
+            continue
+        module = import_module(info.name)
+        for name, obj in vars(module).items():
+            if not name.startswith("_") and inspect.isfunction(obj) and obj.__module__ == info.name:
+                functions[name] = obj
+    return functions
+
+
+PUBLIC = _public_functions()
 
 WORKING = {
     "features_from_osm",
@@ -54,7 +62,7 @@ ACCEPTED = ["EPSG:32632", 32632, "EPSG:27700", "EPSG:2056", "EPSG:3035", "EPSG:7
 
 
 def _function(name):
-    return getattr(import_module(f"cityImage.{PUBLIC[name]}"), name)
+    return PUBLIC[name]
 
 
 def _takes_crs(obj) -> bool:

@@ -20,20 +20,13 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "CityImageConfig": "pipeline",
     "SchemaError": "schema",
     "StreetNetwork": "street_network",
-    "along_water": "barriers",
-    "along_within_parks": "barriers",
-    "amend_nodes_membership": "regions",
     "append_edges_metrics": "centrality",
     "apply_manual_triplet_overrides": "landuse",
     "assign_building_heights_from_other_gdf": "height",
     "assign_elevations_from_rasters": "height",
-    "assign_structuring_barriers": "barriers",
     "structuring_barriers": "barriers",
     "attach_sparse_land_uses": "landuse",
-    "barriers_along": "barriers",
-    "barriers_along_edges": "barriers",
     "barriers_from_osm_features": "barriers",
-    "park_barriers_from_osm_features": "barriers",
     "calculate_centrality": "centrality",
     "center_line": "geometry",
     "classify_land_use": "landuse",
@@ -51,14 +44,10 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "correct_edge_geometries": "network_topology",
     "cultural_score": "landmarks",
     "raw_land_uses_from_osm": "landuse",
-    "districts_to_nodes_from_edges": "regions",
-    "districts_to_nodes_from_polygons": "regions",
-    "districts_to_edges_from_nodes": "regions",
     "dual_gdf": "graph",
     "dual_graph_from_gdf": "graph",
     "ensure_building_schema_defaults": "schema",
     "explore_city_image": "interactive",
-    "find_gateways": "regions",
     "find_unclassified_osm_tokens": "landuse",
     "fix_dead_ends": "network_topology",
     "fix_fake_self_loops": "network_topology",
@@ -71,8 +60,6 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "image_of_the_city": "pipeline",
     "landmark_weight_sensitivity": "sensitivity",
     "identify_regions_primal": "regions",
-    "regions_from_dual_partition": "regions",
-    "regions_from_primal_partition": "regions",
     "land_use_from_other_gdf": "landuse",
     "land_use_from_points": "landuse",
     "land_use_from_polygons": "landuse",
@@ -88,7 +75,6 @@ _PUBLIC_SYMBOLS: dict[str, str] = {
     "plot_gdf": "plotting",
     "plot_grid_gdf_columns": "plotting",
     "plot_grid_gdfs_column": "plotting",
-    "polygonise_partitions": "regions",
     "district_polygons": "regions",
     "pragmatic_score": "landmarks",
     "rand_cmap": "plotting",
@@ -150,14 +136,12 @@ __all__ = sorted(["__version__", *_PUBLIC_SYMBOLS])
 
 def __getattr__(name: str) -> Any:
     """Load public symbols lazily from their implementation modules; a submodule on first
-    access; a deprecated name (``_deprecation``) with its warning."""
+    access."""
     if name in _SUBMODULES:
         return import_module(f".{name}", __name__)
     module_name = _PUBLIC_SYMBOLS.get(name)
     if module_name is None:
-        if name.startswith("_"):
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        return import_module("._deprecation", __name__).top_level(name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
     module = import_module(f".{module_name}", __name__)
     value = getattr(module, name)

@@ -20,8 +20,6 @@ from typing import Any
 
 from shapely.geometry import LineString
 
-from ._deprecation import module_getattr
-
 VALID_CALCULATION_TYPES = {"vectors", "angular_change", "deflection"}
 
 
@@ -133,37 +131,6 @@ def _oriented_lines(
     raise AngleError("The lines do not intersect; provide lines that share an endpoint.")
 
 
-class _Settings:
-    """Store two LineString coordinate sets and their oriented comparison lines.
-
-    This class is retained for backwards compatibility with earlier cityImage
-    code that accessed ``_Settings.lineA`` and ``_Settings.lineB`` directly.
-    """
-
-    def set_coordinates(self, coords: list[Any], prefix: str) -> None:
-        """Store rounded start/end and neighbouring coordinates for a line."""
-        setattr(self, "x_origin" + prefix, float(f"{coords[0][0]:.10f}"))
-        setattr(self, "y_origin" + prefix, float(f"{coords[0][1]:.10f}"))
-        setattr(self, "x_second" + prefix, float(f"{coords[1][0]:.10f}"))
-        setattr(self, "y_second" + prefix, float(f"{coords[1][1]:.10f}"))
-        setattr(self, "x_destination" + prefix, float(f"{coords[-1][0]:.10f}"))
-        setattr(self, "y_destination" + prefix, float(f"{coords[-1][1]:.10f}"))
-        setattr(self, "x_second_last" + prefix, float(f"{coords[-2][0]:.10f}"))
-        setattr(self, "y_second_last" + prefix, float(f"{coords[-2][1]:.10f}"))
-
-    def set_conditions(self, calculation_type: str) -> None:
-        """Set ``lineA`` and ``lineB`` for the requested angle semantics."""
-        self.lineA, self.lineB = _oriented_lines(self.coordsA, self.coordsB, calculation_type)
-
-    def __init__(self, coordsA: list[Any], coordsB: list[Any], calculation_type: str):
-        """Initialise coordinates and oriented comparison lines."""
-        self.coordsA = coordsA
-        self.coordsB = coordsB
-        self.set_coordinates(coordsA, "A")
-        self.set_coordinates(coordsB, "B")
-        self.set_conditions(calculation_type)
-
-
 def _angle_between(
     line_a: tuple[tuple[float, float], tuple[float, float]],
     line_b: tuple[tuple[float, float], tuple[float, float]],
@@ -220,6 +187,3 @@ def angle_line_geometries(
         return math.degrees(angle_rad) % 360
 
     return angle_rad
-
-
-__getattr__ = module_getattr(__name__)

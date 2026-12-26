@@ -28,7 +28,6 @@ import pandas as pd
 from shapely import STRtree
 from shapely.geometry import LineString, Point
 
-from ._deprecation import module_getattr, renamed_parameters
 from .angles import _round_coord as _coord_key
 from .data_utils import _is_missing_scalar, convert_numeric_columns
 from .geometry import center_line
@@ -386,7 +385,6 @@ def _largest_component(graph, nodes_gdf, edges_gdf):
 # Network cleaning
 # -----------------------------------------------------------------------------
 @network_aware("network")
-@renamed_parameters
 def clean_network(
     nodes_gdf,
     edges_gdf,
@@ -1059,7 +1057,6 @@ def _drop_unused_nodes(nodes_gdf, edges_gdf):
 
 
 @network_aware("network")
-@renamed_parameters
 @_index_as_given
 def clean_same_vertices_edges(
     nodes_gdf, edges_gdf, preserve_direction=False, same_vertices_tolerance=5.0
@@ -1577,6 +1574,3 @@ def _same_line_twice(edges_gdf):
         coords = tuple(tuple(coord) for coord in line.coords)
         keys.append(min(coords, coords[::-1]))
     return pd.Series(_copies_to_drop(edges_gdf, keys), index=edges_gdf.index)
-
-
-__getattr__ = module_getattr(__name__)

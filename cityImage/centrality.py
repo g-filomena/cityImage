@@ -24,8 +24,6 @@ from typing import Any
 
 import pandas as pd
 
-from ._deprecation import module_getattr
-
 
 def _import_igraph():
     """Import igraph lazily, keeping it out of module import so ``import cityImage`` stays light."""
@@ -473,18 +471,3 @@ def append_edges_metrics(
         missing = ~edges_gdf["edgeID"].isin(set(edge_ids.values()))
         edges_gdf.loc[missing, metrics] = 0.0
     return edges_gdf
-
-
-class Error(Exception):
-    """Base class for centrality exceptions."""
-
-
-class _ColumnError(Error):
-    """Raised when a column name is not provided."""
-
-
-class _NameError(Error):
-    """Raised when an unsupported or missing centrality name is requested."""
-
-
-__getattr__ = module_getattr(__name__)

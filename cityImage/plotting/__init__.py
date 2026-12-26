@@ -8,13 +8,8 @@ plotting symbol is accessed.
 
 from __future__ import annotations
 
-from .._deprecation import module_getattr
-
-# The private names are those the deprecated old names of this package stand for (__getattr__).
-from .colors import _lighten_color, _normalize, _random_colors_list, kindlmann, rand_cmap  # noqa: F401
-from .static import (  # noqa: F401
-    _MultiPlot,
-    _Plot,
+from .colors import kindlmann, rand_cmap
+from .static import (
     plot_city_image,
     plot_gdf,
     plot_grid_gdf_columns,
@@ -29,5 +24,3 @@ __all__ = [
     "plot_grid_gdfs_column",
     "rand_cmap",
 ]
-
-__getattr__ = module_getattr(__name__)

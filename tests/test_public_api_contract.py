@@ -47,7 +47,6 @@ CORE_PUBLIC_SYMBOLS = [
     "classify_land_use",
     "identify_regions_dual",
     "district_polygons",
-    "find_gateways",
     "barriers_from_osm_features",
     "network_from_file",
     "network_from_osm",
@@ -75,6 +74,123 @@ HARD_REMOVED_PUBLIC_SYMBOLS = {
     "obtain_nodes_gdf",
     "join_nodes_edges_by_coordinates",
     "polygons_gdf_multiparts_to_singleparts",
+}
+
+# The names removed in 4.0, each with the module it was in: gone from both.
+REMOVED_IN_4 = {
+    "along_water": "barriers",
+    "along_within_parks": "barriers",
+    "amend_nodes_membership": "regions",
+    "assert_all_polygons": "landmarks",
+    "assign_height_from_dtm": "height",
+    "assign_structuring_barriers": "barriers",
+    "barriers_along": "barriers",
+    "barriers_along_edges": "barriers",
+    "buildings_base_from_dtm": "height",
+    "buildings_height_from_dem_dtm": "height",
+    "classify_land_uses_intoDMAs": "landuse.classify",
+    "classify_land_uses_raws_into_OSMgroups": "landuse.classify",
+    "clean_same_vertexes_edges": "network_topology",
+    "columnError": "centrality",
+    "compute_global_scores": "landmarks",
+    "compute_local_scores": "landmarks",
+    "derive_land_uses_raw_fromOSM": "landuse.derive",
+    "district_to_nodes_from_edges": "regions",
+    "district_to_nodes_from_polygons": "regions",
+    "districts_to_edges_from_nodes": "regions",
+    "districts_to_nodes_from_edges": "regions",
+    "districts_to_nodes_from_polygons": "regions",
+    "downsample_coords": "visibility3d",
+    "dual_graph_fromGDF": "graph",
+    "filter_distance": "visibility3d",
+    "find_gateways": "regions",
+    "find_unclassified_tokens_OSM_groups": "landuse.classify",
+    "fix_multiparts_LineString_gdf": "geometry",
+    "from_nx_to_gdf": "graph",
+    "gdf_multipolygon_to_polygon": "geometry",
+    "get_coord_angle": "angles",
+    "graph_fromGDF": "graph",
+    "identify_regions": "regions",
+    "lighten_color": "plotting.colors",
+    "merge_gpkg_chunks_to_gdf": "visibility3d",
+    "multiGraph_fromGDF": "graph",
+    "MultiPlot": "plotting.static",
+    "nameError": "centrality",
+    "nodes_degree": "graph",
+    "normalize": "plotting.colors",
+    "obstructions_2d": "visibility3d",
+    "park_barriers_from_osm_features": "barriers",
+    "Plot": "plotting.static",
+    "polygonise_partitions": "regions",
+    "random_colors_list": "plotting.colors",
+    "regions_from_dual_partition": "regions",
+    "regions_from_primal_partition": "regions",
+    "scaling_columnDF": "data_utils",
+    "score_building_components": "scoring",
+    "score_cityimage_buildings": "scoring",
+    "Settings": "angles",
+    "split_line_at_MultiPoint": "geometry",
+}
+
+# The names that left the top level in 4.0, each public in its module.
+MOVED_IN_4 = {
+    "AMENITY_GROUPS": "landuse",
+    "angle_line_geometries": "angles",
+    "AngleError": "angles",
+    "apply_resolution_rules": "landuse",
+    "AREA": "schema",
+    "barrier_osm_feature_tags": "barriers",
+    "BASE": "schema",
+    "build_duplicate_tokens_map": "landuse",
+    "BUILDING_GROUPS": "landuse",
+    "BUILDING_ID": "schema",
+    "BUILDING_USE_PREFIX": "landuse",
+    "CRAFT_GROUPS": "landuse",
+    "DEFAULT_GLOBAL_COMPONENT_WEIGHTS": "scoring",
+    "DEFAULT_GLOBAL_INDEX_WEIGHTS": "scoring",
+    "DEFAULT_LOCAL_COMPONENT_WEIGHTS": "scoring",
+    "DEFAULT_LOCAL_INDEX_WEIGHTS": "scoring",
+    "drop_redundant_group_label": "landuse",
+    "dual_id_dict": "graph",
+    "EDGE_ID": "schema",
+    "EXCLUDE_AMENITIES": "landuse",
+    "FALSEY_OSM_TAG_VALUES": "landuse",
+    "find_land_use_values_matching": "landuse",
+    "GEOMETRY": "schema",
+    "HEIGHT": "schema",
+    "INDUSTRIAL_GROUPS": "landuse",
+    "kindlmann": "plotting",
+    "LAND_USES": "schema",
+    "LAND_USES_OVERLAP": "schema",
+    "LAND_USES_RAW": "schema",
+    "LEISURE_GROUPS": "landuse",
+    "missing_columns": "schema",
+    "NODE_ID": "schema",
+    "NULL_STRINGS": "landuse",
+    "OFFICE_GROUPS": "landuse",
+    "OPTIONAL_BUILDINGS_COLUMNS": "schema",
+    "OSM_DOMAIN_GROUPS": "landuse",
+    "OSM_DOMAIN_VALUE_TO_GROUP": "landuse",
+    "OSM_DOMAINS": "landuse",
+    "OSM_MACRO_GROUP_LABELS": "landuse",
+    "PLACE_OF_WORSHIP_GROUPS": "landuse",
+    "POW_RELIGIOUS_BUILDINGS": "landuse",
+    "railway_barriers_from_osm_features": "barriers",
+    "require_columns": "schema",
+    "require_geometry": "schema",
+    "require_land_use_lists": "schema",
+    "REQUIRED_BUILDINGS_COLUMNS": "schema",
+    "REQUIRED_EDGES_COLUMNS": "schema",
+    "REQUIRED_NODES_COLUMNS": "schema",
+    "reset_index_graph_gdfs": "network",
+    "RESOLUTION_RULES": "landuse",
+    "road_barriers_from_osm_features": "barriers",
+    "SchemaReport": "schema",
+    "SHOP_GROUPS": "landuse",
+    "TOURISM_GROUPS": "landuse",
+    "UNCLASSIFIED": "landuse",
+    "validate_score_weights": "scoring",
+    "water_barriers_from_osm_features": "barriers",
 }
 
 
@@ -126,6 +242,28 @@ def test_hard_removed_symbols_are_not_top_level_api():
 
         with pytest.raises(AttributeError):
             getattr(ci, symbol)
+
+
+def _module(name):
+    """``cityImage.<name>``, or None when an optional dependency of it is missing (plotting)."""
+    try:
+        return importlib.import_module(f"cityImage.{name}")
+    except ImportError:
+        return None
+
+
+def test_names_removed_in_4_are_gone():
+    for name, module_name in REMOVED_IN_4.items():
+        assert not hasattr(ci, name), name
+        module = _module(module_name)
+        assert module is None or not hasattr(module, name), f"{module_name}.{name}"
+
+
+def test_names_moved_in_4_are_public_in_their_module_only():
+    for name, module_name in MOVED_IN_4.items():
+        assert not hasattr(ci, name), name
+        module = _module(module_name)
+        assert module is None or hasattr(module, name), f"{module_name}.{name}"
 
 
 def test_core_public_symbols_resolve_from_top_level():

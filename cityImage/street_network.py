@@ -137,10 +137,8 @@ class StreetNetwork:
         line per step (e.g. ``"simplify_graph removes 3 nodes, removes 3 edges"``); empty when it
         would leave the network as it is. As long to run as ``clean_network`` itself; for a yes or
         no, :meth:`is_clean` is quicker."""
-        from ._deprecation import new_parameter_names
         from .network_topology import _clean_report
 
-        options = new_parameter_names(options, "StreetNetwork.clean_problems")
         return _clean_report(self.nodes, self.edges, **options)
 
     def is_clean(self, **options: Any) -> bool:
@@ -155,10 +153,8 @@ class StreetNetwork:
         It stops at the first step that would change the network, so an unclean network is
         answered quickly; a clean one takes one pass of ``clean_network``'s steps.
         """
-        from ._deprecation import new_parameter_names
         from .network_topology import _is_clean
 
-        options = new_parameter_names(options, "StreetNetwork.is_clean")
         return _is_clean(self.nodes, self.edges, **options)
 
 

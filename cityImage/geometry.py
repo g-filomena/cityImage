@@ -17,7 +17,6 @@ import pyproj
 from shapely.geometry import LineString, MultiPoint, MultiPolygon, Point, box
 from shapely.ops import linemerge, split
 
-from ._deprecation import module_getattr
 from .angles import _round_coord
 
 # World Mercator projections (Web Mercator included): in metres, but a metre on the map is
@@ -301,6 +300,3 @@ def multipolygons_to_polygons(
 
     out["area"] = _areas(out.geometry)
     return out
-
-
-__getattr__ = module_getattr(__name__)

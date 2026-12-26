@@ -254,7 +254,15 @@ def _osm_response(rows):
         "waterways": bc.osm_waterways(),
         "water": bc.osm_water().assign(natural="water"),
         "railways": bc.osm_railways(),
-        "parks": bc.osm_parks(),
+        "parks": bc._osm(
+            [
+                ("park", bc._polygon(10000, 0, 10500, 500)),
+                ("park", bc._polygon(10515, 0, 11000, 500)),
+                ("park", bc._polygon(12000, 0, 12100, 100)),
+                ("garden", bc._polygon(13000, 0, 13600, 600)),
+            ],
+            ["leisure", "geometry"],
+        ),
         "coastline": gpd.GeoDataFrame(
             {"natural": ["coastline"]},
             geometry=[bc._line((0, 9000), (3000, 9000))],

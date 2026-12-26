@@ -10,17 +10,14 @@
   finds the UNCLASSIFIED ones; ``apply_manual_triplet_overrides`` changes their group where the
   token has an override, and nothing else; ``find_land_use_values_matching`` finds the labels
   matching a pattern; ``build_duplicate_tokens_map`` the values listed in several groups.
-- Colour helpers: ``normalize`` is the linear map between the two ranges; ``lighten_color`` keeps
-  the hue, never darkens for an amount in [0, 1] and changes nothing at 1; ``rand_cmap`` has
-  ``nlabels`` colours (one at least), the same for the same seed, without touching NumPy's global
-  random state; ``random_colors_list`` gives ``nlabels`` colours within their bounds.
+- Colour helpers: ``rand_cmap`` has ``nlabels`` colours (one at least), the same for the same
+  seed, without touching NumPy's global random state.
 - Missing values: every helper that reads a data value takes ``None``, NaN, ``pd.NA`` and
   ``NaT`` alike, alone or in a list, as ``None`` (see ``MISSING_READERS``).
 """
 
 from __future__ import annotations
 
-import colorsys
 import re
 from collections import Counter
 
@@ -29,13 +26,12 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import example, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from shapely.geometry import Point
 
 import cityImage as ci
 from cityImage.landuse.classify import UNCLASSIFIED
-from cityImage.plotting.colors import _rgb_to_hls
 from tests.contracts import catalogue as cat
 from tests.contracts import invariants as inv
 
@@ -229,37 +225,6 @@ def test_build_duplicate_tokens_map():
 # --- colours --------------------------------------------------------------------------------
 
 
-@given(
-    n=st.floats(-1e3, 1e3),
-    a=st.floats(-100, 100),
-    width1=st.floats(0.5, 100),
-    b=st.floats(-100, 100),
-    width2=st.floats(-100, 100),
-)
-def test_normalize(n, a, width1, b, width2):
-    got = ci.plotting.colors._normalize(n, (a, a + width1), (b, b + width2))
-    assert got == pytest.approx(b + width2 * (n - a) / width1, rel=1e-9, abs=1e-9)
-    assert ci.plotting.colors._normalize(a, (a, a + width1), (b, b + width2)) == pytest.approx(b)
-
-
-@given(
-    rgb=st.tuples(st.floats(0, 1), st.floats(0, 1), st.floats(0, 1)),
-    amount=st.floats(0, 1),
-)
-@example(rgb=(1.0, 1.0, 1e-09), amount=0.0)  # colorsys divides by zero on Python 3.10
-def test_lighten_color(rgb, amount):
-    lighter = ci.plotting.colors._lighten_color(rgb, amount)
-    # cityImage's rgb_to_hls: colorsys's divides by zero on Python 3.10 for some light colours.
-    hue, light, saturation = _rgb_to_hls(*rgb)
-    new_hue, new_light, _ = _rgb_to_hls(*lighter)
-    assert new_light >= light - 1e-9
-    assert all(0 - 1e-9 <= c <= 1 + 1e-9 for c in lighter)
-    assert ci.plotting.colors._lighten_color(rgb, 1.0) == pytest.approx(rgb, abs=1e-9)
-    if saturation > 1e-6 and 1e-6 < new_light < 1 - 1e-6:
-        turn = abs(new_hue - hue) % 1.0  # a hue is an angle: 0 and 1 are the same hue
-        assert min(turn, 1.0 - turn) <= 1e-6
-
-
 @pytest.mark.parametrize("nlabels", [0, 1, 2, 7])
 @pytest.mark.parametrize("type_color", ["soft", "bright"])
 def test_rand_cmap(nlabels, type_color):
@@ -270,17 +235,6 @@ def test_rand_cmap(nlabels, type_color):
     assert all(np.array_equal(x, y) for x, y in zip(state[1:2], after[1:2], strict=True))
     assert max(nlabels, 1) == cmap.N
     assert [cmap(i) for i in range(cmap.N)] == [again(i) for i in range(again.N)]
-
-
-@pytest.mark.parametrize("hsv", [False, True])
-@pytest.mark.parametrize("nlabels", [0, 1, 5])
-def test_random_colors_list(nlabels, hsv):
-    colors = ci.plotting.colors._random_colors_list(nlabels, vmin=0.3, vmax=0.6, hsv=hsv)
-    assert len(colors) == nlabels
-    for color in colors:
-        assert len(color) == 3 and all(0 <= c <= 1 for c in color)
-        value = color[2] if hsv else colorsys.rgb_to_hsv(*color)[2]
-        assert 0.3 - 1e-9 <= value <= 0.6 + 1e-9
 
 
 def test_kindlmann_runs_from_black_to_white():

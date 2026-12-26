@@ -6,6 +6,76 @@ All notable changes to **cityImage** are recorded here. The format follows
 
 Entries marked **⚠ behaviour** change the output of an existing call with the same arguments.
 
+## [4.0.0] — unreleased
+
+### Removed
+
+Everything deprecated in 3.2 and 3.3 is gone: an old name raises Python's `AttributeError`, an
+old argument a `TypeError`.
+
+- The old names of renamed functions; use the new ones:
+  - `graph_fromGDF` → `graph_from_gdf`
+  - `dual_graph_fromGDF` → `dual_graph_from_gdf`
+  - `from_nx_to_gdf` → `gdfs_from_graph`
+  - `nodes_degree` → `node_degrees`
+  - `scaling_columnDF` → `rescale`
+  - `fix_multiparts_LineString_gdf` → `fix_multilinestrings`
+  - `gdf_multipolygon_to_polygon` → `multipolygons_to_polygons`
+  - `split_line_at_MultiPoint` → `split_line_at_points`
+  - `classify_land_uses_intoDMAs` → `classify_land_uses_into_dmas`
+  - `classify_land_uses_raws_into_OSMgroups` → `classify_raw_land_uses_into_osm_groups`
+  - `derive_land_uses_raw_fromOSM` → `raw_land_uses_from_osm`
+  - `find_unclassified_tokens_OSM_groups` → `find_unclassified_osm_tokens`
+  - `identify_regions` → `identify_regions_dual`
+  - `clean_same_vertexes_edges` → `clean_same_vertices_edges`, and the arguments
+    `same_vertexes_tolerance` → `same_vertices_tolerance` and `same_vertexes_edges` →
+    `same_vertices_edges` (in `clean_network`, `StreetNetwork.is_clean`/`clean_problems` and
+    `CityImageConfig.clean_kwargs`)
+- `multiGraph_fromGDF`: use `graph_from_gdf(..., multi=True)`. `compute_global_scores` and
+  `compute_local_scores`: use `score_buildings_global` and `score_buildings_local`
+  (`index_weights=`, `component_weights=`, `rescaling_radius=`).
+- The top-level names of column names, tag groups, default weights and building blocks: they are
+  public in their module only (`ci.schema.NODE_ID`, `ci.landuse.AMENITY_GROUPS`,
+  `ci.scoring.DEFAULT_GLOBAL_INDEX_WEIGHTS`, `ci.barriers.road_barriers_from_osm_features`,
+  `ci.graph.dual_id_dict`, `ci.network.reset_index_graph_gdfs`, `ci.angles.AngleError`,
+  `ci.plotting.kindlmann`); the full list is under 3.2.0.
+- Internal names: `Settings`, `get_coord_angle`, `assert_all_polygons`, `downsample_coords`,
+  `filter_distance`, `merge_gpkg_chunks_to_gdf`, `obstructions_2d`, `columnError`, `nameError`,
+  `Plot`, `MultiPlot`, `plotting.lighten_color`, `plotting.normalize`,
+  `plotting.random_colors_list`; `assign_height_from_dtm`, `buildings_base_from_dtm` and
+  `buildings_height_from_dem_dtm` (use `assign_elevations_from_rasters`);
+  `score_building_components` and `score_cityimage_buildings` (compute the components and
+  combine them with `score_buildings_global` or `score_buildings_local`, or use
+  `image_of_the_city`).
+- Assigning streets and nodes to barriers and districts: `along_water`, `along_within_parks`,
+  `barriers_along`, `barriers_along_edges`, `assign_structuring_barriers`,
+  `districts_to_edges_from_nodes`, `districts_to_nodes_from_edges`,
+  `districts_to_nodes_from_polygons` (and their 3.1 names `district_to_nodes_from_edges`,
+  `district_to_nodes_from_polygons`), `amend_nodes_membership`, `find_gateways` and
+  `plot_city_image(gateways=...)`. cityImage gives the barriers (`barriers_from_osm`,
+  `structuring_barriers`) and the district polygons (`district_polygons`).
+- Park barriers: `park_barriers_from_osm_features`, `barriers_from_osm(parks_min_area=...)`,
+  `barriers_from_osm_features(parks_gdf=..., parks_min_area=...)` and
+  `CityImageConfig(parks_min_area=...)`. Parks are no edges of Lynch's.
+- `polygonise_partitions`: use `district_polygons`. `regions_from_dual_partition` and
+  `regions_from_primal_partition`: `identify_regions_dual` and `identify_regions_primal` give
+  the partitioned streets or nodes.
+- `CityImageConfig(district_place=..., district_download_method=..., district_distance=...)`:
+  for another area than the study area and `district_margin`, download its drive network and
+  give it as `district_nodes` and `district_edges`. `CityImageConfig(district_excluded_highways=...)`:
+  the districts' network leaves out `pipeline.DISTRICT_EXCLUDED_HIGHWAYS`.
+- `compute_3d_sight_lines(edges_gdf=..., city_name=..., sight_lines_chunk_size=...,
+  consolidate=..., consolidate_tolerance=...)`: consolidate the nodes beforehand
+  (`consolidate_nodes`) for fewer observers.
+- `pragmatic_score(default_land_use=...)` and `LandmarkScoringConfig(pragmatic_default_land_use=...)`:
+  a building without a known land use has no pragmatic score.
+
+### Changed
+
+- `compute_3d_sight_lines` takes its options by keyword only, after the three frames: a call
+  giving `edges_gdf` and `city_name` by position is a `TypeError`, not a misread
+  `distance_along`.
+
 ## [3.3.0] — 2026-12-25
 
 The first release on PyPI and conda-forge since 3.1.0: it brings the changes of 3.2.0 too.

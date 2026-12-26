@@ -146,8 +146,7 @@ the Lynchian ``edge`` semantics used by cityImage.
 Regions and districts
 ---------------------
 
-The districts are polygons over the study area (``district_polygons``);
-assigning nodes and streets to districts or barriers is PedSimCity's.
+The districts are polygons over the study area (``district_polygons``).
 
 .. autosummary::
    :toctree: api/
@@ -258,8 +257,7 @@ Specialist names, in their modules
 
 These are public in their module and not at the top level: column names, tag groups, default
 weights and building blocks for those who assemble their own steps
-(``ci.schema.NODE_ID``, ``ci.landuse.AMENITY_GROUPS``). Until 4.0 they are also reached from
-the top level, with a ``FutureWarning``.
+(``ci.schema.NODE_ID``, ``ci.landuse.AMENITY_GROUPS``).
 
 Land-use groups and rules: ``cityImage.landuse``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -390,8 +388,8 @@ Colours: ``cityImage.plotting``
 
    kindlmann
 
-Deprecated names
-----------------
+Removed names
+-------------
 
-Names renamed, made private, replaced or deprecated in 3.2 and 3.3 work until 4.0 with a ``FutureWarning`` that
-says what to use; the CHANGELOG lists them.
+The names renamed, made private, replaced or deprecated in 3.2 and 3.3 were removed in 4.0; the
+CHANGELOG lists each with what to use.

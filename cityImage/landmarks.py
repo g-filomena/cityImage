@@ -18,7 +18,6 @@ import pandas as pd
 import shapely
 from shapely.geometry import Polygon
 
-from ._deprecation import module_getattr, warn_deprecated_argument, warn_replaced
 from .buildings import known_heights
 from .data_utils import _is_missing_scalar, rescale
 from .schema import _is_known_land_use
@@ -374,7 +373,6 @@ def pragmatic_score(
     land_uses_column: str = "land_uses",
     overlaps_column: str = "land_uses_overlap",
     search_radius: float = 200,
-    default_land_use: str | None = None,
 ):
     """Compute the pragmatic landmark index ``prag``: how unexpected a building's land use is
     among its neighbours'.
@@ -389,16 +387,8 @@ def pragmatic_score(
     without a known land use has a NaN ``prag`` and adds nothing to its neighbours' shares; a
     building with neighbours but none with a known land use has NaN too. A building with no other
     building within ``search_radius`` is as unexpected as can be: 1.
-
-    ``default_land_use`` is deprecated: a label given to the buildings without a land use, read as
-    any other label (``"unknown"`` included), as cityImage did before 3.2.
     """
     gdf = buildings_gdf.copy()
-    if default_land_use is not None:
-        warn_deprecated_argument("pragmatic_score", "default_land_use")
-        is_land_use = _is_any_label
-    else:
-        is_land_use = _is_known_land_use
 
     def _as_list(v):
         if isinstance(v, list | tuple | set):
@@ -413,8 +403,6 @@ def pragmatic_score(
         if column not in gdf.columns:
             gdf[column] = pd.Series([[] for _ in range(len(gdf))], index=gdf.index, dtype="object")
     labels = [_as_list(v) for v in gdf[land_uses_column]]
-    if default_land_use is not None:
-        labels = [v or [default_land_use] for v in labels]
     gdf[land_uses_column] = pd.Series(labels, index=gdf.index, dtype="object")
 
     def _weights_for_row(row_labels, weights):
@@ -447,7 +435,7 @@ def pragmatic_score(
         known = [
             (label, w)
             for label, w in zip(row_labels, row_weights, strict=True)
-            if is_land_use(label)
+            if _is_known_land_use(label)
         ]
         total = sum(w for _, w in known if np.isfinite(w))
         for label, w in known:
@@ -490,11 +478,6 @@ def pragmatic_score(
     scores = pd.Series(prag, dtype=float).groupby(own["building"].to_numpy()).max()
     gdf["prag"] = pd.Series(np.arange(len(gdf)), index=gdf.index).map(scores).astype(float)
     return gdf
-
-
-def _is_any_label(label: Any) -> bool:
-    """With the deprecated ``default_land_use``: every entry that is not missing is a label."""
-    return not _is_missing_scalar(label)
 
 
 # The indexes of each component. The visual component is computed only where a building has a
@@ -722,26 +705,6 @@ def _window_local_score(window, focal, columns, has_height, indexes_weights, com
     return float(_sum_of_known_values(terms))
 
 
-def compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights):
-    """Deprecated: use :func:`~cityImage.score_buildings_global` (``index_weights=``,
-    ``component_weights=``); removed in cityImage 4.0. Scores as it does, with the weights as
-    given."""
-    warn_replaced("compute_global_scores", "score_buildings_global")
-    return _compute_global_scores(buildings_gdf, global_indexes_weights, global_components_weights)
-
-
-def compute_local_scores(
-    buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius=1500
-):
-    """Deprecated: use :func:`~cityImage.score_buildings_local` (``index_weights=``,
-    ``component_weights=``, ``rescaling_radius=``); removed in cityImage 4.0. Scores as it does,
-    with the weights as given."""
-    warn_replaced("compute_local_scores", "score_buildings_local")
-    return _compute_local_scores(
-        buildings_gdf, local_indexes_weights, local_components_weights, rescaling_radius
-    )
-
-
 def _assert_all_polygons(gdf: gpd.GeoDataFrame):
     """Raise TypeError if a GeoDataFrame contains non-Polygon geometries.
 
@@ -756,6 +719,3 @@ def _assert_all_polygons(gdf: gpd.GeoDataFrame):
         raise TypeError(
             f"Found non-polygon geometries: {invalid.geometry.geom_type.unique().tolist()}"
         )
-
-
-__getattr__ = module_getattr(__name__)

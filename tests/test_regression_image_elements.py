@@ -83,33 +83,3 @@ def test_structuring_barrier_assignment_preserves_boolean_crossing_semantics():
 
     assert "sep_barr" in assigned.columns
     assert assigned.sort_values("edgeID")["sep_barr"].tolist() == [True, True, True, True]
-
-
-def test_district_and_gateway_semantics_are_preserved():
-    nodes_gdf, edges_gdf = minimal_network()
-    edges_with_districts = edges_gdf.copy()
-    edges_with_districts["district"] = [1, 1, 2, 2]
-
-    nodes_with_districts = ci.regions._districts_to_nodes_from_edges(
-        nodes_gdf.copy(),
-        edges_with_districts.copy(),
-        "district",
-    )
-    assert nodes_with_districts.sort_values("nodeID")["district"].tolist() == [1, 1, 1, 2]
-
-    nodes_indexed = nodes_with_districts.copy().set_index("nodeID", drop=False)
-    edges_indexed = edges_gdf.copy().set_index("edgeID", drop=False)
-    edges_from_nodes = ci.regions._districts_to_edges_from_nodes(
-        nodes_indexed.copy(),
-        edges_indexed.copy(),
-        "district",
-    )
-    edges_from_nodes = edges_from_nodes.reset_index(drop=True).sort_values("edgeID")
-
-    assert edges_from_nodes["district_uv"].tolist() == [1, 1, 999999, 999999]
-    assert edges_from_nodes["district_u"].tolist() == [1, 1, 1, 2]
-    assert edges_from_nodes["district_v"].tolist() == [1, 1, 2, 1]
-
-    gateways = ci.regions._find_gateways(nodes_indexed.copy(), edges_indexed.copy(), "district")
-    gateways = gateways.reset_index(drop=True).sort_values("nodeID")
-    assert gateways["gateway"].tolist() == [1, 0, 1, 1]

@@ -15,7 +15,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from .._deprecation import module_getattr
 from ..data_utils import _is_missing_scalar
 from .tags import (
     EXCLUDE_AMENITIES,
@@ -350,6 +349,3 @@ def apply_resolution_rules(triplets: list[str]) -> list[str]:
             out.append(t)
 
     return out
-
-
-__getattr__ = module_getattr(__name__)

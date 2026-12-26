@@ -8,6 +8,8 @@ cityImage to own the whole loading/cleaning pipeline.
 
 from __future__ import annotations
 
+import os
+import sys
 import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -169,10 +171,25 @@ def _id_problem(gdf: pd.DataFrame, column: str) -> str:
     return ""
 
 
+def _first_frame_outside_cityimage() -> int:
+    """The ``stacklevel``, for a ``warnings.warn`` in the function calling this one, of the first
+    frame outside cityImage: the line that called cityImage, whatever the decorators between."""
+    package = os.path.dirname(os.path.abspath(__file__))
+    frame: Any = sys._getframe(1)  # the function about to warn: stacklevel 1
+    level = 1
+    # code that cityImage generates (a dataclass's __init__) has a file name such as "<string>"
+    while frame is not None and (
+        frame.f_code.co_filename.startswith("<")
+        or os.path.abspath(frame.f_code.co_filename).startswith(package)
+    ):
+        frame = frame.f_back
+        level += 1
+    return level
+
+
 def _warn_if_not_in_metres(gdf: gpd.GeoDataFrame, frame_name: str) -> None:
     """A UserWarning, at the line that called cityImage, when ``gdf`` has rows and a CRS that does
     not measure in metres (degrees, feet, a world Mercator): cityImage takes CRS units as metres."""
-    from ._deprecation import _first_frame_outside_cityimage
     from .geometry import _is_metric
 
     if gdf.empty or gdf.crs is None or _is_metric(gdf.crs):
