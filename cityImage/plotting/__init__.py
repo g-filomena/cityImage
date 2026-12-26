@@ -12,15 +12,13 @@ from .colors import kindlmann, rand_cmap
 from .static import (
     plot_city_image,
     plot_gdf,
-    plot_grid_gdf_columns,
-    plot_grid_gdfs_column,
+    plot_grid,
 )
 
 __all__ = [
     "kindlmann",
     "plot_city_image",
     "plot_gdf",
-    "plot_grid_gdf_columns",
-    "plot_grid_gdfs_column",
+    "plot_grid",
     "rand_cmap",
 ]

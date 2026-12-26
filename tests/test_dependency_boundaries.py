@@ -60,10 +60,10 @@ def test_plotting_symbols_are_available_from_optional_subpackage_when_matplotlib
     pytest = __import__("pytest")
     pytest.importorskip("matplotlib")
 
-    from cityImage.plotting import kindlmann, plot_gdf, plot_grid_gdfs_column, rand_cmap
+    from cityImage.plotting import kindlmann, plot_gdf, plot_grid, rand_cmap
 
     assert callable(plot_gdf)
-    assert plot_grid_gdfs_column is not None
+    assert callable(plot_grid)
     assert callable(kindlmann)
     assert callable(rand_cmap)
 

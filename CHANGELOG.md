@@ -70,11 +70,42 @@ old argument a `TypeError`.
 - `pragmatic_score(default_land_use=...)` and `LandmarkScoringConfig(pragmatic_default_land_use=...)`:
   a building without a known land use has no pragmatic score.
 
+- `plot_grid_gdfs_column` and `plot_grid_gdf_columns`: use `plot_grid` (below).
+
 ### Changed
 
 - `compute_3d_sight_lines` takes its options by keyword only, after the three frames: a call
   giving `edges_gdf` and `city_name` by position is a `TypeError`, not a misread
   `distance_along`.
+- ⚠ behaviour: **`plot_gdf` and `plot_grid` draw with `GeoDataFrame.plot`**, and every keyword
+  of it passes through. `plot_gdf(gdf, column=None, *, title, black_background, figsize,
+  fontsize, base_map_gdf, base_map_kwds, **kwargs)` keeps 8 of its 28 parameters;
+  `plot_grid(gdfs, columns=None, *, ncols=2, share=True, title, titles, black_background,
+  figsize, fontsize, **kwargs)` takes a frame or a list of them and a column or a list (several frames
+  with one column, one frame with several columns, or pairs), the rows following from `ncols`.
+  The old options and what to give instead:
+  - `classes` → `k`; `bins=[...]` → `scheme="UserDefined", classification_kwds={"bins": [...]}`;
+  - `cbar=True` → `legend=True` (a column of numbers without `scheme` has a colour bar),
+    `cbar_shrink` → `legend_kwds={"shrink": ...}`, `cbar_min_max` →
+    `legend_kwds={"ticks": [min, max]}`; `cbar_ticks` and `cbar_max_symbol` are gone;
+  - `geometry_size` → `markersize` (points) or `linewidth` (lines); `geometry_size_column` and
+    `geometry_size_factor` → `markersize` as a column name or one value per row (e.g.
+    `0.4 * np.exp(values * 5.5)` for the old exponential scaling);
+  - `base_map_color`, `base_map_alpha`, `base_map_geometry_size`, `base_map_zorder` →
+    `base_map_kwds={"color": ..., "alpha": ..., "linewidth"/"markersize": ..., "zorder": ...}`
+    (the map is drawn at `zorder` 1, the base map at 0);
+  - `main_title` → `title`; `nrows` and `axes_frame` are gone (`fig.axes[0].set_axis_on()`).
+
+  A column of numbers without `scheme` is coloured on a continuous scale, as in geopandas; it was
+  coloured by category, one random colour per value. Rows without a value are not drawn, unless
+  `missing_kwds` says how. The panels of a grid share one scale: a category or class has one
+  colour in every panel, the classes of a `scheme` are those of the values of all the panels
+  together (each panel classified its own), and `legend=True` gives one legend or colour bar for
+  the figure; with `share=False` each panel has a scale and a legend of its own, as
+  `plot_grid_gdf_columns` had. cityImage keeps its style: the background, the serif title and legend, the colour
+  bar ending at the maximum, Kindlmann's colour map for numbers and a random one for categories
+  when no `cmap` is given, the larger values drawn over the smaller, a column without any value
+  drawn grey.
 
 ## [3.3.0] — 2026-12-25
 

@@ -241,15 +241,16 @@ removed from the public API; use GeoPandas/Shapely/Pandas directly for those.
 Plotting
 --------
 
-Plotting is optional and imported lazily. Use these public plotting entry points
-rather than internal axis, legend, or colorbar helpers.
+Plotting is optional and imported lazily. ``plot_gdf`` and ``plot_grid`` draw with
+``GeoDataFrame.plot``, and every keyword of it passes through (``scheme``, ``k``,
+``classification_kwds``, ``markersize``, ``linewidth``, ``legend_kwds``, ...); cityImage adds its
+style, and the panels of a grid share one scale and one legend.
 
 .. autosummary::
    :toctree: api/
 
    plot_gdf
-   plot_grid_gdfs_column
-   plot_grid_gdf_columns
+   plot_grid
    rand_cmap
 
 Specialist names, in their modules

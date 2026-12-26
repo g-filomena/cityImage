@@ -422,150 +422,124 @@ def test_plot():
         test_landmarks()
 
     tmp_nodes = nodes_gdf.copy()
-    base_map_dict = {
+    base_map = {
         "base_map_gdf": edges_gdf,
-        "base_map_alpha": 0.4,
-        "base_map_geometry_size": 1.1,
-        "base_map_zorder": 0,
+        "base_map_kwds": {"alpha": 0.4, "linewidth": 1.1, "zorder": 0},
     }
     tmp_nodes["Bc_sc"] = ci.rescale(tmp_nodes["Bc"])
 
     # Lynch's bins - only for variables from 0 to 1
-    scheme_dict = {
-        "column": "Bc_sc",
-        "bins": [0.125, 0.25, 0.5, 0.75, 1.00],
+    lynch_bins = {
         "scheme": "User_Defined",
+        "classification_kwds": {"bins": [0.125, 0.25, 0.5, 0.75, 1.00]},
     }
     cmap = ci.plotting.kindlmann()
     _ = ci.plot_gdf(
+        tmp_nodes,
+        "Bc_sc",
         title="Example",
-        gdf=tmp_nodes,
         black_background=True,
         cmap=cmap,
         legend=True,
-        axes_frame=True,
-        geometry_size=25,
-        **base_map_dict,
-        **scheme_dict,
+        markersize=25,
+        **base_map,
+        **lynch_bins,
         figsize=(10, 5),
     )
 
     # Appending the attributes to the geodataframe
     columns = ["Bc", "Sc", "Cc", "Rc"]
-    # 2x2 color bar
-    cbar_dict = {
-        "cbar": True,
-        "cbar_ticks": 2,
-        "cbar_max_symbol": True,
-        "cbar_min_max": True,
-        "cbar_shrink": 0.75,
-    }
-    _ = ci.plot_grid_gdf_columns(
-        gdf=tmp_nodes,
-        columns=columns,
+    # 2x2 color bar, ticks at the minimum and the maximum, sizes from a column
+    ticks = [tmp_nodes[columns].min().min(), tmp_nodes[columns].max().max()]
+    _ = ci.plot_grid(
+        tmp_nodes,
+        columns,
         black_background=True,
         cmap=cmap,
-        legend=False,
+        legend=True,
+        legend_kwds={"ticks": ticks, "shrink": 0.75},
         ncols=2,
-        nrows=2,
         figsize=(15, 5),
-        geometry_size_factor=30,
-        axes_frame=True,
-        **cbar_dict,
+        markersize=tmp_nodes["Bc_sc"] * 30,
         titles=columns,
     )
 
     # 2x2 legend
-    scheme_dict = {"bins": [0.125, 0.25, 0.5, 0.75, 1.00], "scheme": "User_Defined"}
-    _ = ci.plot_grid_gdf_columns(
-        gdf=tmp_nodes,
-        columns=columns,
+    _ = ci.plot_grid(
+        tmp_nodes,
+        columns,
         black_background=True,
         cmap=cmap,
-        nrows=2,
         ncols=2,
         figsize=(15, 7),
-        classes=5,
         legend=True,
-        axes_frame=True,
-        **scheme_dict,
+        **lynch_bins,
         titles=columns,
     )
 
     # 4x2 white
-    _ = ci.plot_grid_gdf_columns(
-        gdf=tmp_nodes,
-        columns=columns + columns,
+    _ = ci.plot_grid(
+        tmp_nodes,
+        columns + columns,
         black_background=False,
         cmap=cmap,
-        nrows=4,
         ncols=2,
-        classes=6,
+        k=6,
         scheme="quantiles",
         legend=True,
         figsize=(20, 10),
-        axes_frame=True,
         fontsize=15,
         titles=columns + columns,
     )
     # 3 x 1
     columns = ["Bc", "Sc", "Cc"]
-    _ = ci.plot_grid_gdf_columns(
-        gdf=tmp_nodes,
-        columns=columns,
+    _ = ci.plot_grid(
+        tmp_nodes,
+        columns,
         black_background=True,
         cmap=cmap,
         ncols=1,
-        nrows=3,
-        classes=5,
         legend=True,
         figsize=(9, 9),
-        **scheme_dict,
-        axes_frame=True,
+        **lynch_bins,
         titles=columns,
     )
     # 1x3
-    _ = ci.plot_grid_gdf_columns(
-        gdf=tmp_nodes,
-        columns=columns,
+    _ = ci.plot_grid(
+        tmp_nodes,
+        columns,
         black_background=True,
         cmap=cmap,
         ncols=3,
-        nrows=1,
-        classes=5,
         legend=True,
         figsize=(12, 4),
-        **scheme_dict,
-        axes_frame=True,
+        **lynch_bins,
         titles=columns,
     )
 
-    # edges
+    # edges, classified, with geopandas' colour bar of the classes
     _ = ci.plot_gdf(
         edges_gdf,
-        column="Eb",
+        "Eb",
         black_background=True,
         scheme="Fisher_Jenks",
         cmap=cmap,
-        norm=None,
-        legend=False,
-        **cbar_dict,
+        legend=True,
+        legend_kwds={"colorbar": True},
         figsize=(10, 5),
         title="Testing",
-        axes_frame=True,
     )
 
     # multi_gdfs
-    _ = ci.plot_grid_gdfs_column(
-        gdfs=[edges_gdf, edges_gdf],
-        column="length",
+    _ = ci.plot_grid(
+        [edges_gdf, edges_gdf],
+        "length",
         black_background=True,
         ncols=2,
-        nrows=1,
         figsize=(10, 5),
         scheme="Fisher_Jenks",
         cmap=cmap,
-        **cbar_dict,
+        legend=True,
     )
 
     barriers_gdf = barriers_gdf.sort_values(by="barrier_type", ascending=False)
@@ -573,24 +547,18 @@ def test_plot():
     if "secondary_road" in list(barriers_gdf["barrier_type"].unique()):
         colors.append("gold")
 
-    base_map_dict = {
-        "base_map_gdf": buildings_gdf,
-        "base_map_alpha": 1,
-        "base_map_zorder": 0,
-        "base_map_color": "yellow",
-    }
     cmap = LinearSegmentedColormap.from_list("cmap", colors, N=len(colors))
     ci.plot_gdf(
         barriers_gdf,
-        column="barrier_type",
-        geometry_size=1.1,
+        "barrier_type",
+        linewidth=1.1,
         legend=True,
-        axes_frame=True,
         black_background=True,
         cmap=cmap,
         figsize=(15, 5),
         title="Barriers",
-        **base_map_dict,
+        base_map_gdf=buildings_gdf,
+        base_map_kwds={"alpha": 1, "zorder": 0, "color": "yellow"},
     )
 
     buildings_for_plot = buildings_gdf.copy()

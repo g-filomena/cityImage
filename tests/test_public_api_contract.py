@@ -121,6 +121,8 @@ REMOVED_IN_4 = {
     "obstructions_2d": "visibility3d",
     "park_barriers_from_osm_features": "barriers",
     "Plot": "plotting.static",
+    "plot_grid_gdf_columns": "plotting",
+    "plot_grid_gdfs_column": "plotting",
     "polygonise_partitions": "regions",
     "random_colors_list": "plotting.colors",
     "regions_from_dual_partition": "regions",
@@ -195,7 +197,7 @@ MOVED_IN_4 = {
 
 
 OPTIONAL_SYMBOLS_BY_EXTRA = {
-    "matplotlib": ["plot_gdf", "rand_cmap", "plot_grid_gdfs_column"],
+    "matplotlib": ["plot_gdf", "rand_cmap", "plot_grid"],
     "igraph": ["calculate_centrality", "straightness_centrality"],
     "rasterstats": ["assign_elevations_from_rasters"],
     "dask": ["compute_3d_sight_lines"],

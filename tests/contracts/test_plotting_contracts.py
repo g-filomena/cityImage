@@ -4,9 +4,13 @@ Every plotting function returns a figure and leaves its input frames as they wer
 of layer a caller may pass: points, lines, polygons, their Multi* forms, a mix of them, one row,
 no row; a numeric column with NaN, one value only, no value at all, a column of text with a
 missing value; frames with a repeated index label or a non-default index; in every mode (plain,
-categories, a classification scheme, user bins, a colour bar, a legend, sizes from a column).
-The cases are not every combination of these options but every pair of them: each kind of layer
-meets each set of values, each index and each mode at least once (``_pairs``).
+categories, a continuous scale, a classification scheme, user bins, sizes from a column), the
+options going to ``GeoDataFrame.plot``. The cases are not every combination of these options but
+every pair of them: each kind of layer meets each set of values, each index and each mode at
+least once (``_pairs``). The panels of a grid share one scale: a category or class has one colour
+in every panel, a continuous scale one norm. A size given row by row stays with its row, though
+the larger values are drawn over the smaller. Lines have round ends and joins, unless the caller
+gives others.
 
 The interactive map (``explore_city_image``) leaves its layers as they were and defines every
 fill pattern in the page before a layer's style names it. Both maps draw the edges as the
@@ -33,6 +37,7 @@ from tests.contracts import invariants as inv
 
 plt = pytest.importorskip("matplotlib.pyplot")
 pytest.importorskip("mapclassify")
+from matplotlib.collections import LineCollection  # noqa: E402
 
 
 def _geometries(kind, n):
@@ -83,12 +88,34 @@ def _frame(kind, values, n=7, index="range"):
 def _modes(values):
     numeric = values != "text"
     yield "plain", {}
-    yield "categories", {"column": "value", "legend": True}
+    yield "categories", {"column": "value", "categorical": True, "legend": True}
+    yield (  # in a grid, a category one panel lacks is empty there
+        "sized_categories",
+        {"column": "value", "categorical": True, "legend": True, "markersize": "other"},
+    )
     if numeric:
-        yield "quantiles", {"column": "value", "scheme": "quantiles", "classes": 3, "legend": True}
-        yield "bins", {"column": "value", "bins": [0, 3, 6], "legend": True}
-        yield "cbar", {"column": "value", "cbar": True}
-        yield "sizes", {"column": "value", "cbar": True, "geometry_size_factor": 3}
+        yield "continuous", {"column": "value", "legend": True}
+        yield "quantiles", {"column": "value", "scheme": "quantiles", "k": 3, "legend": True}
+        yield (
+            "bins",
+            {
+                "column": "value",
+                "scheme": "UserDefined",
+                "classification_kwds": {"bins": [0, 3, 6]},
+                "legend": True,
+            },
+        )
+        yield "sizes", {"column": "value", "legend": True, "markersize": "other"}
+        yield (  # every value above the bins: two empty classes, drawn with a size of points
+            "empty_classes",
+            {
+                "column": "value",
+                "scheme": "UserDefined",
+                "classification_kwds": {"bins": [-100, -50]},
+                "markersize": "other",
+                "legend": True,
+            },
+        )
 
 
 def _pairs():
@@ -147,20 +174,179 @@ def test_plot_gdf_with_no_row_or_one(n, mode, kwargs):
     assert isinstance(fig, plt.Figure)
 
 
+@pytest.mark.parametrize("capstyle", [None, "butt"], ids=["default", "given"])
+@pytest.mark.parametrize("kind", ["lines", "multilines", "mixed"])
+@pytest.mark.parametrize("mode, kwargs", list(_modes("numeric")), ids=lambda v: str(v)[:12])
+def test_lines_are_drawn_with_round_ends_and_joins(kind, mode, kwargs, capstyle):
+    given = {} if capstyle is None else {"capstyle": capstyle}
+    ax = ci.plot_gdf(_frame(kind, "numeric"), **kwargs, **given).axes[0]
+    expected = (capstyle or "round", "round")
+    drawn = [c for c in ax.collections if isinstance(c, LineCollection)]
+    assert drawn
+    assert all((c.get_capstyle(), c.get_joinstyle()) == expected for c in drawn)
+    # an empty category or class of lines (its legend entry), drawn with Axes.plot
+    assert all(
+        (line.get_solid_capstyle(), line.get_solid_joinstyle()) == expected for line in ax.lines
+    )
+
+
+@pytest.mark.parametrize("share", [True, False], ids=["shared", "own"])
 @pytest.mark.parametrize("kind, values, mode, kwargs", list(_grid_cases()))
-def test_plot_grids(kind, values, mode, kwargs):
+def test_plot_grid(kind, values, mode, kwargs, share):
     gdfs = [_frame(kind, values), _frame("polygons", values, n=4, index="sparse")]
     copies = inv.snapshot(*gdfs)
-    fig = ci.plot_grid_gdfs_column(gdfs, ncols=2, titles=["a", "b"], **kwargs)
+    column = kwargs.get("column")
+    kwargs = {k: v for k, v in kwargs.items() if k != "column"}
+    fig = ci.plot_grid(gdfs, column, ncols=2, share=share, titles=["a", "b"], **kwargs)
     assert isinstance(fig, plt.Figure)
-    if "column" in kwargs:
+    if column is not None:
         one = gdfs[0].assign(second=gdfs[0]["value"])
         copies_one = inv.snapshot(one)
-        kwargs = {k: v for k, v in kwargs.items() if k != "column"}
-        fig = ci.plot_grid_gdf_columns(one, columns=["value", "second"], ncols=2, **kwargs)
+        fig = ci.plot_grid(one, ["value", "second"], ncols=2, share=share, **kwargs)
         assert isinstance(fig, plt.Figure)
         inv.assert_unchanged([one], copies_one)
     inv.assert_unchanged(gdfs, copies)
+
+
+def _two_panels():
+    """Two layers of polygons whose values overlap only in part."""
+    first = _frame("polygons", "numeric")
+    second = _frame("polygons", "numeric", n=4, index="sparse")
+    return first, second.assign(value=second["value"] * 3)
+
+
+def _colour_by_label(ax):
+    """The fill of each labelled collection of ``ax``: one per category or class."""
+    return {
+        c.get_label(): tuple(np.round(c.get_facecolor()[0], 6))
+        for c in ax.collections
+        if not c.get_label().startswith("_") and len(c.get_facecolor())
+    }
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"categorical": True}, {"scheme": "quantiles", "k": 3}],
+    ids=["categories", "classes"],
+)
+def test_the_panels_of_a_grid_give_a_category_or_class_one_colour(kwargs):
+    fig = ci.plot_grid(list(_two_panels()), "value", legend=True, **kwargs)
+    first, second = (_colour_by_label(ax) for ax in fig.axes[:2])
+    (legend,) = fig.legends
+    assert set(first) == set(second) == {text.get_text() for text in legend.texts}
+    assert first == second
+
+
+def test_the_panels_of_a_grid_share_one_continuous_scale():
+    layers = _two_panels()
+    fig = ci.plot_grid(list(layers), "value", legend=True)
+    values = pd.concat([layer["value"] for layer in layers])
+    limits = {(c.norm.vmin, c.norm.vmax) for ax in fig.axes[:2] for c in ax.collections}
+    assert limits == {(values.min(), values.max())}
+    assert len(fig.axes) == 3  # the two panels and the one colour bar
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"categorical": True}, {"scheme": "quantiles", "k": 3}],
+    ids=["continuous", "categories", "classes"],
+)
+def test_the_panels_of_a_grid_not_shared_are_each_coloured_as_a_map_of_its_own(kwargs):
+    layers = _two_panels()
+    fig = ci.plot_grid(list(layers), "value", share=False, legend=True, **kwargs)
+    for ax, layer in zip(fig.axes[:2], layers, strict=True):
+        alone = ci.plot_gdf(layer, "value", legend=True, **kwargs).axes[0]
+        assert _fills(ax) == _fills(alone)
+        if kwargs:  # a legend of its own
+            assert _legend_texts(ax) == _legend_texts(alone)
+    assert not fig.legends
+    assert len(fig.axes) == (4 if not kwargs else 2)  # with a colour bar each, when continuous
+
+
+def _fills(ax):
+    """The fill of each polygon drawn on ``ax``, by its least x."""
+    fills = {}
+    for collection in ax.collections:
+        collection.update_scalarmappable()
+        starts = [path.vertices[:, 0].min() for path in collection.get_paths()]
+        colours = np.broadcast_to(collection.get_facecolor(), (len(starts), 4))
+        fills.update(zip(starts, map(tuple, np.round(colours, 6)), strict=True))
+    return fills
+
+
+def _legend_texts(ax):
+    return [text.get_text() for text in ax.get_legend().texts]
+
+
+PER_ROW_MODES = {
+    "continuous": lambda gdf: {},
+    "classes": lambda gdf: {"scheme": "quantiles", "k": 3},
+    "categories": lambda gdf: {"categorical": True},
+    # -2 ... 7: the classes up to -10 and -5 are empty, as is the category 99
+    "empty_class": lambda gdf: {
+        "scheme": "UserDefined",
+        "classification_kwds": {"bins": [-10, -5, 10]},
+    },
+    "empty_category": lambda gdf: {"categorical": True, "categories": [*gdf["value"], 99.0]},
+}
+
+
+@pytest.mark.parametrize("kind", ["points", "lines", "polygons"])
+@pytest.mark.parametrize("index", INDEXES)
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+@pytest.mark.parametrize("mode", list(PER_ROW_MODES))
+def test_a_style_given_per_row_stays_with_its_row(kind, index, container, mode):
+    gdf = _frame(kind, "numeric", index=index)  # -2, -0.5, 1, ...: larger values are not last
+    sizes = 3.0 * np.arange(1, len(gdf) + 1)
+    alphas = np.linspace(0.3, 1.0, len(gdf))
+    key = "markersize" if kind == "points" else "linewidth"
+    style = {key: container(sizes), "alpha": container(alphas)}
+    fig = ci.plot_gdf(gdf, "value", legend=True, **style, **PER_ROW_MODES[mode](gdf))
+    assert _drawn_styles(fig.axes[0], kind) == _by_min_x(gdf, sizes, alphas)
+
+
+@pytest.mark.parametrize("kind", ["points", "lines", "polygons"])
+@pytest.mark.parametrize("container", [np.asarray, list, pd.Series])
+def test_three_numbers_within_0_and_1_given_per_row_are_no_colour(kind, container):
+    gdf = _frame(kind, "numeric", n=3)  # -2, -0.5, 1: drawn as -0.5, 1, -2
+    sizes, alphas = np.array([0.2, 0.6, 1.0]), np.array([0.3, 0.65, 1.0])
+    key = "markersize" if kind == "points" else "linewidth"
+    fig = ci.plot_gdf(gdf, "value", **{key: container(sizes), "alpha": container(alphas)})
+    assert _drawn_styles(fig.axes[0], kind) == _by_min_x(gdf, sizes, alphas)
+
+
+def test_points_sized_by_a_column_draw_in_a_grid_with_a_category_a_panel_lacks():
+    first = _frame("points", "numeric")
+    second = _frame("points", "numeric", n=3).assign(value=99.0)  # a category of its own
+    fig = ci.plot_grid([first, second], "value", categorical=True, legend=True, markersize="other")
+    for ax, gdf in zip(fig.axes[:2], (first, second), strict=True):
+        drawn = {x: size for x, (size, _) in _drawn_styles(ax, "points").items()}
+        assert drawn == {x: size for x, (size, _) in _by_min_x(gdf, gdf["other"]).items()}
+
+
+def _drawn_styles(ax, kind):
+    """(size or width, alpha) of each point, line or polygon drawn on ``ax``, by its least x."""
+    drawn = {}
+    for collection in ax.collections:
+        if kind == "points":
+            starts = [x for x, _ in collection.get_offsets()]
+            widths = collection.get_sizes()
+        else:
+            starts = [path.vertices[:, 0].min() for path in collection.get_paths()]
+            widths = collection.get_linewidths()
+        alphas = collection.get_alpha()
+        alphas = np.broadcast_to(np.nan if alphas is None else alphas, len(starts))
+        widths = np.broadcast_to(widths, len(starts))
+        drawn.update(zip(starts, zip(widths, alphas, strict=True), strict=True))
+    return drawn
+
+
+def _by_min_x(gdf, sizes, alphas=None):
+    """(size, alpha) of each row of ``gdf`` by the least x of its geometry."""
+    min_x = gdf.geometry.bounds["minx"].to_numpy()
+    alphas = np.full(len(gdf), np.nan) if alphas is None else alphas
+    pairs = zip(np.asarray(sizes, dtype=float), np.asarray(alphas, dtype=float), strict=True)
+    return dict(zip(min_x, pairs, strict=True))
 
 
 def _with_a_park(barriers, kinds):
